@@ -678,7 +678,12 @@ class OrderingSteps(Turn):
         elif self.reason_given:
             pass  # the user has just been told why
         elif excluded.get("allergens") and named:
-            self.say(f"Every {what} available near you contains {allergens_text(rules.allergens, 'or')}, so I won't add it.")
+            reason = f"{allergens_text(rules.allergens, 'or')}, so I won't add "
+            if intent.dish_query:
+                self.say(f"Every {what} near you contains {reason}it.")
+            else:
+                several = what.endswith("s")  # "all the desserts contain", "all the Chinese food contains"
+                self.say(f"All the {what} near you contain{'' if several else 's'} {reason}{'them' if several else 'it'}.")
         elif excluded.get("diet") and named:
             strictest = max(rules.diets, key=lambda d: STRICTNESS[d])
             self.say(f"The {what} options near you don't fit your {DIET_WORDS.get(strictest, strictest)} diet, so I won't add them.")

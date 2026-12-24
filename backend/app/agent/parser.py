@@ -69,6 +69,16 @@ def mentioned_numbers(text: str) -> set[int]:
     return numbers | {value for word, value in _NUMBER_WORDS.items() if re.search(rf"\b{word}\b", low)}
 
 
+def allergens_named(text: str) -> set[str]:
+    """What the menus call the foods in this text: "cashews and milk" names tree_nut and dairy."""
+    return {allergen for word in re.findall(rf"\b(?:{_A})\b", text.lower()) for allergen in _ALLERGEN_WORDS[word]}
+
+
+def names_a_dish(text: str) -> bool:
+    """ "Paneer tikka" does. "Chinese food", "dessert" and "light lunch" are a cuisine and meals, which have their own fields."""
+    return any(word not in _WEAK for word in _unread(text.lower()))
+
+
 def _words(text: str) -> list[str]:
     return re.findall(r"[a-z0-9']+", text)
 
@@ -115,7 +125,7 @@ south north indian chinese street seafood sea mumbai delhi bengaluru bangalore h
 contain contains include includes including taste tastes know tell think say said ask check
 help refund discount coupon offer offers receipt invoice agent human manager support problem issue complaint
 open opened closed near nearby nearest none safe serve serves sell sells sorry wait changed mind son daughter baby child children
-sir madam dear bro yaar guys folks yesterday
+sir madam dear bro yaar guys folks yesterday year years month months ago recently
 anymore else checkout start begin reset scratch cancel cancelled remove delete swap replace switch exchange substitute trade
 change modify update track tracking clear empty reduce increase raise lower set skip avoid hold leave discard drop scrap lose
 proceed confirm approve preview finalise finalize complete paying paid owe browse explore compare status address city phone
@@ -125,7 +135,7 @@ even slightly quite rated rating highest lowest top least most mildest spiciest 
 
 
 def _is_stop(word: str) -> bool:
-    return word in _STOP or word.split("'")[0] in _STOP  # "that's" counts as "that"
+    return word in _STOP or word.split("'")[0] in _STOP or word.endswith("n't")  # "that's" counts as "that"
 
 
 @dataclass
@@ -266,7 +276,8 @@ def _read_restaurant(raw: str, body: str, names: Iterable[str]) -> tuple[str | N
     m = re.search(r"\bfrom\s+(?:the\s+)?([a-z][\w'&-]*(?:\s+[\w'&-]+){0,5})", raw, re.IGNORECASE)
     if m:
         written = _NAME_ENDS.split(m.group(1), maxsplit=1)[0].strip()
-        if written and written.split()[0].lower() not in _NOT_A_NAME and not _NO_NAME.fullmatch(written):
+        a_place = not (_NO_NAME.fullmatch(written) or re.fullmatch(_A, written.lower()))  # not "a rash from eggs"
+        if written and a_place and written.split()[0].lower() not in _NOT_A_NAME:
             at = body.find(written.lower())
             if at >= 0:
                 start = body.rfind("from", 0, at)
@@ -299,7 +310,21 @@ _MINE_CUE = re.compile(
     r"(?:i|we) (?:can't|cannot|can not|don't|do not|never) (?:eat|have|take|tolerate|touch))\b")
 _AVOID_CUE = re.compile(
     r"\b(?:no|not|without|avoid(?:ing)?|zero|minus|except|exclud(?:e|ing)|skip|hold|leave out|omit|free (?:of|from)|"
-    r"nothing with|(?:anything|something|everything|all) (?:but|besides|other than)|(?:don't|do not) (?:add|include|put|use|give me|want|like)|hate|dislike|can't stand)\b")
+    r"nothing with|(?:anything|something|everything|all) (?:but|besides|other than)|(?:don't|do not) (?:add|include|put|use|give me|want|like)|hate|dislike|can't stand|"
+    r"never(?! ?mind\b)(?: (?:give|get|order|show|bring|suggest|send)(?: me| us)?)?)\b")
+# What a food does to someone is an allergy in other words: "peanuts give me hives", "prawns make my throat swell".
+_WHO = r"(?:me|us|him|her|(?:my|our) \w+)"
+_REACTION = re.compile(
+    rf"\b(?:(?:gives?|gave|makes?|made|causes?|brings?) (?:\w+ ){{1,3}}(?:hives|rash(?:es)?|swell|swollen|itch|itchy|sick|ill|unwell|vomit|sneeze)|"
+    rf"(?:break|breaks|broke) out in(?: a)?(?: \w+)? (?:hives|rash(?:es)?)|hives|rash(?:es)?|anaphyla\w+|epi-?pen|food poisoning|swell(?:s|ing)?|swollen|"
+    rf"itch(?:y|es)?|(?:i|we) (?:get|got|feel|felt|fall|fell) (?:\w+ )?(?:sick|ill|unwell)|react(?:s|ed|ion)? (?:\w+ )?(?:to|with)|sensitive to|"
+    rf"upsets? {_WHO}|(?:bad|dangerous|deadly|fatal|poison|a problem) for {_WHO}|(?:(?:could|can|would|will|might) kill|kills) {_WHO}|"
+    rf"(?:sent|put|landed) {_WHO} (?:in|to) (?:the )?hospital|(?:don't|doesn't|do not|does not) (?:agree|sit|go) (?:\w+ )?with {_WHO}|"
+    rf"(?:can't|cannot|can not) (?:digest|stomach|handle)|(?:are not|aren't) (?:good )?friends|(?:don't|do not) get along)\b")
+_DENIED = re.compile(r"\b(?:don't|doesn't|didn't|won't|never|not|no longer)\s*$")
+_CELIAC = re.compile(r"\b(?:coeliac|celiac)(?: disease)?\b")  # the illness itself means: no gluten
+_NEXT_THOUGHT = re.compile(r"[,.;:!?]|\b(?:so|but|then|please|what|(?:can|could) (?:i|you)|"
+                           r"and (?:get|give me|order|add|show|find|i(?:'d|'ll| want| need| would| will| like| love)))\b")
 _JOIN_FIRST = r"\s+(?:(?:any|the|all|some|either|traces of|kinds of|added)\s+)*"
 _JOIN_NEXT = r"(?:\s*,\s*(?:(?:and|or|nor|any|no|also)\s+)*|\s+(?:and|or|nor|&)\s+(?:(?:any|the|also|no|to)\s+)*)"
 _RELAX = re.compile(
@@ -389,6 +414,20 @@ def _read_restrictions(food: str, vocab: list[str]) -> tuple[dict[str, Any], str
             else:
                 data["unchecked"].append(word)
 
+    for m in _CELIAC.finditer(food):
+        record([("allergen", "gluten")], True)
+        food = _blank(food, *m.span())
+    for m in _REACTION.finditer(food):
+        start = max((cut.end() for cut in _NEXT_THOUGHT.finditer(food, 0, m.start())), default=0)
+        after = _NEXT_THOUGHT.search(food, m.end())
+        thought = food[start:after.start() if after else len(food)]
+        causes = [*re.finditer(rf"\b(?:{_A})\b", thought)]
+        asked = _QUESTION_START.search(thought.lstrip())  # "is milk bad for me?" does not say that it is
+        if causes and not asked and not _DENIED.search(food[start:m.start()]):
+            record([("allergen", cause.group()) for cause in causes], True)
+            for begin, end in [m.span(), *((start + cause.start(), start + cause.end()) for cause in causes)]:
+                food = _blank(food, begin, end)
+
     # "lactose intolerant", "nut and soy allergy" (about the person), then "gluten free" (about the food)
     group = rf"((?:{_A})(?:\s*(?:,|and|&|or)\s*(?:{_A}))*)"
     for pattern, mine in ((rf"\b{group}\s+(?:allerg(?:y|ies|ic)|intoleran(?:t|ce))\b", True), (rf"\b{group}[\s-]+free\b", False)):
@@ -444,6 +483,7 @@ _CLEAR_LIMIT = re.compile(
     r"\b(?:no|without|remove|forget|ignore|drop|lift|cancel)\b[^.?!\d]*\b(?:limit|budget|cap)\b|\bmoney is no (?:object|issue)\b")
 _ORDER_SCOPE = re.compile(r"\b(?:total|overall|altogether|in all|(?:whole|entire|this) order|everything|keep it|spend|budget|limit|cap)\b")
 _ITEM_SCOPE = re.compile(r"\b(?:each|apiece|per (?:dish|plate|person|head|item|piece))\b")
+_KEEP_TOTAL = re.compile(r"\bkeep (?:it|(?:the |my )?(?:total|order|bill|price))\b")
 _ETA = re.compile(r"(?:\b(?:in|within|under|less than|by)\s+(?:about\s+)?(\d{1,3})\s*-?\s*(?:min|mins|minute|minutes)\b)|"
                   r"(?:\b(\d{1,3})\s*-?\s*(?:min|mins|minute|minutes)\s+(?:max|or less|delivery|tops)\b)")
 
@@ -476,6 +516,7 @@ _CUISINE_WORDS = [
     (r"indo[- ]?chinese|chinese", "Chinese"), (r"street food|chaats?", "Street Food"), (r"healthy|salads?", "Healthy"),
     (r"desserts?|sweets?|sweet (?:dish|tooth)|mithai", "Desserts"), (r"sea ?food", "Seafood"),
 ]
+_MEAL_WORDS = [(r"breakfast", "breakfast"), (r"lunch", "lunch"), (r"dinner|supper", "dinner"), (r"snacks?", "snack")]
 _LESS_SPICY = re.compile(
     r"\b(?:less spic(?:y|e)|milder|gentler|non[- ]spicy|don't (?:want|like|need|eat) (?:(?:it|anything|something|too|very|so|my food|food) )*(?:spicy|hot|spice)|(?:not|nothing|not anything) (?:(?:too|very|so|that|as|at all) )?(?:spicy|hot)|"
     r"too (?:spicy|hot)|(?:without|no|low|little|less) (?:much )?(?:spice|heat)|tone (?:it )?down|reduce the spice)\b")
@@ -512,7 +553,7 @@ def _read_wishes(rest: str) -> dict[str, Any]:
             if cuisine == "Desserts":
                 data["meal_type"] = "dessert"
             break
-    for pattern, meal in ((r"breakfast", "breakfast"), (r"lunch", "lunch"), (r"dinner|supper", "dinner"), (r"snacks?", "snack")):
+    for pattern, meal in _MEAL_WORDS:
         if re.search(rf"\b(?:{pattern})\b", rest):
             data["meal_type"] = meal
     if _LESS_SPICY.search(rest):
@@ -682,7 +723,9 @@ _PICK = re.compile(
 _TAKE_IT = re.compile(
     rf"\b(?:add|get(?: me)?|give me|take|have|want|try|go with|choose|pick|send(?: me)?)\s+(?:({_NUM})\s+(?:of\s+)?)?"
     r"(?:it|that|this|them|those|these)(?: one)?(?: (?:to|in) (?:my|the) (?:cart|basket|order))?\s*(?:please|then|too)?[.!]*$")
-_ORDINAL = re.compile(r"\b(first|1st|second|2nd|third|3rd|fourth|4th|fifth|5th|last)\b(?: one| option)?")
+_ORDINAL = re.compile(  # a place in the list, not "last year", "first of all" or "on second thought"
+    r"\b(first|1st|second|2nd|third|3rd|fourth|4th|fifth|5th|last)\b(?! (?:times?|minute|night|week(?:end)?|month|year|evening|morning|"
+    r"lunch|dinner|meal|order|thoughts?|things?|of all|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b)(?: one| option)?")
 _ORDINAL_ONE = re.compile(r"\b(first|1st|second|2nd|third|3rd|fourth|4th|fifth|5th|last) (?:one|option|dish)\b")
 _NUMBERED = re.compile(rf"\b(?:option|number|choice)\s*#?\s*({_NUM})\b|\bno\.\s*(\d{{1,2}})\b|#\s*(\d{{1,2}})\b")
 _BARE_NUMBER = re.compile(rf"^{_OPENERS}(?:just |only |i'll (?:take|have) )?({_NUM})(?: please| instead)?[.!]*$")
@@ -1014,6 +1057,7 @@ def extract_with_rules(text: str, dish_vocab: list[str], restaurant_names: Itera
     restricted = any(data.get(k) for k in ("allergens", "diet", "unchecked", "avoid_dishes"))
     limited = any(data.get(k) for k in ("max_total", "max_eta_minutes", "spice"))
     asks_for_food = bool(_BUY.search(food)) or bool(re.search(r"\b(?:food|something|anything|meal|dish)\b", rest))
+    data["asks_for_food"] = asks_for_food or bool(wants)
     about_order = data.get("limit_scope") == "order" and not (wants or mood or data.get("spice") or asks_for_food)
     if about_order or (restricted and not (wants or mood or limited or asks_for_food)):
         return _build(data | {"intent": "set_preferences", "certain": True})
@@ -1024,8 +1068,10 @@ def extract_with_rules(text: str, dish_vocab: list[str], restaurant_names: Itera
 
     adding = re.search(rf"^{_OPENERS}add\b|\balso (?:add|get|order|want|like)\b|^\s*also\b|\bas well\b|\btoo[.!]*$", body)
     data["intent"] = "add_item" if adding else "order_food"
-    only_names = bool(dishes) and not _MORE_THAN_NAMES.search(rest)
-    data["certain"] = only_names or (bool(_BUY.search(food)) and bool(wants) and (bool(dishes) or not data.get("dish_query")))
+    # Is there anything left that a model could explain? An unknown dish ("cottage cheese") is such a thing too.
+    clear_wish = bool(wants or mood or limited or restricted or asks_for_food) and (bool(dishes) or not data.get("dish_query"))
+    left = _without_limits(rest) if data.get("max_total") or data.get("max_eta_minutes") else rest
+    data["certain"] = clear_wish and (_says_nothing_more(left) or bool(_BUY.search(food)) and bool(wants or mood or limited))
     intent = _build(data)
     intent.is_vague = not (intent.has_food_signal() or intent.has_hard_constraints() or intent.avoid_dishes)
     return intent
@@ -1035,9 +1081,17 @@ def extract_with_rules(text: str, dish_vocab: list[str], restaurant_names: Itera
 _NOTHING_BUT_A_NAME = re.compile(rf"^\s*(?:(?:a|an|one|some|the|{_NUM})\s+)?[a-z]+(?: [a-z]+)?(?:\s+(?:please|pls))?[\s.!]*$")
 
 
-# "2 masala dosas and a lemon rice please" leaves only these words, so there is nothing for a model to explain. But
-# "the masala dosa was great" leaves "was great", which is not an order.
-_MORE_THAN_NAMES = re.compile(rf"\b(?!(?:a|an|and|some|with|plus|also|please|pls|plz|x|{_NUM})\b)[a-z0-9']+")
+# Words that can stand beside a wish without changing it: "chicken biryani for two", "chinese food", "something spicy
+# under 300 that arrives in 30 minutes". But "the masala dosa was great" leaves "was great", which is not an order, and
+# "biryani or pulao" leaves "or", which is a choice.
+_ADDS_NOTHING = set("""
+a an and some with plus also please pls plz x the for of in i i'm am me my that which is are now then today tonight
+food foods meal dish dishes something anything item items people persons person nice good
+""".split())  # noqa: SIM905 - like _STOP
+
+
+def _says_nothing_more(rest: str) -> bool:
+    return all(w in _ADDS_NOTHING or re.fullmatch(_NUM, w) for w in re.findall(r"[a-z0-9][a-z0-9']*", _without_wishes(rest)))
 
 
 def _use_dishes(data: dict[str, Any], dishes: list[_Found], food: str) -> None:
@@ -1055,11 +1109,20 @@ def _not_the_dish(words: list[str], data: dict[str, Any]) -> list[str]:
     return [w for w in words if _singular(w) not in name]
 
 
+def _without_limits(rest: str) -> str:
+    for understood in (_KEEP_TOTAL, _LIMIT_BEFORE, _LIMIT_AFTER, _LIMIT_FOR, _ETA, _ORDER_SCOPE, _ITEM_SCOPE):
+        rest = understood.sub(" ", rest)
+    return re.sub(r"\b(?:arriv|deliver|reach)(?:e|es|ed|ing|s)?\b", " ", rest)
+
+
+def _without_wishes(rest: str) -> str:
+    known = "|".join(pattern for pattern, _ in _CUISINE_WORDS + _MEAL_WORDS)
+    return re.sub(rf"\b(?:{known}|{'|'.join(QUALITIES)}|{'|'.join(_NUMBER_WORDS)}|{'|'.join(_ORDINALS)})\b", " ", rest)
+
+
 def _unread(rest: str) -> list[str]:
-    known = "|".join(pattern for pattern, _ in _CUISINE_WORDS)
-    left = re.sub(rf"\b(?:{known}|{'|'.join(QUALITIES)}|{'|'.join(_NUMBER_WORDS)}|{'|'.join(_ORDINALS)})\b", " ", rest)
     known_words = _KNOWN_VERBS | _ALLERGEN_WORDS.keys()
-    return [w for w in re.findall(r"[a-z][a-z']+", left) if not _is_stop(w) and w not in known_words][:6]
+    return [w for w in re.findall(r"[a-z][a-z']+", _without_wishes(rest)) if not _is_stop(w) and w not in known_words][:6]
 
 
 # Words that only appear inside patterns above, so they are understood when a command was recognised.

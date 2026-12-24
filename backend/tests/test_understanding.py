@@ -13,7 +13,7 @@ import pytest
 from app.agent.answers import classify_answer
 from app.agent.controller import Conversationalist
 from app.agent.intent import READ_ONLY_INTENTS, Intent, _keep_grounded, merge_intents
-from app.agent.parser import extract_with_rules, mentioned_numbers, split_clauses, split_commands
+from app.agent.parser import extract_with_rules, mentioned_numbers, names_a_dish, split_clauses, split_commands
 from app.config import DATA_DIR
 
 DISHES = sorted({re.sub(r"\s+\((?:Combo|Large|Regular|Special)\)$", "", d["name"])
@@ -358,6 +358,65 @@ def test_the_model_is_asked_only_when_the_rules_need_help():
     assert read("is that correct?").needs_model
 
 
+@pytest.mark.parametrize("text", [
+    "lunch for four people under 900", "south indian breakfast please", "a paneer tikka within 25 minutes",
+    "get me a mild vegan dinner", "sweets, no nuts", "street food for 3, max 600 in total", "biryani tonight",
+])
+def test_no_model_is_asked_when_every_word_is_explained(text):
+    """The free plan of the provider allows 100 calls a day, so they are kept for sentences that need them."""
+    assert not read(text).needs_model
+
+
+@pytest.mark.parametrize("text", [
+    "lunch for four people like last week", "biryani or pulao", "dinner was awful", "biryani delivered cold",
+    "chicken biryani yesterday", "keep the masala dosa", "why dinner", "a hug and a dessert under 150", "south indian but fancy",
+])
+def test_one_unexplained_word_is_enough_to_ask_the_model(text):
+    assert read(text).needs_model
+
+
+@pytest.mark.parametrize(("text", "allergens"), [
+    ("peanuts give me hives", ["peanut"]), ("prawns make my throat swell", ["shellfish"]), ("milk upsets my stomach", ["dairy"]),
+    ("my son breaks out in a rash from eggs", ["egg"]), ("cashews could kill me", ["tree_nut"]), ("I react badly to soy", ["soy"]),
+    ("shellfish sent me to hospital last year", ["shellfish"]), ("I had food poisoning from shellfish", ["shellfish"]),
+    ("wheat is bad for me", ["gluten"]), ("dairy doesn't agree with me", ["dairy"]), ("gluten and I are not friends", ["gluten"]),
+    ("I have celiac disease", ["gluten"]), ("peanuts and eggs give me hives", ["peanut", "egg"]),
+])
+def test_a_reaction_is_an_allergy_in_other_words(text, allergens):
+    """Without this, "prawns make my throat swell" was an order for prawns."""
+    check(text, {"intent": "set_preferences", "my_allergens": allergens, "allergens": allergens, "dish_query": None,
+                 "option_index": None, "restaurant_name": None})
+
+
+@pytest.mark.parametrize(("text", "dish", "allergens"), [
+    ("peanuts give me hives so get me an egg dosa", "egg dosa", ["peanut"]),
+    ("order a masala dosa, prawns make me ill", "masala dosa", []),  # two commands; this is the reading of both together
+    ("I'm itching for a prawn curry", "prawn curry", []), ("I'd kill for an egg dosa", "egg dosa", []),
+    ("a peanut chikki for the hospital", "peanut chikki", []),
+])
+def test_a_wish_next_to_a_reaction_stays_a_wish(text, dish, allergens):
+    intent = read(text)
+    assert intent.intent == "order_food" and intent.dish_query == dish
+    assert set(allergens) <= set(intent.my_allergens) and dish.split()[0] not in intent.my_allergens
+
+
+@pytest.mark.parametrize("text", ["is milk bad for me?", "will the nuts make me sick?", "peanuts don't give me hives"])
+def test_a_question_or_a_denial_is_not_an_allergy(text):
+    assert read(text).allergens == []
+
+
+@pytest.mark.parametrize("text", ["last night was great", "same as last time", "first of all, hello", "on second thought", "like last week"])
+def test_last_and_first_are_not_always_a_place_in_the_list(text):
+    assert read(text).option_index is None
+    assert read("the last one").option_index == -1 and read("I'll take the first").option_index == 1
+
+
+def test_never_means_avoid():
+    check("never paneer again", {"intent": "set_preferences", "avoid_dishes": ["paneer"], "dish_query": None})
+    check("never show me mushroom", {"intent": "set_preferences", "unchecked": ["mushroom"], "dish_query": None})  # no data on it
+    check("never mind", {"avoid_dishes": [], "dish_query": None})
+
+
 def test_small_talk_and_help():
     check("hi", {"intent": "greeting"})
     check("thanks!", {"intent": "greeting"})
@@ -389,6 +448,44 @@ def test_model_understands_what_the_rules_do_not():
     rules = read("bung in a couple of those crispy south indian crepes")
     merged = merge_intents(Intent(intent="add_item", dish_query="masala dosa", quantity=2, source="llm"), rules)
     assert (merged.intent, merged.dish_query, merged.quantity) == ("add_item", "masala dosa", 2)
+
+
+def by_model(text: str, **fields) -> Intent:
+    """What is left of the model's form after the checks, merged with the rules."""
+    return merge_intents(_keep_grounded(Intent(**fields, source="llm"), text), read(text))
+
+
+def test_a_cuisine_or_a_meal_is_not_a_dish():
+    """Seen with the real model: a search for a dish named "chinese food" found nothing, so Genie said nobody serves it."""
+    got = by_model("chinese food like my old college canteen", intent="order_food", dish_query="chinese food", cuisine="Chinese")
+    assert got.dish_query is None and got.cuisine == "Chinese"
+    assert by_model("some dessert to cheer me up", intent="recommend", dish_query="dessert", cuisine="Desserts").dish_query is None
+    assert by_model("my usual paneer thing", intent="order_food", dish_query="paneer").dish_query == "paneer"
+
+
+def test_every_dish_of_the_catalogue_counts_as_a_dish():
+    assert [name for name in DISHES if not names_a_dish(name)] == []
+
+
+def test_a_guessed_cuisine_does_not_hide_a_dish():
+    got = by_model("chicken biryani like grandma's", intent="order_food", dish_query="chicken biryani", cuisine="North Indian")
+    assert got.dish_query == "chicken biryani" and got.cuisine is None
+    assert by_model("a taste of Punjab", intent="recommend", cuisine="North Indian").cuisine == "North Indian"  # nothing else to go by
+
+
+def test_a_wish_for_food_is_not_only_a_preference():
+    """Seen with the real model: "jain food, ..." was noted as a diet, and no food was offered."""
+    got = by_model("vegan food for my long train ride", intent="set_preferences", diet="vegan")
+    assert got.intent == "order_food" and "dairy" in got.allergens
+    assert by_model("my doctor says no more dairy", intent="set_preferences", my_allergens=["dairy"]).intent == "set_preferences"
+
+
+def test_an_allergy_in_unusual_words_is_kept():
+    text = "cashews and my body are sworn enemies"
+    assert by_model(text, intent="set_preferences", my_allergens=["tree_nut"]).my_allergens == ["tree_nut"]
+    # But the model may not turn an order into an allergy, or name a food that the message does not mention.
+    assert by_model("prawn curry like grandma's", intent="order_food", dish_query="prawn curry", my_allergens=["shellfish"]).allergens == []
+    assert by_model(text, intent="set_preferences", my_allergens=["egg"]).allergens == []
 
 
 def test_invented_numbers_and_restrictions_are_dropped():

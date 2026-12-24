@@ -150,7 +150,7 @@ async def test_llm_extraction_is_used_and_constraints_only_tighten(app, monkeypa
 
     uid = _user()
     agent = GenieAgent(app, LlmClient(transport=httpx.MockTransport(handler)), mcp_mode="asgi")
-    r = await agent.run_turn(uid, "a dosa under 300 please")
+    r = await agent.run_turn(uid, "a grandma style dosa under 300 please")
     assert r.usage["llm_calls"] >= 1 and r.usage["input_tokens"] >= 420 and r.usage["cost_usd"] > 0
     preview = next(c for c in r.cards if c["type"] == "preview")["preview"]
     assert preview["total"] <= 300

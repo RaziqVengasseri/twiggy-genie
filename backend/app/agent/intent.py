@@ -102,6 +102,7 @@ class Intent(BaseModel):
     asked_diet: Diet | None = None  # "is it Jain?"
     # How we know
     certain: bool = False  # the rules recognised a clear command or question
+    asks_for_food: bool = False  # the rules saw a wish for food, whatever else the message says
     unread: list[str] = Field(default_factory=list)  # words the rules could not explain
     source: str = "rules"
 
@@ -159,7 +160,8 @@ class Intent(BaseModel):
     def summary(self) -> dict[str, Any]:
         """What the API, the evals and the stored context show: only the fields that say something."""
         data = self.model_dump(exclude_none=True)
-        return {k: v for k, v in data.items() if v not in ([], False) and k not in ("certain", "exact_dish", "unread")}
+        hidden = ("certain", "asks_for_food", "exact_dish", "unread")
+        return {k: v for k, v in data.items() if v not in ([], False) and k not in hidden}
 
 
 # --------------------------------------------------------------------------- model extraction
@@ -230,7 +232,8 @@ intent, pick one:
 A question is never an order: "do you have dosas" is browse, "what does it cost" is ask_price.
 
 Fields:
-- dish_query: the food words for the wanted dish; for swap_item, the NEW dish. other_items: further dishes
+- dish_query: the name of the wanted dish; for swap_item, the NEW dish. A cuisine, a meal, a taste or the word "food" is
+  not a dish: use their own fields. other_items: further dishes
 - quantity: portions, only if stated ("for two" is 2). cuisine: one of {", ".join(CUISINES)}
 - spice: mild, medium or spicy; less_spicy or more_spicy when compared with something
 - is_vague: true if nothing says what food is wanted. restaurant_name: exactly as written
@@ -300,7 +303,7 @@ def _mentions(name: str, text: str) -> bool:
 
 def _keep_grounded(intent: Intent, text: str) -> Intent:
     """Drop what the user never wrote: a model can copy it from the context or simply guess."""
-    from app.agent.parser import mentioned_numbers
+    from app.agent.parser import allergens_named, mentioned_numbers, names_a_dish
 
     low = text.lower().replace("’", "'")
     numbers = mentioned_numbers(low)
@@ -311,13 +314,19 @@ def _keep_grounded(intent: Intent, text: str) -> Intent:
     if intent.max_eta_minutes and intent.max_eta_minutes not in numbers:
         intent.max_eta_minutes = None
     if (intent.allergens or intent.my_allergens) and not _AVOID_CUE.search(low):
-        intent.allergens, intent.my_allergens = [], []
+        # No word such as "no" or "allergic". "Cashews and I are sworn enemies" is an allergy all the same: it names the food
+        # and does not order it. "Prawn curry like grandma's" is an order. Losing an allergy is the worst mistake here.
+        avoided = allergens_named(low) - allergens_named(intent.dish_query or "")
+        intent.allergens = [a for a in intent.allergens if a in avoided]
+        intent.my_allergens = [a for a in intent.my_allergens if a in avoided]
     if (intent.diet or intent.my_diet) and not _DIET_CUE.search(low):
         intent.diet, intent.my_diet = None, None
     if intent.intent in _UNDO_CUE and not _UNDO_CUE[intent.intent].search(low):
         intent.intent = "other"
     if intent.restaurant_name and not _mentions(intent.restaurant_name, low):
         intent.restaurant_name = None
+    if intent.dish_query and not names_a_dish(intent.dish_query):
+        intent.dish_query = None  # "chinese food": a search for a dish with this name would find nothing
     if intent.dish_query and not _mentions(intent.dish_query, low):
         # "something with cottage cheese" -> paneer is a fair reading, but it is a guess: show dishes, add nothing.
         if intent.intent in ("order_food", "add_item"):
@@ -353,8 +362,8 @@ def merge_intents(llm_intent: Intent | None, rules_intent: Intent) -> Intent:
         own_reading = rules.certain or rules.intent == "refine" or llm_intent.intent not in READ_ONLY_INTENTS
         merged.intent = rules.intent if own_reading else llm_intent.intent
         merged.topic = rules.topic if rules.topic not in (None, "general") else llm_intent.topic
-    elif rules.certain:
-        merged.intent = rules.intent
+    elif rules.certain or (merged.intent == "set_preferences" and rules.asks_for_food):
+        merged.intent = rules.intent  # "vegan food for my trip" states a rule, but it also asks for food
 
     # 2. Details. Only the rules fill these in; the model is not asked for them.
     for name in ("limit_scope", "clear_limit", "unchecked", "avoid_dishes", "relax", "special_requests", "size",
@@ -367,6 +376,8 @@ def merge_intents(llm_intent: Intent | None, rules_intent: Intent) -> Intent:
         value = getattr(rules, name)
         if value and (rules.certain or not getattr(merged, name)):
             setattr(merged, name, value)
+    if merged.dish_query and not rules.cuisine:
+        merged.cuisine = None  # the model's guess of the cuisine would hide this dish at restaurants of another one
     if rules.exact_dish:  # the catalogue's own name beats the model's wording of it
         merged.dish_query, merged.exact_dish = rules.dish_query, True
     merged.same_restaurant = rules.same_restaurant or llm_intent.same_restaurant
