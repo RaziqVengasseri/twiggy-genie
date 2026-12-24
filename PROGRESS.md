@@ -3,8 +3,8 @@
 This file is the recovery point. Read it first if a session is interrupted.
 
 Last updated: 2026-12-24. **Everything is built and tested locally**, including the reworked Genie agent
-(`docs/CONVERSATION_DESIGN.md`), the real Groq models and voice. What remains needs the author: the Neon sign-in, the push to
-GitHub, the deployment, one real MCP client, study, and the submission (27 December, 11:59 PM IST).
+(`docs/CONVERSATION_DESIGN.md`), the real Groq models and voice. What remains needs the author: the Neon sign-in,
+the deployment, one real MCP client, study, and the submission (27 December, 11:59 PM IST).
 
 ## Confirmed decisions (2026-12-22)
 
@@ -53,7 +53,7 @@ GitHub, the deployment, one real MCP client, study, and the submission (27 Decem
 - `is_open` alone decides availability; `open_hours` is informational.
 - DNS-rebinding host checks are off unless `MCP_ALLOWED_HOSTS` is set; bearer tokens protect every call.
 - G2 preference memory, G3 pushed tracking, Hinglish, group orders and weather were deferred by decision.
-- Git: branch `main`, remote `origin` is set. **Nothing is pushed yet.**
+- Git: branch `main`, pushed to the public repository on GitHub on 24 December.
 
 ## Local environment on this machine
 
@@ -66,7 +66,7 @@ GitHub, the deployment, one real MCP client, study, and the submission (27 Decem
 ## Exact next steps for the author
 
 1. Connect Neon, then create the tables and load the data (docs/DEPLOYMENT.md, step 1).
-2. Push to the public GitHub repository, and commit on every remaining day.
+2. Commit and push on every remaining day (25, 26 and 27 December).
 3. Deploy (docs/DEPLOYMENT.md, step 2). Type `DATABASE_URL` and a new `GROQ_API_KEY` into Vercel yourself; do not reuse the key
    from development.
 4. Verify the ⚠ items, run `python -m evals.run_conversations --base-url https://<app> --no-save`, and put the live URL in the
