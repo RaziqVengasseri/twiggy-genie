@@ -74,6 +74,7 @@ class MenuOut(BaseModel):
     orderable: bool
     not_orderable_reason: str | None = None
     dishes: list[DishOut]
+    note: str | None = Field(default=None, description="Something the user should know, such as an allergy that no menu lists")
 
 
 class CartLineOut(BaseModel):
@@ -135,6 +136,7 @@ class PreviewOut(BaseModel):
     delivery_city: str
     high_value: bool = Field(description="True when total is strictly above the high-value threshold")
     requires_second_confirmation: bool
+    note: str | None = Field(default=None, description="Something to tell the user together with this preview")
     instructions: str
 
 

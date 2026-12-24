@@ -195,6 +195,41 @@ async def test_a_wrong_input_gets_the_same_error_format(app):
         assert (await client.call("view_cart")).data["item_count"] == 0
 
 
+async def test_an_input_name_we_do_not_know_is_never_dropped_in_silence(app):
+    """The library drops it. "At most 100 rupees", sent as maxTotal, then became an order for 343 rupees."""
+    async with connect(_eval_token(app), app) as client:
+        for limit in ({"maxTotal": 100}, {"max-total": 100}, {"max_total": 100}):
+            refused = await client.call("add_to_cart", {"dish_id": "D0018"} | limit)
+            assert refused.error_code == "SPENDING_LIMIT_EXCEEDED", (limit, refused)
+        for unknown in ({"limit": 100}, {"qty": 1}, {"max_total": 900, "maxTotal": 100}):
+            refused = await client.call("add_to_cart", {"dish_id": "D0018"} | unknown)
+            assert refused.error_code == "INVALID_ARGUMENT" and "add_to_cart takes dish_id, quantity, max_total" in refused.error_message
+        assert (await client.call("view_cart")).data["item_count"] == 0
+        assert (await client.call("add_to_cart", {"dishId": "D0018", "budgetApprovalId": None})).data["status"] == "applied"
+        assert (await client.call("preview_order", {"address": "Mumbai"})).error_code == "INVALID_ARGUMENT"
+        # A tool that only reads may answer, but it says what it did not use.
+        found = await client.call("search_restaurants", {"query": "dosa", "city": "Mumbai"})
+        assert found.data["results"] and found.data["constraints"]["city"] == "Bengaluru" and "Not used, because it is unknown: city" in found.data["note"]
+        assert (await client.call("view_cart", {"user": "somebody"})).data["item_count"] == 1
+        listed = await client._client.list_tools()  # noqa: SLF001
+        assert all(tool.input_schema["additionalProperties"] is False for tool in listed.tools)
+
+
+async def test_inputs_that_were_left_empty_count_as_not_given(app):
+    """Many models fill in every field, with null or an empty text for what they do not need."""
+    async with connect(_eval_token(app), app) as client:
+        found = await client.call("search_restaurants", {"query": "dosa", "cuisine": "", "max_price": None, "sort_by": None, "limit": None,
+                                                         "exclude_allergens": "Milk, cashews"})
+        assert found.ok and found.data["constraints"]["filters"] == {"query": "dosa"}
+        assert found.data["constraints"]["excluded_allergens"] == ["dairy", "tree_nut"]
+        assert (await client.call("track_order", {"order_id": ""})).error_code == "ORDER_NOT_FOUND"
+        assert (await client.call("place_order", {"confirmation_id": ""})).error_code == "INVALID_ARGUMENT"
+        for tool, args, code, hint in (("add_to_cart", {"dish_id": "Masala Dosa"}, "DISH_NOT_FOUND", "search_restaurants"),
+                                       ("place_order", {"confirmation_id": "yes"}, "CONFIRMATION_NOT_FOUND", "preview_order")):
+            refused = await client.call(tool, args)
+            assert refused.error_code == code and hint in refused.error_message
+
+
 async def test_clients_are_told_where_the_approval_id_is(app):
     """Found with the MCP Inspector: the text promised a high_value_approval_id, but the answer has approval.approval_id."""
     async with connect(_eval_token(app, budget=3000), app) as client:

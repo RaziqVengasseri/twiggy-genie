@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session, selectinload
 from app.commerce.context import UserContext
 from app.commerce.errors import CommerceError
 from app.commerce.geo import haversine_km, travel_minutes
-from app.commerce.rules import diet_allows, dish_violations, normalize_allergens
+from app.commerce.rules import diet_allows, dish_violations, normalize_allergens, unverifiable_note
 from app.commerce.text_safety import UNTRUSTED_NOTICE
 from app.commerce.views import (
     AppliedConstraints,
@@ -101,6 +101,7 @@ def restaurant_out(r: Restaurant, user: UserContext) -> RestaurantOut:
 
 def dish_out(d: Dish, user: UserContext, travel: int | None) -> DishOut:
     violations = dish_violations(
+        name=d.name,
         diet=user.diet,
         user_allergens=list(user.allergens),
         veg_type=d.veg_type,
@@ -182,7 +183,7 @@ def search(session: Session, user: UserContext, f: SearchFilters) -> SearchOut:
                 ex.no_match += 1  # a wish, not a rule: this dish is allowed, it is just not what was asked for
                 continue
             violations = dish_violations(
-                diet=user.diet, user_allergens=excluded_allergens, veg_type=d.veg_type,
+                name=d.name, diet=user.diet, user_allergens=excluded_allergens, veg_type=d.veg_type,
                 jain_friendly=d.jain_friendly, allergens=list(d.allergens or []),
             )
             if (f.veg_only and d.veg_type != "veg") or (
@@ -225,12 +226,13 @@ def search(session: Session, user: UserContext, f: SearchFilters) -> SearchOut:
     else:
         matches.sort(key=lambda m: (-m[0], *order(m[1].dishes[0])))
     results = [m[1] for m in matches[: max(1, f.limit)]]
-    note = None
-    if not results:
-        note = (
-            f"No open restaurant in {user.city} has a dish matching all constraints. "
-            "See 'excluded' for which constraints removed candidates."
-        )
+    notes = [unverifiable_note(excluded_allergens)]
+    if cuisine and not any(cuisine in r.cuisine.lower() for r in restaurants):
+        known = ", ".join(sorted({r.cuisine for r in restaurants}))
+        notes.append(f"No restaurant in {user.city} has the cuisine '{f.cuisine}'. Cuisines there: {known}.")
+    elif not results:
+        notes.append(f"No open restaurant in {user.city} has a dish matching all constraints. "
+                     "See 'excluded' for which constraints removed candidates.")
     filters = {
         k: v
         for k, v in dict(
@@ -249,21 +251,23 @@ def search(session: Session, user: UserContext, f: SearchFilters) -> SearchOut:
             city=user.city, diet=user.diet, excluded_allergens=excluded_allergens, filters=filters
         ),
         excluded=ex,
-        note=note,
+        note=" ".join(filter(None, notes)) or None,
     )
 
 
 def get_restaurant(session: Session, restaurant_id: str) -> Restaurant:
     r = session.get(Restaurant, restaurant_id.strip().upper())
     if r is None:
-        raise CommerceError("RESTAURANT_NOT_FOUND", f"No restaurant with id {restaurant_id}.", http_status=404)
+        raise CommerceError("RESTAURANT_NOT_FOUND", f"No restaurant with id {restaurant_id}. Ids look like R001 and come from "
+                            "search_restaurants.", http_status=404)
     return r
 
 
 def get_dish(session: Session, dish_id: str) -> Dish:
     d = session.get(Dish, dish_id.strip().upper())
     if d is None:
-        raise CommerceError("DISH_NOT_FOUND", f"No dish with id {dish_id}.", http_status=404)
+        raise CommerceError("DISH_NOT_FOUND", f"No dish with id {dish_id}. Ids look like D0001 and come from search_restaurants "
+                            "or get_menu.", http_status=404)
     return d
 
 
@@ -276,7 +280,8 @@ def get_menu(session: Session, user: UserContext, restaurant_id: str) -> MenuOut
     elif r.city != user.city:
         reason = f"Restaurant is in {r.city}; Twiggy delivers only within your city ({user.city})."
     dishes = [dish_out(d, user, r_out.travel_minutes if r.city == user.city else None) for d in r.dishes]
-    return MenuOut(restaurant=r_out, orderable=reason is None, not_orderable_reason=reason, dishes=dishes)
+    return MenuOut(restaurant=r_out, orderable=reason is None, not_orderable_reason=reason, dishes=dishes,
+                   note=unverifiable_note(user.allergens))
 
 
 def find_restaurants_by_name(session: Session, city: str, name: str, limit: int = 3) -> list[tuple[Restaurant, float]]:

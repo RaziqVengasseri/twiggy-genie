@@ -74,7 +74,7 @@ def validate_orderable_dish(session: Session, dish: Dish, user: UserContext) -> 
             {"restaurant_city": restaurant.city, "user_city": user.city},
         )
     for violation in dish_violations(
-        diet=user.diet, user_allergens=list(user.allergens), veg_type=dish.veg_type,
+        name=dish.name, diet=user.diet, user_allergens=list(user.allergens), veg_type=dish.veg_type,
         jain_friendly=dish.jain_friendly, allergens=list(dish.allergens or []),
     ):
         raise CommerceError(

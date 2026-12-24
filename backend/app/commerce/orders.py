@@ -25,6 +25,7 @@ from app.commerce.cart import cart_view, clear_after_order, get_or_create_cart, 
 from app.commerce.context import UserContext, load_user_context
 from app.commerce.errors import CommerceError
 from app.commerce.geo import haversine_km, travel_minutes
+from app.commerce.rules import unverifiable_note
 from app.commerce.simulator import cancellable, minutes_remaining, schedule, stage_times, status_at
 from app.commerce.views import (
     CartLineOut,
@@ -145,6 +146,7 @@ def preview_order(session: Session, user_id: str) -> PreviewOut:
         delivery_city=user.city,
         high_value=high_value,
         requires_second_confirmation=high_value,
+        note=unverifiable_note(list(user.allergens)),
         instructions=instructions,
     )
 

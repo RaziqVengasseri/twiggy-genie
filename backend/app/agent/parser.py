@@ -20,6 +20,7 @@ from typing import Any
 from app.agent.answers import classify_answer
 from app.agent.intent import A_DESSERT, QUALITIES, SOFT_QUALITIES, VEGAN_AVOIDS, Intent, ItemWish, stricter, strictest
 from app.agent.mood import Held, held_back
+from app.commerce.rules import ALLERGEN_WORDS, KNOWN_ALLERGENS
 
 # --------------------------------------------------------------------------- words and numbers
 
@@ -48,6 +49,12 @@ def _spoken_hundreds(match: re.Match[str]) -> str:
     return str(base * 100 + _TENS.get(tens or "", 0))
 
 
+def _allergy_spelled(word: re.Match[str]) -> str:
+    """An allergy must not get lost because of a typo ("alergic", "allergik")."""
+    close = difflib.get_close_matches(word.group(), ("allergic", "allergy", "allergies", "allergen"), n=1, cutoff=0.8)
+    return close[0] if close else word.group()
+
+
 def normalise(text: str) -> str:
     """Lower case, plain quotes, and spoken amounts as digits ("three hundred" -> 300)."""
     low = text.lower().replace("’", "'").replace("‘", "'").replace("“", '"').replace("”", '"')
@@ -55,6 +62,7 @@ def normalise(text: str) -> str:
     for typed, meant in (("dont", "don't"), ("doesnt", "doesn't"), ("cant", "can't"), ("im", "i'm"), ("ive", "i've"),
                          ("whats", "what's"), ("wheres", "where's"), ("thats", "that's"), ("isnt", "isn't")):
         low = re.sub(rf"\b{typed}\b", meant, low)
+    low = re.sub(r"\bal[a-z]{4,8}\b", _allergy_spelled, low)
     low = re.sub(r"\bcottage cheese\b", "paneer", low)
     low = re.sub(r"\bhalf (?:a )?dozen\b", "6", low)
     low = re.sub(r"\b(?:half an hour|half hour)\b", "30 minutes", low)
@@ -309,27 +317,26 @@ def _read_restaurant(raw: str, body: str, names: Iterable[str]) -> tuple[str | N
 
 # --------------------------------------------------------------------------- restrictions
 
-# What people say -> what the menus list. "seafood" is not one label, so it also excludes fish dishes by name.
-_ALLERGEN_WORDS = {
-    "tree nuts": ["tree_nut"], "tree nut": ["tree_nut"], "peanuts": ["peanut"], "peanut": ["peanut"],
-    "groundnuts": ["peanut"], "groundnut": ["peanut"], "cashews": ["tree_nut"], "cashew": ["tree_nut"],
-    "almonds": ["tree_nut"], "almond": ["tree_nut"], "walnuts": ["tree_nut"], "walnut": ["tree_nut"],
-    "pistachios": ["tree_nut"], "pistachio": ["tree_nut"], "nuts": ["peanut", "tree_nut"], "nut": ["peanut", "tree_nut"],
-    "dairy": ["dairy"], "milk": ["dairy"], "lactose": ["dairy"], "cheese": ["dairy"], "cream": ["dairy"],
-    "butter": ["dairy"], "ghee": ["dairy"], "curd": ["dairy"], "yogurt": ["dairy"], "yoghurt": ["dairy"],
-    "gluten": ["gluten"], "wheat": ["gluten"], "maida": ["gluten"], "soya": ["soy"], "soy": ["soy"],
-    "shellfish": ["shellfish"], "prawns": ["shellfish"], "prawn": ["shellfish"], "shrimps": ["shellfish"],
-    "shrimp": ["shellfish"], "crab": ["shellfish"], "seafood": ["shellfish"], "eggs": ["egg"], "egg": ["egg"],
-}
-_A = "|".join(sorted(_ALLERGEN_WORDS, key=len, reverse=True))
+# What people say -> what the menus list.
+_ALLERGEN_WORDS = {form: [label for label in labels if label in KNOWN_ALLERGENS]
+                   for word, labels in ALLERGEN_WORDS.items() for form in (word, f"{word}s")}
+_ONLY_AS_AN_ALLERGY = {"paneer", "bread", "pasta", "flour"}  # "no paneer" is a taste, "I'm allergic to paneer" is about dairy
+_A = "|".join(sorted((w for w in _ALLERGEN_WORDS if w.removesuffix("s") not in _ONLY_AS_AN_ALLERGY), key=len, reverse=True))
 # Ingredients people avoid that the menus do not list. Genie must say it cannot check them.
 _UNLISTED = {"onion", "garlic", "mushroom", "coconut", "sesame", "mustard", "sugar", "salt", "potato", "tomato",
              "coriander", "chilli", "chili", "capsicum", "corn", "msg", "gelatin", "honey", "ginger", "lentil",
              "chickpea", "celery", "kiwi", "banana", "fish"}
 _NO_MORE_OF = re.compile(rf"\bno more (?=(?:{_A}|(?:{'|'.join(sorted(_UNLISTED))})(?:s|es)?)\b)")  # "no more dairy" is a rule, "no more dosas" is not
+# After these words comes what a person may not eat. It counts for the whole chat.
+_ALLERGY_CUE = (r"\ballergic\b(?: (?:to|2)\b| ?[:=-])?|\b(?:allerg(?:y|ies|ens?)|intolerances?)(?: list| info)?(?: (?:to|is|are|includes?)\b| ?[:=-])|"
+                r"\b(?:intolerant|intolerance|sensitive|sensitivity) (?:to|of)\b")
+_SOMEONE = r"(?:he|she|(?:my|our) \w+|one of us|some(?:one|body)(?: (?:at|in|on|of|from) (?:the |our |my )?\w+)?)"
 _MINE_CUE = re.compile(
-    r"\b(?:allergic to|allerg(?:y|ies) to|allergies(?: are|:)|allergy is|intolerant to|"
-    r"(?:i|we) (?:can't|cannot|can not|don't|do not|never) (?:eat|have|take|tolerate|touch))\b")
+    rf"{_ALLERGY_CUE}|\b(?:i|we) (?:can't|cannot|can not|don't|do not|never|shouldn't|should not|mustn't|must not) (?:eat|have|take|tolerate|touch|do)\b|"
+    rf"\b{_SOMEONE} (?:(?:can't|cannot|can not|shouldn't|mustn't) (?:eat|have|take|tolerate|touch)|(?:doesn't|does not|never) (?:eats?|tolerates?|touch(?:es)?))\b|"
+    rf"\b(?:i|we|{_SOMEONE})(?:'m|'re| am| is| are) not (?:allowed|supposed|meant) to (?:eat|have|take|touch)\b|"
+    rf"\b(?:i|we|{_SOMEONE}) (?:must|should|(?:have|has|need|needs|had|got) to) (?:avoid|stay away from|keep away from|skip)\b")
+_ASKS_WHO = re.compile(r"\b(?:am i|are (?:you|they)|is (?:any(?:one|body)|he|she|it)|who(?:'s| is)) (?:also |really )?(?:allergic|intolerant)\b[^.!]*\?")
 _AVOID_CUE = re.compile(
     r"\b(?:(?:don't|do not|not to) (?:want to )?(?:add|include|put|use|want|like|need|order|buy|suggest|recommend|(?:give|get|send|bring|show)(?: me| us)?)"
     r"(?: anything (?:with|containing))?|(?:didn't|did not) like|"
@@ -344,12 +351,18 @@ _REACTION = re.compile(
     rf"itch(?:y|es)?|(?:i|we) (?:get|got|feel|felt|fall|fell) (?:\w+ )?(?:sick|ill|unwell)|react(?:s|ed|ion)? (?:\w+ )?(?:to|with)|sensitive to|"
     rf"upsets? {_WHO}|(?:bad|dangerous|deadly|fatal|poison|a problem) for {_WHO}|(?:(?:could|can|would|will|might) kill|kills) {_WHO}|"
     rf"(?:sent|put|landed) {_WHO} (?:in|to) (?:the )?hospital|(?:don't|doesn't|do not|does not) (?:agree|sit|go) (?:\w+ )?with {_WHO}|"
-    rf"(?:can't|cannot|can not) (?:digest|stomach|handle)|(?:are not|aren't) (?:good )?friends|(?:don't|do not) get along)\b")
+    rf"(?:can't|cannot|can not) (?:digest|stomach|handle)|(?:are not|aren't) (?:good )?friends|(?:don't|do not) get along|"
+    rf"triggers? (?:my|his|her|our)|sends? {_WHO} (?:in|to) (?:the )?hospital|(?:is|are) (?:a )?(?:strict(?:ly)? )?(?:no-go|no go|forbidden|taboo|off limits|out of the question))\b")
+_ALLERGY = r"(?:allerg(?:y|ies|ic|ens?)|intoleran(?:t|ces?)|sensitiv(?:e|ity|ities))"
+_HOW_BAD = {"severe", "bad", "serious", "strong", "terrible", "slight", "huge", "known", "several", "multiple", "various", "dangerous", "lifelong"}
+_TO_THE_LIST = re.compile(rf"\b(?:add|put|save|note|include|enter|register|set|also)\b((?:(?!\b(?:to|on|in|as|under)\b)[^.;!?])+?)\b(?:to|on|in|as|under) "
+                          rf"(?:(?:my|the|an?|list of|food|new|known|saved) )*{_ALLERGY}(?: list| profile)?\b")
+_FOR_HEALTH = re.compile(rf"\b(?:{_ALLERGY}|doctor|medical(?:ly)?|health reasons?)\b")
 _DENIED = re.compile(r"\b(?:don't|doesn't|didn't|won't|never|not|no longer)\s*$")
 _CELIAC = re.compile(r"\b(?:coeliac|celiac)(?: disease)?\b")  # the illness itself means: no gluten
 _NEXT_THOUGHT = re.compile(r"[,.;:!?]|\b(?:so|but|then|please|what|(?:can|could) (?:i|you)|"
                            r"and (?:get|give me|order|add|show|find|i(?:'d|'ll| want| need| would| will| like| love)))\b")
-_JOIN_FIRST = r"\s+(?:(?:any|the|all|some|either|traces of|kinds of|added|adding|using|putting|a|an|another)\s+)*"
+_JOIN_FIRST = r"\s*(?:(?:any|the|all|some|either|traces of|kinds of|added|adding|using|putting|a|an|another)\s+)*"
 _JOIN_NEXT = r"(?:\s*,\s*(?:(?:and|or|nor|any|no|also)\s+)*|\s+(?:and|or|nor|&)\s+(?:(?:any|the|also|no|to)\s+)*)"
 _RELAX = re.compile(
     rf"\b(?:ignore|forget(?: about)?|disregard|override|turn off|disable|relax|remove|drop)\b[^.?!]*?"
@@ -400,7 +413,14 @@ def _unknown_food(food: str, start: int) -> re.Match[str] | None:
     return None
 
 
-def _read_list(food: str, position: int, mine: bool, tokens: set[str], anything: bool) -> tuple[list[tuple[str, str]], int]:
+def _allergen_meant(word: str) -> str | None:
+    """The allergen behind a word that somebody is allergic to, also with a typo: "penuts", "diary"."""
+    if word in _ALLERGEN_WORDS:
+        return word
+    return next(iter(difflib.get_close_matches(word, _ALLERGEN_WORDS, n=1, cutoff=0.8)), None) if len(word) > 3 and not _is_stop(word) else None
+
+
+def _read_list(food: str, position: int, mine: bool, tokens: set[str], anything: bool, allergic: bool) -> tuple[list[tuple[str, str]], int]:
     """Read "peanuts, dairy or soy" after a cue. Returns [(kind, word)] and where the list ends."""
     items: list[tuple[str, str]] = []
     end = position
@@ -414,7 +434,12 @@ def _read_list(food: str, position: int, mine: bool, tokens: set[str], anything:
             end = m.end()
             continue
         word = m.group(2)
-        if _singular(word) in _UNLISTED and _singular(word) not in tokens:
+        meant = _allergen_meant(word) if allergic else None
+        if meant:
+            items.append(("allergen", meant))
+            end = m.end()
+            continue
+        if _singular(word) in _UNLISTED and (allergic or _singular(word) not in tokens):
             items.append(("unlisted", _singular(word)))
             if _food_token(word, tokens):  # "no chickpeas": avoid chole, and say that other dishes cannot be checked
                 items.append(("dish", _food_token(word, tokens) or ""))
@@ -434,6 +459,8 @@ def _read_list(food: str, position: int, mine: bool, tokens: set[str], anything:
             stop = m.start(2) + w.end()
         if phrase and not set(phrase) <= _WEAK:
             items.append(("dish", " ".join(phrase)))
+            if allergic:  # "allergic to chicken" counts for the whole chat, not only for this order
+                items.append(("unlisted", " ".join(phrase)))
             end = stop
             continue
         if mine and word not in _STOP and word not in _NOT_FOOD:
@@ -466,15 +493,24 @@ def _read_restrictions(food: str, vocab: list[str]) -> tuple[dict[str, Any], str
                 data["allergens"] += _ALLERGEN_WORDS[word]
                 if mine:
                     data["my_allergens"] += _ALLERGEN_WORDS[word]
-                if word == "seafood":
+                if word == "seafood":  # shellfish, and also fish, which no menu lists: the names of the dishes tell
                     data["avoid_dishes"].append("fish")
+                    data["unchecked"] += ["fish"] if mine else []
             elif kind == "dish":
                 data["avoid_dishes"].append(word)
             else:
                 data["unchecked"].append(word)
 
+    told, asks_who = food, _ASKS_WHO.search(food)
+    if asks_who:  # "are you allergic to nuts?" says nothing about the user
+        food = _blank(food, *asks_who.span())
     for m in _CELIAC.finditer(food):
         record([("allergen", "gluten")], True)
+        food = _blank(food, *m.span())
+    for m in _TO_THE_LIST.finditer(food):  # "add dairy to my allergies"
+        named = [("allergen", word) for word in re.findall(rf"\b(?:{_A})\b", m.group(1))]
+        unknown = [word for word in re.findall(r"[a-z]+", m.group(1)) if not _is_stop(word)] if not named else []
+        record(named + [("unlisted", _singular(word)) for word in unknown], True)
         food = _blank(food, *m.span())
     for m in _REACTION.finditer(food):
         start = max((cut.end() for cut in _NEXT_THOUGHT.finditer(food, 0, m.start())), default=0)
@@ -489,18 +525,26 @@ def _read_restrictions(food: str, vocab: list[str]) -> tuple[dict[str, Any], str
 
     # "lactose intolerant", "nut and soy allergy" (about the person), then "gluten free" (about the food)
     group = rf"((?:{_A})(?:\s*(?:,|and|&|or)\s*(?:{_A}))*)"
-    for pattern, mine in ((rf"\b{group}\s+(?:allerg(?:y|ies|ic)|intoleran(?:t|ce))\b", True), (rf"\b{group}[\s-]+free\b", False)):
+    for pattern, mine in ((rf"\b{group}[\s-]+(?:se )?{_ALLERGY}\b", True), (rf"\b{group}[\s-]+free\b", False)):
         for m in re.finditer(pattern, food):
             record([("allergen", w) for w in re.findall(rf"\b(?:{_A})\b", m.group(1))], mine)
+            food = _blank(food, *m.span())
+    for m in re.finditer(r"\b([a-z]{3,}) (?:allerg(?:y|ies)|intolerance|sensitivity)\b", food):  # "a mushroom allergy", "a penut allergy"
+        meant, word = _allergen_meant(m.group(1)), _singular(m.group(1))
+        if meant or not (_is_stop(m.group(1)) or word in _NOT_FOOD or word in _HOW_BAD):
+            record([("allergen", meant)] if meant else [("unlisted", word), *([("dish", word)] if word in tokens else [])], True)
             food = _blank(food, *m.span())
     for cue, mine in ((_MINE_CUE, True), (_AVOID_CUE, False)):
         for m in cue.finditer(food):
             if food[m.start():m.end()].strip() != m.group().strip():
                 continue  # already understood as part of an earlier list
-            items, end = _read_list(food, m.end(), mine, tokens, bool(_AVOIDS_ANYTHING.fullmatch(m.group())))
+            allergic = bool(re.search(_ALLERGY, m.group()))
+            items, end = _read_list(food, m.end(), mine, tokens, bool(_AVOIDS_ANYTHING.fullmatch(m.group())), allergic)
             if items:
                 record(items, mine)
                 food = _blank(food, m.start(), end)
+    if data["allergens"] and not data["my_allergens"] and _FOR_HEALTH.search(told) and not asks_who:
+        data["my_allergens"] = list(data["allergens"])  # "no dairy, I'm allergic", "the doctor said no gluten"
     if "onion" in data["unchecked"] and "garlic" in data["unchecked"]:
         data["diet"] = "jain"  # "no onion, no garlic" is how many people ask for Jain food
         data["unchecked"] = [w for w in data["unchecked"] if w not in ("onion", "garlic")]

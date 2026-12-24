@@ -223,6 +223,14 @@ def test_quantity_bounds_and_unknown_ids(db):
         orders.track_order(db, uid, "ord_missing")
 
 
+def test_eval_token_accepts_other_spellings_but_guesses_nothing(engine):
+    body = {"diet": "veg", "allergens": [], "city": "Bengaluru", "budget": 500}
+    with TestClient(create_app()) as client:
+        for change, expected in (({"diet": "Non-Veg"}, 200), ({"diet": "vegetarian"}, 200), ({"allergens": None}, 200), ({"city": "bombay"}, 200),
+                                 ({"diet": "vegan"}, 422), ({"diet": None}, 422), ({"budget": 0}, 422), ({"allergens": "peanut"}, 422)):
+            assert client.post("/api/eval/token", json=body | change).status_code == expected, change
+
+
 def test_eval_token_rejects_unknown_city(engine):
     with TestClient(create_app()) as client:
         r = client.post("/api/eval/token", json={"diet": "veg", "allergens": [], "city": "Atlantis"})

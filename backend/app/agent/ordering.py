@@ -28,6 +28,7 @@ from app.agent.replies import (
 from app.agent.state import Pending
 from app.agent.turn import WHAT_NEXT, Turn
 from app.agent.vocabulary import base_name, city_of, cuisine_of, find_restaurant, names_match, size_of
+from app.commerce.rules import unverifiable_allergens
 from app.config import get_settings
 
 _BREAKFAST = "idli dosa upma vada"
@@ -617,6 +618,9 @@ class OrderingSteps(Turn):
         max_eta = self.state.order.max_eta
         if max_eta and p["eta_minutes"] > max_eta:
             self.say(f"That is longer than the {max_eta} minutes you asked for.")
+        unlisted = unverifiable_allergens(list(self.user.allergens)) + self.state.chat.unchecked
+        if unlisted:
+            self.say(f"The menus don't list {join_words(dict.fromkeys(unlisted), 'or')}, so I couldn't check this order for it.")
         if p["high_value"]:
             self.say(f"It's above {money(get_settings().high_value_threshold)}, so I'll ask you to confirm twice.")
         self.ask(

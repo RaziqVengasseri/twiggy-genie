@@ -91,7 +91,7 @@ class Catalogue:
         from app.commerce.rules import dish_violations
 
         d = self.dishes[dish_id]
-        return [v.code for v in dish_violations(diet=diet, user_allergens=allergens, veg_type=d["veg_type"],
+        return [v.code for v in dish_violations(name=d["name"], diet=diet, user_allergens=allergens, veg_type=d["veg_type"],
                                                  jain_friendly=d["jain_friendly"], allergens=d["allergens"])]
 
     def serving(self, city: str, wish: dict[str, Any]) -> set[str]:

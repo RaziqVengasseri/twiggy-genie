@@ -8,6 +8,7 @@ Every cart change, every preview and every placement calls `dish_violations`.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 DIETS = ("veg", "eggetarian", "nonveg", "jain")
@@ -28,34 +29,21 @@ _DIET_ALIASES = {
     "jain": "jain",
 }
 
-_ALLERGEN_ALIASES = {
-    "peanut": ["peanut"],
-    "peanuts": ["peanut"],
-    "groundnut": ["peanut"],
-    "groundnuts": ["peanut"],
-    "tree_nut": ["tree_nut"],
-    "tree nut": ["tree_nut"],
-    "tree nuts": ["tree_nut"],
-    "treenut": ["tree_nut"],
-    "cashew": ["tree_nut"],
-    "almond": ["tree_nut"],
-    "nuts": ["peanut", "tree_nut"],
-    "nut": ["peanut", "tree_nut"],
-    "dairy": ["dairy"],
-    "milk": ["dairy"],
-    "lactose": ["dairy"],
-    "egg": ["egg"],
-    "eggs": ["egg"],
-    "gluten": ["gluten"],
-    "wheat": ["gluten"],
-    "soy": ["soy"],
-    "soya": ["soy"],
-    "shellfish": ["shellfish"],
-    "prawn": ["shellfish"],
-    "prawns": ["shellfish"],
-    "shrimp": ["shellfish"],
-    "crab": ["shellfish"],
+# What people write -> the label on the menus, in the singular. An allergy must never get lost because of its wording, so
+# profiles, MCP clients and Genie's own reading all use this one table.
+_WORDS_FOR = {
+    ("peanut",): "peanut, groundnut, moongfali, mungfali, moongphali, mungphali",
+    ("tree_nut",): "tree nut, treenut, cashew, almond, walnut, pistachio, hazelnut, pecan, macadamia, kaju, badam, akhrot, pista",
+    ("peanut", "tree_nut"): "nut",
+    ("dairy",): "dairy, milk, lactose, casein, whey, cheese, butter, cream, curd, yogurt, yoghurt, ghee, paneer, doodh, dahi, makhan, malai",
+    ("egg",): "egg, anda",
+    ("gluten",): "gluten, wheat, maida, atta, suji, barley, rye, semolina, bread, pasta, flour, celiac, coeliac",
+    ("soy",): "soy, soya, soybean, soya bean, soy sauce, tofu",
+    ("shellfish",): "shellfish, crustacean, prawn, shrimp, crab, lobster, jhinga",
+    ("shellfish", "fish"): "seafood",  # no menu lists "fish", so the names of the dishes have to tell
 }
+ALLERGEN_WORDS: dict[str, tuple[str, ...]] = {word: labels for labels, words in _WORDS_FOR.items() for word in words.split(", ")}
+_NO_ALLERGY = {"", "none", "no", "nil", "na", "n/a", "nothing"}
 
 
 def normalize_diet(value: str | None) -> str | None:
@@ -65,20 +53,26 @@ def normalize_diet(value: str | None) -> str | None:
 
 
 def normalize_allergens(values: list[str] | None) -> list[str]:
-    """Map user words to the dataset's allergen names. Unknown words are kept as-is (lowercase) so
-    the profile records them, but only the seven known allergens can be checked against dishes."""
+    """Map the user's words to the labels on the menus. An unknown word ("sesame") is kept: see `unverifiable_allergens`."""
     result: list[str] = []
     for raw in values or []:
-        key = raw.strip().lower().replace("-", " ")
-        mapped = _ALLERGEN_ALIASES.get(key) or _ALLERGEN_ALIASES.get(key.replace(" ", "_")) or [key]
-        for item in mapped:
-            if item and item not in result:
-                result.append(item)
-    return result
+        word = re.sub(r"[\s_-]+", " ", raw.strip().lower())
+        if word not in _NO_ALLERGY:
+            result += ALLERGEN_WORDS.get(word) or ALLERGEN_WORDS.get(word.removesuffix("s")) or (word,)
+    return list(dict.fromkeys(result))
 
 
 def unverifiable_allergens(allergens: list[str]) -> list[str]:
+    """Allergens that no menu lists. Only the name of a dish can show them, so the user has to be told."""
     return [a for a in allergens if a not in KNOWN_ALLERGENS]
+
+
+def unverifiable_note(allergens: list[str]) -> str | None:
+    unknown = unverifiable_allergens(allergens)
+    if not unknown:
+        return None
+    return (f"The menus do not list {' or '.join(unknown)}. Dishes with that word in their name are left out, but no other dish can be "
+            "checked for it. Tell the user this before they order.")
 
 
 def diet_allows(diet: str, veg_type: str, jain_friendly: bool) -> bool:
@@ -101,6 +95,16 @@ def dish_allergens(veg_type: str, allergens: list[str]) -> set[str]:
     return found
 
 
+def _words(text: str) -> set[str]:
+    return {word.removesuffix("s") for word in re.findall(r"[a-z]+", text.lower())}
+
+
+def allergens_in_dish(*, name: str, veg_type: str, allergens: list[str], user_allergens: list[str]) -> list[str]:
+    """Which of the user's allergens this dish has: by its label or, for one that no menu lists, by its name (Fish Fry)."""
+    listed, named = dish_allergens(veg_type, allergens), _words(name)
+    return sorted(a for a in set(user_allergens) if a in listed or a not in KNOWN_ALLERGENS and _words(a) and _words(a) <= named)
+
+
 @dataclass(frozen=True)
 class Violation:
     code: str  # DIET_VIOLATION | ALLERGEN_VIOLATION
@@ -108,7 +112,7 @@ class Violation:
 
 
 def dish_violations(
-    *, diet: str, user_allergens: list[str], veg_type: str, jain_friendly: bool, allergens: list[str]
+    *, name: str, diet: str, user_allergens: list[str], veg_type: str, jain_friendly: bool, allergens: list[str]
 ) -> list[Violation]:
     violations: list[Violation] = []
     if not diet_allows(diet, veg_type, jain_friendly):
@@ -116,7 +120,7 @@ def dish_violations(
             violations.append(Violation("DIET_VIOLATION", "not Jain-friendly"))
         else:
             violations.append(Violation("DIET_VIOLATION", f"{veg_type} dish does not fit a {diet} diet"))
-    clash = sorted(dish_allergens(veg_type, allergens) & set(user_allergens or []))
+    clash = allergens_in_dish(name=name, veg_type=veg_type, allergens=allergens, user_allergens=user_allergens)
     if clash:
         violations.append(Violation("ALLERGEN_VIOLATION", "contains " + ", ".join(clash)))
     return violations

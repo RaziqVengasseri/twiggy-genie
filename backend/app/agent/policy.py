@@ -16,7 +16,7 @@ from app.agent.replies import allergens_text, money
 from app.agent.state import ConversationState, OrderMemory
 from app.agent.vocabulary import words_of
 from app.commerce.context import UserContext
-from app.commerce.rules import dish_violations
+from app.commerce.rules import allergens_in_dish, dish_violations
 
 DIET_WORDS = {"veg": "vegetarian", "jain": "Jain", "eggetarian": "eggetarian", "nonveg": "non-veg"}
 
@@ -32,18 +32,19 @@ class ActiveRules:
     avoid: tuple[str, ...]
     limit: int | None
     max_eta: int | None
+    unlisted: tuple[str, ...] = ()  # told in this chat, but on no menu ("mushroom"): only a dish's name can show it
 
     def problems(self, dish: Mapping[str, Any]) -> list[str]:
         """Why this dish may not be ordered, in plain words. An empty list means it is fine."""
         found: list[str] = []
         for diet in self.diets:
             for violation in dish_violations(
-                diet=diet, user_allergens=[], veg_type=dish["veg_type"],
+                name=dish["name"], diet=diet, user_allergens=[], veg_type=dish["veg_type"],
                 jain_friendly=bool(dish.get("jain_friendly")), allergens=list(dish.get("allergens") or []),
             ):
                 found.append("isn't Jain-friendly" if "Jain" in violation.message else f"isn't {DIET_WORDS.get(diet, diet)}")
-        contained = set(dish.get("allergens") or []) | ({"egg"} if dish["veg_type"] == "egg" else set())
-        clash = [a for a in self.allergens if a in contained]
+        clash = allergens_in_dish(name=dish["name"], veg_type=dish["veg_type"], allergens=list(dish.get("allergens") or []),
+                                  user_allergens=[*self.allergens, *self.unlisted])
         if clash:
             found.append(f"contains {allergens_text(clash, 'and')}")
         name = words_of(f"{dish['name']} {dish.get('cuisine') or ''}")
@@ -79,6 +80,7 @@ def active_rules(user: UserContext, state: ConversationState) -> ActiveRules:
         avoid=tuple(order.avoid),
         limit=order.limit,
         max_eta=order.max_eta,
+        unlisted=tuple(chat.unchecked),
     )
 
 

@@ -10,6 +10,7 @@
   parameters; outputs are Pydantic models declared via `Annotated[CallToolResult, Model]`, so every
   tool publishes an output schema and returns `structuredContent`.
 - Errors: broken rules and wrong inputs return `isError: true` with JSON `{"error": {code, message, details}}`.
+- Input names: an unknown one is never dropped in silence, see `TwiggyServer.call_tool`.
 - Every tool delegates to the commerce engine, which enforces all guardrails.
 """
 
@@ -73,10 +74,52 @@ Error results are JSON: {"error": {"code", "message", "details"}}.
 """
 
 
+def _own_name(name: str) -> str:
+    """Many clients write maxTotal or max-total for max_total."""
+    return re.sub(r"(?<=[a-z0-9])(?=[A-Z])|[\s-]+", "_", name.strip()).lower()
+
+
 class TwiggyServer(MCPServer):
-    """The library answers a wrong input in plain text. Here it gets the same JSON format as every other error."""
+    """The library, with two differences for inputs.
+
+    - It drops an input name it does not know. An order for "at most 100 rupees" would then go through without its limit.
+      Here a tool that changes something refuses the call, and a tool that only reads answers and says what it did not use.
+    - It reports a wrong input in plain text. Here it is JSON, like every other error.
+    """
+
+    async def list_tools(self):
+        tools = await super().list_tools()
+        for tool in tools:
+            tool.input_schema["additionalProperties"] = False
+        return tools
 
     async def call_tool(self, name: str, arguments: dict[str, Any], context: Context | None = None):
+        tool = next((t for t in await self.list_tools() if t.name == name), None)
+        if tool is None:
+            return await super().call_tool(name, arguments, context)
+        inputs = tool.input_schema.get("properties", {})
+        given: dict[str, Any] = {}
+        unknown: list[str] = []
+        for written, value in arguments.items():
+            own = written if written in inputs else _own_name(written)
+            if value in (None, ""):
+                continue  # some models fill in every field: this one was left empty
+            if own not in inputs or own in given:
+                unknown.append(written)
+                continue
+            is_list = any(kind.get("type") == "array" for kind in inputs[own].get("anyOf", [inputs[own]]))
+            words = is_list and isinstance(value, str) and not value.lstrip().startswith("[")
+            given[own] = [word.strip() for word in value.split(",")] if words else value
+        takes = f"{name} takes {', '.join(inputs) or 'no inputs'}."
+        reads_only = bool(tool.annotations and tool.annotations.read_only_hint)
+        if unknown and not reads_only:
+            log.info("tool_input_unknown tool=%s names=%s", name, [u[:40] for u in unknown])
+            return _error("INVALID_ARGUMENT", f"Nothing was changed, because this input is unknown: {', '.join(unknown)}. {takes}",
+                          {"fields": unknown})
+        result = await self._checked_call(name, given, context)
+        return _with_note(result, f"Not used, because it is unknown: {', '.join(unknown)}. {takes}") if unknown else result
+
+    async def _checked_call(self, name: str, arguments: dict[str, Any], context: Context | None):
         try:
             return await super().call_tool(name, arguments, context)
         except ToolError as exc:
@@ -132,6 +175,15 @@ def _ok(model: BaseModel) -> CallToolResult:
     return CallToolResult(content=[TextContent(type="text", text=json.dumps(data))], structured_content=data)
 
 
+def _with_note(result: CallToolResult, note: str) -> CallToolResult:
+    """The same result with one more thing to know: in its own note if it has one, or else as a second text."""
+    data = result.structured_content
+    if data and "note" in data:
+        data = data | {"note": " ".join(filter(None, (data["note"], note)))}
+        return CallToolResult(content=[TextContent(type="text", text=json.dumps(data))], structured_content=data)
+    return result.model_copy(update={"content": [*result.content, TextContent(type="text", text=note)]})
+
+
 def _error(code: str, message: str, details: dict[str, Any] | None = None) -> CallToolResult:
     payload = {"error": {"code": code, "message": message, "details": details or {}}}
     return CallToolResult(is_error=True, content=[TextContent(type="text", text=json.dumps(payload))])
@@ -164,7 +216,7 @@ _READ = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_
 _WRITE = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=False)
 _DESTRUCTIVE = ToolAnnotations(read_only_hint=False, destructive_hint=True, idempotent_hint=False, open_world_hint=False)
 
-DishId = Annotated[str, Field(description="Dish id from the catalogue, e.g. D0001", min_length=2, max_length=10)]
+DishId = Annotated[str, Field(description="Dish id from the catalogue, e.g. D0001", max_length=80)]
 Quantity = Annotated[int, Field(description="Quantity, 1 to 25", ge=1, le=25)]
 MaxTotal = Annotated[
     int | None,
@@ -232,7 +284,7 @@ async def search_restaurants(
 )
 async def get_menu(
     ctx: Context,
-    restaurant_id: Annotated[str, Field(description="Restaurant id, e.g. R001", min_length=2, max_length=10)],
+    restaurant_id: Annotated[str, Field(description="Restaurant id, e.g. R001", max_length=80)],
 ) -> Annotated[CallToolResult, MenuOut]:
     return await _run(ctx, "get_menu", {"restaurant_id": restaurant_id},
                       lambda s, uid: catalog.get_menu(s, load_user_context(s, uid), restaurant_id))
@@ -277,9 +329,9 @@ async def add_to_cart(
 async def edit_cart(
     ctx: Context,
     action: Annotated[Literal["set_quantity", "remove", "clear", "replace", "set_limit"], Field(description="What to change")],
-    dish_id: Annotated[str | None, Field(description="Dish already in the cart", max_length=10)] = None,
+    dish_id: Annotated[str | None, Field(description="Dish already in the cart", max_length=80)] = None,
     quantity: Annotated[int | None, Field(description="New quantity (0-25)", ge=0, le=25)] = None,
-    new_dish_id: Annotated[str | None, Field(description="Replacement dish for action=replace", max_length=10)] = None,
+    new_dish_id: Annotated[str | None, Field(description="Replacement dish for action=replace", max_length=80)] = None,
     replace_cart: Annotated[bool, Field(description="Allow a replacement from another restaurant")] = False,
     max_total: MaxTotal = None,
     remove_limit: Annotated[
@@ -330,7 +382,7 @@ async def preview_order(ctx: Context) -> Annotated[CallToolResult, PreviewOut]:
 )
 async def place_order(
     ctx: Context,
-    confirmation_id: Annotated[str, Field(description="confirmation_id from preview_order", min_length=4, max_length=60)],
+    confirmation_id: Annotated[str, Field(description="confirmation_id from preview_order", max_length=60)],
     high_value_approval_id: Annotated[
         str | None, Field(description="Only for high-value orders, after the user's second confirmation: approval.approval_id from "
                                       "the result with status needs_high_value_confirmation", max_length=60)
@@ -360,7 +412,7 @@ async def track_order(
 )
 async def cancel_order(
     ctx: Context,
-    order_id: Annotated[str, Field(description="Order id to cancel", min_length=4, max_length=60)],
+    order_id: Annotated[str, Field(description="Order id to cancel", max_length=60)],
 ) -> Annotated[CallToolResult, OrderOut]:
     return await _run(ctx, "cancel_order", {"order_id": order_id}, lambda s, uid: orders.cancel_order(s, uid, order_id))
 

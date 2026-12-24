@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import re
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
+
+from app.commerce.rules import normalize_diet
 
 _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
@@ -65,6 +67,17 @@ class EvalTokenIn(BaseModel):
     allergens: list[str] = Field(default_factory=list, max_length=20)
     city: str = Field(min_length=2, max_length=40)
     budget: int | None = Field(default=None, gt=0, le=100_000)
+
+    @field_validator("diet", mode="before")
+    @classmethod
+    def _other_spellings(cls, value: Any) -> Any:
+        """"Non-Veg" and "vegetarian" are clear. Any other word is refused, because a guessed diet is not safe."""
+        return (normalize_diet(value) or value) if isinstance(value, str) else value
+
+    @field_validator("allergens", mode="before")
+    @classmethod
+    def _none_given(cls, value: Any) -> Any:
+        return [] if value is None else value
 
 
 class EvalTokenOut(BaseModel):

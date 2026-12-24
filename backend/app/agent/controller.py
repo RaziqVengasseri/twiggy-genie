@@ -349,7 +349,8 @@ class Conversationalist(EnquirySteps):
                                               now.max_eta if now.max_eta != known.max_eta else None))
         unknown = [word for word in chat.unchecked if word not in unchecked]
         if unknown:
-            self.say(f"The menus don't list {join_words(unknown, 'or')}, so I can't check for it. Please ask the restaurant before you order.")
+            self.say(f"The menus don't list {join_words(unknown, 'or')}, so I can only leave out dishes with that word in their name. "
+                     "Please ask the restaurant before you order.")
         self.noted_at = len(self.reply_text)
 
     async def run_steps(self, steps: list[dict[str, Any]]) -> None:
