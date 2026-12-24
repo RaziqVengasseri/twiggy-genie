@@ -49,8 +49,10 @@ def _build_engine(url: str) -> Engine:
     connect_args = {"prepare_threshold": None, "connect_timeout": 10}
     if settings.db_pool == "null":
         return create_engine(url, poolclass=NullPool, connect_args=connect_args)
-    # pre_ping and recycle replace connections that the database closed while it was asleep.
-    return create_engine(url, pool_pre_ping=True, pool_recycle=240, pool_size=5, max_overflow=5, connect_args=connect_args)
+    # pre_ping and recycle replace connections that the database closed while it was asleep. "Last in, first out" uses the
+    # newest connection first, so after a pause one connection is renewed, and not all of them in turn.
+    return create_engine(url, pool_pre_ping=True, pool_recycle=240, pool_use_lifo=True, pool_size=5, max_overflow=5,
+                         connect_args=connect_args)
 
 
 def configure_engine(url: str | None = None) -> Engine:

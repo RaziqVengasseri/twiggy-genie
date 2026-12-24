@@ -206,7 +206,7 @@ def place_order(
             message = (
                 f"The total ₹{view.total} is above ₹{settings.high_value_threshold}. Ask the user to confirm "
                 "this high-value order a second time, then call place_order again with the same "
-                "confirmation_id and this high_value_approval_id. No order has been placed."
+                "confirmation_id and with high_value_approval_id set to approval.approval_id. No order has been placed."
             )
             return PlaceOrderOut(
                 status="needs_high_value_confirmation",
@@ -290,10 +290,10 @@ def place_order(
 def order_out(session: Session, order: Order, now) -> OrderOut:
     restaurant = order.restaurant or session.get(Restaurant, order.restaurant_id)
     status = status_at(order, now)
-    timeline = [
-        TimelineStep(status=stage, at=iso(at) or "", reached=status != "CANCELLED" and at <= now)
-        for stage, at in stage_times(order).items()
-    ]
+    steps = stage_times(order)
+    if order.cancelled_at is not None:  # it keeps the steps that it went through; the later ones will never come
+        steps = {stage: at for stage, at in steps.items() if at <= order.cancelled_at} | {"CANCELLED": order.cancelled_at}
+    timeline = [TimelineStep(status=stage, at=iso(at) or "", reached=at <= now) for stage, at in steps.items()]
     return OrderOut(
         order_id=order.id,
         status=status,  # type: ignore[arg-type]

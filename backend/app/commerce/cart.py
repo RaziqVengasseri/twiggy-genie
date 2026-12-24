@@ -1,6 +1,6 @@
 """Cart management with every guardrail applied before anything is written.
 
-The single entry point `_apply_change` handles add, set_quantity, remove, clear and replace:
+The single entry point `_apply_change` handles add, set_quantity, remove, clear, replace and set_limit:
 1. load the user's facts, and lock the cart so that calls sent together run one after the other;
 2. build the proposed cart in memory;
 3. validate any dish being added (exists, open, same city, diet, allergens, quantity);
@@ -30,12 +30,12 @@ from app.db import insert_or
 from app.models import Cart, CartItem, Dish, OrderConfirmation, PendingAction, Restaurant
 from app.timeutil import utcnow
 
-ACTIONS = ("set_quantity", "remove", "clear", "replace")
+ACTIONS = ("set_quantity", "remove", "clear", "replace", "set_limit")
 
 
 @dataclass(frozen=True)
 class ProposedChange:
-    action: str  # add | set_quantity | remove | clear | replace
+    action: str  # add | set_quantity | remove | clear | replace | set_limit (no dish changes)
     dish_id: str | None = None
     quantity: int | None = None
     new_dish_id: str | None = None
@@ -145,7 +145,7 @@ def _budget_message(amount: int, budget: int | None) -> str:
     return (
         f"This change brings the cart to ₹{amount}, above the default budget of ₹{budget}. "
         "Ask the user to approve this amount for this order only, then resubmit the same change "
-        "with budget_approval_id. The cart is unchanged until then."
+        "with budget_approval_id set to approval.approval_id. The cart is unchanged until then."
     )
 
 
@@ -196,6 +196,8 @@ def edit_cart(
         raise CommerceError("INVALID_ARGUMENT", "set_quantity needs quantity")
     if action == "replace" and not new_dish_id:
         raise CommerceError("INVALID_ARGUMENT", "replace needs new_dish_id")
+    if action == "set_limit" and max_total is None and not remove_limit:
+        raise CommerceError("INVALID_ARGUMENT", "set_limit needs max_total, or remove_limit=true")
     change = ProposedChange(
         action,
         dish_id.strip().upper() if dish_id else None,
@@ -337,10 +339,11 @@ def _apply_change(
     cart.restaurant_id = new_restaurant_id
     if max_total is not None or remove_limit:
         cart.spending_limit = max_total
+    elif change.action == "clear":  # a new start. Taking out the last dish is not one, so the user's limit stays
+        cart.spending_limit = None
     if approved_now is not None:
         cart.budget_override = approved_now
     if not proposed:
-        cart.spending_limit = None
         cart.budget_override = None
     cart.updated_at = utcnow()  # forces the versioned UPDATE even if only items changed
     try:
@@ -365,6 +368,7 @@ def _applied_message(change: ProposedChange, total: int) -> str:
         "remove": "Item removed",
         "clear": "Cart cleared",
         "replace": "Item replaced",
+        "set_limit": "Spending limit changed",
     }
     return f"{verbs[change.action]}. Cart total is now ₹{total}. Any earlier preview is no longer valid."
 

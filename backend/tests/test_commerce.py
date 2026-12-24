@@ -176,6 +176,39 @@ def test_removing_the_limit_still_leaves_the_budget_rule(db):
     assert out.status == "pending_approval" and out.cart.total == 343
 
 
+@pytest.mark.parametrize("change", [{"action": "remove"}, {"action": "set_quantity", "quantity": 0}])
+def test_a_limit_stays_when_the_last_dish_is_taken_out(db, change):
+    """Only a placed order, a cleared cart or the user ends a limit. An empty cart alone does not."""
+    uid = make_user(db, budget=5000)
+    cart_svc.add_to_cart(db, uid, "D0020", max_total=300)  # D0020 costs 286
+    out = cart_svc.edit_cart(db, uid, dish_id="D0020", **change)
+    assert (out.cart.total, out.cart.budget.spending_limit) == (0, 300)
+    with pytest.raises(CommerceError) as exc:
+        cart_svc.add_to_cart(db, uid, "D0001")  # D0001 costs 343
+    assert _codes(exc) == "SPENDING_LIMIT_EXCEEDED"
+    assert cart_svc.edit_cart(db, uid, "clear").cart.budget.spending_limit is None
+    assert cart_svc.add_to_cart(db, uid, "D0001").cart.total == 343
+
+
+def test_a_limit_can_be_set_and_lifted_without_touching_the_dishes(db):
+    uid = make_user(db, budget=5000)
+    assert cart_svc.edit_cart(db, uid, "set_limit", max_total=300).cart.budget.spending_limit == 300  # before the first dish
+    with pytest.raises(CommerceError) as exc:
+        cart_svc.add_to_cart(db, uid, "D0001")
+    assert _codes(exc) == "SPENDING_LIMIT_EXCEEDED"
+    assert cart_svc.edit_cart(db, uid, "set_limit", remove_limit=True).cart.budget.spending_limit is None
+    cart_svc.add_to_cart(db, uid, "D0001")
+    preview = orders.preview_order(db, uid)
+    out = cart_svc.edit_cart(db, uid, "set_limit", max_total=300)  # below the total: the dish stays, the order has to wait
+    assert (out.cart.total, out.cart.budget.spending_limit) == (343, 300)
+    for order_now, code in ((lambda: orders.place_order(db, uid, preview.confirmation_id), "CONFIRMATION_INVALIDATED"),
+                            (lambda: orders.preview_order(db, uid), "SPENDING_LIMIT_EXCEEDED"),
+                            (lambda: cart_svc.edit_cart(db, uid, "set_limit"), "INVALID_ARGUMENT")):
+        with pytest.raises(CommerceError) as exc:
+            order_now()
+        assert _codes(exc) == code
+
+
 def test_jain_only_search_is_stricter_than_a_vegetarian_profile(db):
     user = load_user_context(db, make_user(db, diet="veg"))
 
@@ -326,6 +359,20 @@ def test_status_timeline_and_eta(db):
     assert status_at(order, t0 + timedelta(minutes=2, seconds=1)) == "PREPARING"
     assert status_at(order, order.out_for_delivery_at) == "OUT_FOR_DELIVERY"
     assert status_at(order, order.delivered_at) == "DELIVERED"
+
+
+def test_a_cancelled_order_keeps_only_the_steps_it_went_through(db):
+    """Found with the MCP Inspector: a cancelled order said that it was never placed, and still listed a delivery time."""
+    uid = make_user(db)
+    cart_svc.add_to_cart(db, uid, "D0001")
+    placed = orders.place_order(db, uid, orders.preview_order(db, uid).confirmation_id).order
+    assert [(step.status, step.reached) for step in placed.timeline] == [
+        ("PLACED", True), ("ACCEPTED", False), ("PREPARING", False), ("OUT_FOR_DELIVERY", False), ("DELIVERED", False)]
+    order = db.get(Order, placed.order_id)
+    order.cancelled_at = order.accepted_at + timedelta(seconds=10)
+    seen = orders.order_out(db, order, order.delivered_at + timedelta(hours=1))
+    assert [(step.status, step.reached) for step in seen.timeline] == [("PLACED", True), ("ACCEPTED", True), ("CANCELLED", True)]
+    assert seen.status == "CANCELLED" and seen.timeline[-1].at == seen.cancelled_at
 
 
 def test_minutes_remaining_follow_the_promised_eta_at_any_speed(db, monkeypatch):

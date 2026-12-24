@@ -97,7 +97,7 @@ class BudgetStatus(BaseModel):
 
 
 class ApprovalRequest(BaseModel):
-    approval_id: str
+    approval_id: str = Field(description="After the user's yes, send it back as budget_approval_id or high_value_approval_id (see kind)")
     kind: Literal["budget_approval", "high_value_approval"]
     amount: int
     expires_at: str

@@ -44,17 +44,21 @@ The user's location is the city centre (the mean position of that city's restaur
 | `search_restaurants` | `query?`, `cuisine?`, `veg_only?`, `jain_only?`, `nonveg_only?`, `max_price?`, `min_rating?`, `max_eta_minutes?`, `min_spice?`, `max_spice?`, `exclude_allergens?`, `include_closed?`, `limit?` (1–20, default 8), `match_all_words?`, `sort_by?` (`best` / `price` / `eta` / `mildest` / `spiciest`) | `results[]` (restaurant + up to 5 matching dishes with `eta_minutes`), `constraints`, `excluded` counts, `note` |
 | `get_menu` | `restaurant_id` | `restaurant`, `orderable`, `not_orderable_reason`, `dishes[]` with `allowed_for_user` and `blocked_reasons` |
 | `add_to_cart` | `dish_id`, `quantity=1`, `max_total?`, `replace_cart=false`, `budget_approval_id?` | `status` (`applied` / `pending_approval`), `message`, `cart`, `approval?` |
-| `edit_cart` | `action` (`set_quantity` / `remove` / `clear` / `replace`), `dish_id?`, `quantity?`, `new_dish_id?`, `replace_cart?`, `max_total?`, `remove_limit=false`, `budget_approval_id?` | same as `add_to_cart` |
+| `edit_cart` | `action` (`set_quantity` / `remove` / `clear` / `replace` / `set_limit`), `dish_id?`, `quantity?`, `new_dish_id?`, `replace_cart?`, `max_total?`, `remove_limit=false`, `budget_approval_id?` | same as `add_to_cart` |
 | `view_cart` | none | `items[]` (with `jain_friendly`, allergens and spice level), `total`, `eta_minutes`, `budget`, `pending_approval?` |
 | `preview_order` | none | `confirmation_id`, `expires_at`, `items`, `total`, `eta_minutes`, `delivery_address`, `high_value`, `requires_second_confirmation`, `instructions` |
 | `place_order` | `confirmation_id`, `high_value_approval_id?` | `status` (`placed` / `already_placed` / `needs_high_value_confirmation`), `order?`, `approval?` |
-| `track_order` | `order_id?` (latest if omitted) | `status`, `timeline[]`, `minutes_remaining`, `cancellable`, items, total |
+| `track_order` | `order_id?` (latest if omitted) | `status`, `timeline[]` (a cancelled order: the steps it went through, then `CANCELLED`), `minutes_remaining`, `cancellable`, items, total |
 | `cancel_order` | `order_id` | the cancelled order |
 
 Only a few dishes per restaurant are returned, so use `sort_by` for questions such as "the cheapest dosa" or "the fastest
 lunch". Sorting looks at every dish before the list is shortened.
 
 Several tool calls at the same moment are safe: changes to one cart run one after another.
+
+`max_total` is the limit that the user stated for this order. The server keeps it with the cart and refuses everything above it.
+It ends when the order is placed, when the cart is cleared, or when the user changes it: `edit_cart` with `set_limit` and a new
+`max_total`, or with `remove_limit=true`. Taking out the last dish does not end it.
 
 Error codes (in `content[0].text` as JSON, with `isError: true`):
 
@@ -65,15 +69,31 @@ Error codes (in `content[0].text` as JSON, with `isError: true`):
 - Approvals: `APPROVAL_NOT_FOUND`, `APPROVAL_EXPIRED`, `APPROVAL_MISMATCH`.
 - Confirmations: `CONFIRMATION_NOT_FOUND`, `CONFIRMATION_EXPIRED`, `CONFIRMATION_INVALIDATED`.
 - Cancellation: `ORDER_ALREADY_CANCELLED`, `CANCELLATION_NOT_ALLOWED`.
-- Other: `UNAUTHENTICATED`, `INTERNAL_ERROR`.
+- Other: `INVALID_ARGUMENT` (a wrong or missing input; `details.fields` names each one), `UNAUTHENTICATED`, `INTERNAL_ERROR`.
 
 ### Approval protocol for any MCP client
 
 1. `add_to_cart` returns `pending_approval`. Nothing has changed yet. Ask the user to approve `approval.amount`,
-   then repeat the same call with `budget_approval_id`.
+   then repeat the same call with `budget_approval_id` set to `approval.approval_id` of that answer.
 2. Call `preview_order`, show the preview to the user, and wait for an explicit yes.
 3. Call `place_order(confirmation_id)`. Above ₹2,000 it returns `needs_high_value_confirmation`: ask again, then call
-   `place_order(confirmation_id, high_value_approval_id)`.
+   `place_order(confirmation_id, high_value_approval_id)`, again with `approval.approval_id` of that answer.
+
+### Try it with MCP Inspector
+
+Tested with version 2.13.0, which needs Node 22.19 or newer. Get a token first (`POST /api/eval/token`, or the page "Connect an
+assistant") and put it in place of `TOKEN`. For the live site, use its address instead of `http://localhost:8000`.
+
+```bash
+# list the 9 tools and check their schemas
+npx @modelcontextprotocol/inspector@2.13.0 --cli http://localhost:8000/mcp --transport http --header "Authorization: Bearer TOKEN" --method tools/list --strict
+
+# call one tool
+npx @modelcontextprotocol/inspector@2.13.0 --cli http://localhost:8000/mcp --transport http --header "Authorization: Bearer TOKEN" --method tools/call --tool-name search_restaurants --tool-arg query=dosa --tool-arg max_price=300
+
+# or open its web page, switch the connection on and choose "Tools"
+npx @modelcontextprotocol/inspector@2.13.0 --web --transport http --server-url http://localhost:8000/mcp --header "Authorization: Bearer TOKEN"
+```
 
 ## REST API (browser and scripts)
 

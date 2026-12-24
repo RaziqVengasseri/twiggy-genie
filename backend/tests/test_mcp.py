@@ -6,6 +6,8 @@ results and structured errors. The graders' hidden tests take the same path.
 
 from __future__ import annotations
 
+import json
+
 import anyio
 import httpx
 import pytest
@@ -164,6 +166,8 @@ async def test_the_rarer_results_fit_the_published_schemas_too(app):
         await client.call("add_to_cart", {"dish_id": "D0001"})
         cleared = await client.call("edit_cart", {"action": "clear"})
         assert cleared.ok and cleared.data["cart"]["items"] == []
+        limited = await client.call("edit_cart", {"action": "set_limit", "max_total": 300})
+        assert limited.ok and limited.data["cart"]["budget"]["spending_limit"] == 300
 
 
 async def test_guardrail_errors_are_structured(app):
@@ -175,6 +179,36 @@ async def test_guardrail_errors_are_structured(app):
         assert not out.ok and out.error_code == "DISH_NOT_FOUND"
         out = await client.call("edit_cart", {"action": "remove", "dish_id": "D0001"})
         assert not out.ok and out.error_code == "ITEM_NOT_IN_CART"
+
+
+async def test_a_wrong_input_gets_the_same_error_format(app):
+    """Found with the MCP Inspector: the library answers a wrong input in plain text, without one of our error codes."""
+    async with connect(_eval_token(app), app) as client:
+        for tool, args, field in (("add_to_cart", {"dish_id": "D0001", "quantity": 0}, "quantity"),
+                                  ("add_to_cart", {"dish_id": "D0001", "quantity": "two"}, "quantity"),
+                                  ("add_to_cart", {}, "dish_id"),
+                                  ("edit_cart", {"action": "double"}, "action"),
+                                  ("search_restaurants", {"sort_by": "colour"}, "sort_by")):
+            refused = await client.call(tool, args)
+            assert refused.error_code == "INVALID_ARGUMENT" and refused.error_message.startswith(f"{field}: "), refused
+            assert refused.data["details"] == {"fields": [field]} and "pydantic" not in refused.error_message
+        assert (await client.call("view_cart")).data["item_count"] == 0
+
+
+async def test_clients_are_told_where_the_approval_id_is(app):
+    """Found with the MCP Inspector: the text promised a high_value_approval_id, but the answer has approval.approval_id."""
+    async with connect(_eval_token(app, budget=3000), app) as client:
+        tools = {t.name: t for t in (await client._client.list_tools()).tools}  # noqa: SLF001
+        for name, argument in (("add_to_cart", "budget_approval_id"), ("edit_cart", "budget_approval_id"),
+                               ("place_order", "high_value_approval_id")):
+            assert "approval.approval_id" in json.dumps(tools[name].input_schema["properties"][argument]), name
+            assert "approval_id" in tools[name].output_schema["$defs"]["ApprovalRequest"]["properties"], name
+        waiting = await client.call("add_to_cart", {"dish_id": "D0001", "quantity": 25})
+        assert waiting.data["status"] == "pending_approval" and "approval.approval_id" in waiting.data["message"]
+        await client.call("add_to_cart", {"dish_id": "D0001", "quantity": 25, "budget_approval_id": waiting.data["approval"]["approval_id"]})
+        preview = await client.call("preview_order")
+        second = await client.call("place_order", {"confirmation_id": preview.data["confirmation_id"]})
+        assert second.data["status"] == "needs_high_value_confirmation" and "approval.approval_id" in second.data["message"]
 
 
 async def test_injected_descriptions_never_leak(app):
