@@ -172,7 +172,7 @@ def _log_call(auth: AuthContext | None, tool: str, args: dict[str, Any], ok: boo
 
 def _ok(model: BaseModel) -> CallToolResult:
     data = model.model_dump(mode="json")
-    return CallToolResult(content=[TextContent(type="text", text=json.dumps(data))], structured_content=data)
+    return CallToolResult(content=[TextContent(type="text", text=json.dumps(data, ensure_ascii=False))], structured_content=data)
 
 
 def _with_note(result: CallToolResult, note: str) -> CallToolResult:
@@ -180,13 +180,13 @@ def _with_note(result: CallToolResult, note: str) -> CallToolResult:
     data = result.structured_content
     if data and "note" in data:
         data = data | {"note": " ".join(filter(None, (data["note"], note)))}
-        return CallToolResult(content=[TextContent(type="text", text=json.dumps(data))], structured_content=data)
+        return CallToolResult(content=[TextContent(type="text", text=json.dumps(data, ensure_ascii=False))], structured_content=data)
     return result.model_copy(update={"content": [*result.content, TextContent(type="text", text=note)]})
 
 
 def _error(code: str, message: str, details: dict[str, Any] | None = None) -> CallToolResult:
     payload = {"error": {"code": code, "message": message, "details": details or {}}}
-    return CallToolResult(is_error=True, content=[TextContent(type="text", text=json.dumps(payload))])
+    return CallToolResult(is_error=True, content=[TextContent(type="text", text=json.dumps(payload, ensure_ascii=False))])
 
 
 async def _run(ctx: Context, tool: str, args: dict[str, Any], fn: Callable[[Session, str], BaseModel]) -> CallToolResult:
@@ -238,15 +238,17 @@ BudgetApproval = Annotated[
     name="search_restaurants",
     description=(
         "Find dishes and restaurants in the user's city that fit their diet and allergens (always enforced). "
-        "Filters: query (dish/restaurant words), cuisine, veg_only, jain_only, nonveg_only, max_price per dish, min_rating (restaurant), "
-        "max_eta_minutes (prep + travel), min_spice/max_spice (0-5), exclude_allergens. Closed restaurants are "
-        "excluded unless include_closed=true. 'excluded' explains what the filters removed."
+        "Filters: query (words of a dish, cuisine or restaurant name), cuisine, veg_only, jain_only, nonveg_only, max_price per dish, "
+        "min_rating (restaurant), max_eta_minutes (prep + travel), min_spice/max_spice (0-5), exclude_allergens. Closed restaurants are "
+        "excluded unless include_closed=true. 'excluded' explains what the filters removed. Read 'note': it says when no dish has the "
+        "name that was asked for and the results are only similar."
     ),
     annotations=_READ,
 )
 async def search_restaurants(
     ctx: Context,
-    query: Annotated[str | None, Field(description="Free text, e.g. 'paneer biryani'", max_length=100)] = None,
+    query: Annotated[str | None, Field(
+        description="Words of a name, e.g. 'paneer biryani'. Use the other fields for diet, allergens, price, spice and time", max_length=100)] = None,
     cuisine: Annotated[str | None, Field(description="e.g. North Indian, Chinese, Biryani", max_length=40)] = None,
     veg_only: Annotated[bool, Field(description="Only vegetarian dishes")] = False,
     max_price: Annotated[int | None, Field(description="Maximum price per dish in rupees", gt=0)] = None,

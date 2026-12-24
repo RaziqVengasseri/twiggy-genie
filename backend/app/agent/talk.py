@@ -6,7 +6,7 @@ Each step says only what is stored. What nobody has stored (traces, the rider's 
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import datetime
 from typing import Any
 
 from app.agent.enquiries import ABILITIES, EnquirySteps
@@ -17,8 +17,7 @@ from app.agent.topics import TOPICS
 from app.agent.turn import WHAT_NEXT
 from app.agent.vocabulary import base_name, cities, size_of
 from app.config import get_settings
-
-INDIA = timezone(timedelta(hours=5, minutes=30))
+from app.timeutil import INDIA
 
 
 class TalkSteps(EnquirySteps):
@@ -290,5 +289,4 @@ class TalkSteps(EnquirySteps):
 
 
 def _in_india(moment: str) -> str:
-    placed = datetime.fromisoformat(moment)
-    return (placed if placed.tzinfo else placed.replace(tzinfo=UTC)).astimezone(INDIA).strftime("%d %B at %H:%M").lstrip("0")
+    return datetime.fromisoformat(moment).astimezone(INDIA).strftime("%d %B at %H:%M").lstrip("0")

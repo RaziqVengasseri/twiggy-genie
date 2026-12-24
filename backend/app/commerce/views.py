@@ -63,19 +63,21 @@ class SearchExclusions(BaseModel):
 
 
 class SearchOut(BaseModel):
-    results: list[RestaurantMatch]
+    """The note comes first on purpose: a client that cuts long results must not lose it."""
+
+    note: str | None = Field(default=None, description="What the user should know, such as that no dish has the name they asked for")
     total_matching_dishes: int
     constraints: AppliedConstraints
     excluded: SearchExclusions
-    note: str | None = None
+    results: list[RestaurantMatch]
 
 
 class MenuOut(BaseModel):
+    note: str | None = Field(default=None, description="What the user should know, such as an allergy that no menu lists")
     restaurant: RestaurantOut
     orderable: bool
     not_orderable_reason: str | None = None
     dishes: list[DishOut]
-    note: str | None = Field(default=None, description="Something the user should know, such as an allergy that no menu lists")
 
 
 class CartLineOut(BaseModel):

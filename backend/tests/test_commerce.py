@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import pytest
 from sqlalchemy import select
@@ -14,7 +14,7 @@ from app.commerce.context import load_user_context
 from app.commerce.errors import CommerceError
 from app.commerce.simulator import status_at
 from app.config import get_settings
-from app.models import Order, OrderConfirmation
+from app.models import Order, OrderConfirmation, Restaurant
 from app.timeutil import utcnow
 from tests.conftest import find_dish, make_user
 
@@ -52,6 +52,56 @@ def test_search_reports_why_nothing_matched(db):
     result = catalog.search(db, load_user_context(db, uid), SearchFilters(cuisine="Chinese"))
     assert result.results == []  # Hyderabad has no Chinese restaurant at all
     assert result.note
+
+
+@pytest.mark.parametrize(("text", "holds"), [
+    ("noodles without egg", lambda d: "Noodles" in d.name and "egg" not in d.allergens and d.veg_type != "egg"),
+    ("peanut-free dessert", lambda d: "peanut" not in d.allergens),
+    ("snack, no nuts and no dairy", lambda d: not {"peanut", "tree_nut", "dairy"} & set(d.allergens)),
+    ("non-veg", lambda d: d.veg_type == "nonveg"),
+    ("vegetarian dinner", lambda d: d.veg_type == "veg"),
+    ("jain dessert", lambda d: d.jain_friendly),
+    ("vegan", lambda d: d.veg_type == "veg" and "dairy" not in d.allergens),
+    ("masala dosa under 300", lambda d: "Masala Dosa" in d.name and d.price <= 300),
+])
+def test_a_rule_inside_the_search_text_is_a_rule(db, text, holds):
+    """A client may put the whole wish into `query`. Word by word, "noodles without egg" would find Egg Fried Rice."""
+    user = load_user_context(db, make_user(db, diet="nonveg"))
+    dishes = [d for m in catalog.search(db, user, SearchFilters(query=text, limit=20, dishes_per_restaurant=25)).results for d in m.dishes]
+    assert dishes and all(map(holds, dishes))
+
+
+def test_search_says_when_it_did_not_find_the_dish(db):
+    """Similar dishes are shown, but never as if they were the one that was asked for."""
+    user = load_user_context(db, make_user(db, diet="veg", allergens=["soy"]))
+
+    def ask(text: str) -> tuple[set[str], str]:
+        found = catalog.search(db, user, SearchFilters(query=text))
+        return {d.name for m in found.results for d in m.dishes}, found.note or ""
+
+    names, note = ask("butter chicken")
+    assert names and not any("Chicken" in name for name in names)
+    assert "No dish that fits has all the words of 'butter chicken'" in note and "for the user's diet" in note and "do not swap" in note
+    names, note = ask("chilli paneer")
+    assert names and not any("Chilli" in name for name in names) and "for allergens (soy)" in note  # dairy is in it too, but it is no problem here
+    names, note = ask("paneer pizza")
+    assert names and "No dish, cuisine or restaurant in Bengaluru is called: pizza" in note
+    names, note = ask("pizza")
+    assert not names and "pizza" in note
+    for text in ("masala dosa", "2 masala dosas please", "Mysore masala dosa (large)"):
+        names, note = ask(text)
+        assert names and all("Masala Dosa" in name for name in names) and not note
+    names, note = ask("biriyani")
+    assert not names and "biriyani" in note  # there is no biryani in Bengaluru
+
+
+def test_a_restaurant_in_the_search_text_is_the_only_one_shown(db):
+    user = load_user_context(db, make_user(db))
+    found = catalog.search(db, user, SearchFilters(query="masala dosa from Chaat Hub 1"))
+    assert [m.restaurant.name for m in found.results] == ["Chaat Hub 1"] and all("Masala Dosa" in d.name for d in found.results[0].dishes)
+    closed = db.scalars(select(Restaurant).where(Restaurant.city == "Bengaluru", Restaurant.is_open.is_(False))).first()
+    found = catalog.search(db, user, SearchFilters(query=closed.name))
+    assert not found.results and f"{closed.name}: closed" in found.note
 
 
 def test_search_eta_filter_uses_prep_plus_travel(db):
@@ -352,6 +402,13 @@ def test_profile_change_invalidates_preview(db):
 
 
 # --------------------------------------------------------------------------- tracking and cancellation
+
+
+def test_times_are_sent_in_indian_time_with_the_offset(db):
+    """An assistant reads the clock time out as it stands. A real model announced a time in UTC as "22:47 IST"."""
+    from app.timeutil import iso
+
+    assert iso(datetime(2026, 12, 24, 22, 7, 21, 5)) == "2026-12-25T03:37:21+05:30" and iso(None) is None
 
 
 def test_status_timeline_and_eta(db):

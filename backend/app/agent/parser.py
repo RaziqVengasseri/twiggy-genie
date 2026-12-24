@@ -22,6 +22,7 @@ from app.agent.answers import classify_answer
 from app.agent.intent import A_DESSERT, QUALITIES, SOFT_QUALITIES, VEGAN_AVOIDS, Intent, ItemWish, stricter, strictest
 from app.agent.mood import Held, held_back
 from app.agent.topics import TOPICS
+from app.commerce.free_text import SPELLINGS
 from app.commerce.rules import ALLERGEN_WORDS, KNOWN_ALLERGENS
 
 # --------------------------------------------------------------------------- words and numbers
@@ -113,10 +114,6 @@ def _blank(text: str, start: int, end: int) -> str:
 
 # Food words that say nothing on their own ("a veg special").
 _WEAK = {"veg", "special", "combo", "large", "regular", "coastal"}
-_ALIASES = {"idly": "idli", "idlie": "idli", "wada": "vada", "jamoon": "jamun", "biriyani": "biryani",
-            "briyani": "biryani", "biriani": "biryani", "panneer": "paneer", "panner": "paneer", "panir": "paneer", "chowmein": "noodle", "nan": "naan",
-            # English names
-            "shrimp": "prawn", "chickpea": "chole", "chana": "chole", "channa": "chole", "lentil": "dal", "daal": "dal", "dhal": "dal"}
 # Food that no menu here has. The words only look like a typo of one that some menu has: fries are not fried rice.
 _NOT_A_TYPO = {"fries", "chaas", "thai", "deal"}
 _MADE_65 = {"chicken", "paneer", "gobi", "gobhi", "fish", "mushroom", "egg", "prawn", "mutton", "veg", "corn", "aloo", "potato"}
@@ -189,8 +186,8 @@ def _food_token(word: str, tokens: set[str]) -> str | None:
     single = _singular(word)
     if single in tokens:
         return single
-    if single in _ALIASES and _ALIASES[single] in tokens:
-        return _ALIASES[single]
+    if SPELLINGS.get(single) in tokens:
+        return SPELLINGS[single]
     if len(single) < 4 or _is_stop(word) or single in _STOP or single in _NOT_A_TYPO:
         return None
     same_letter = [t for t in tokens if t[0] == single[0] and len(t) > 3]

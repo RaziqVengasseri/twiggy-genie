@@ -41,7 +41,7 @@ The user's location is the city centre (the mean position of that city's restaur
 
 | Tool | Inputs | Output (structuredContent) |
 |---|---|---|
-| `search_restaurants` | `query?`, `cuisine?`, `veg_only?`, `jain_only?`, `nonveg_only?`, `max_price?`, `min_rating?`, `max_eta_minutes?`, `min_spice?`, `max_spice?`, `exclude_allergens?`, `include_closed?`, `limit?` (1–20, default 8), `match_all_words?`, `sort_by?` (`best` / `price` / `priciest` / `eta` / `mildest` / `spiciest`) | `results[]` (restaurant + up to 5 matching dishes with `eta_minutes`), `constraints`, `excluded` (how many dishes each rule removed, and `allergen_names`), `note` |
+| `search_restaurants` | `query?`, `cuisine?`, `veg_only?`, `jain_only?`, `nonveg_only?`, `max_price?`, `min_rating?`, `max_eta_minutes?`, `min_spice?`, `max_spice?`, `exclude_allergens?`, `include_closed?`, `limit?` (1–20, default 8), `match_all_words?`, `sort_by?` (`best` / `price` / `priciest` / `eta` / `mildest` / `spiciest`) | `note`, `total_matching_dishes`, `constraints`, `excluded` (how many dishes each rule removed, and `allergen_names`), `results[]` (restaurant + up to 5 matching dishes with `eta_minutes`) |
 | `get_menu` | `restaurant_id` | `restaurant`, `orderable`, `not_orderable_reason`, `dishes[]` with `allowed_for_user` and `blocked_reasons` |
 | `add_to_cart` | `dish_id`, `quantity=1`, `max_total?`, `replace_cart=false`, `budget_approval_id?` | `status` (`applied` / `pending_approval`), `message`, `cart`, `approval?` |
 | `edit_cart` | `action` (`set_quantity` / `remove` / `clear` / `replace` / `set_limit`), `dish_id?`, `quantity?`, `new_dish_id?`, `replace_cart?`, `max_total?`, `remove_limit=false`, `budget_approval_id?` | same as `add_to_cart` |
@@ -53,6 +53,13 @@ The user's location is the city centre (the mean position of that city's restaur
 
 Only a few dishes per restaurant are returned, so use `sort_by` for questions such as "the cheapest dosa" or "the fastest
 lunch". Sorting looks at every dish before the list is shortened.
+
+`query` is compared with the names of dishes, cuisines and restaurants. A diet, an allergen or a price limit inside the text is
+applied as the rule it is, so "noodles without egg" never finds Egg Fried Rice. If a dish has every word, only such dishes are
+returned. If none has, similar ones are shown, and `note` says so with the reason: "Left out: 12 for allergens (peanut)".
+`note` is the first field, because some clients cut long results.
+
+Times are Indian time with the offset, for example `2026-12-25T19:30:00+05:30`.
 
 Several tool calls at the same moment are safe: changes to one cart run one after another.
 
