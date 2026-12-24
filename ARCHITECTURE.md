@@ -4,8 +4,8 @@ Twiggy Genie lets a customer order food by chatting, either in Twiggy's own assi
 MCP-capable assistant. Every path reaches the same commerce engine, which is the only code allowed to change
 carts and orders and which enforces every rule.
 
-This document describes what is implemented. The original design proposal it grew from is kept at
-`../ARCHITECTURE.md` (outside this repository folder).
+This document describes what is implemented. How Genie understands a conversation is described in
+[docs/CONVERSATION_DESIGN.md](docs/CONVERSATION_DESIGN.md).
 
 ## 1. System context
 

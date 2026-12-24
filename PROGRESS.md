@@ -61,7 +61,7 @@ the deployment, one real MCP client, study, and the submission (27 December, 11:
 - A private Postgres 18 cluster at `twiggy-genie/.pgdata` on port 54329 (trust auth, git-ignored), with databases
   `twiggy` (seeded, demo users) and `twiggy_test`. Restart it with `pg_ctl -D .pgdata -o "-p 54329" start`.
 - `backend/.env` (git-ignored) points at that database and serves the built UI from FastAPI on port 8000.
-- A preview launch config is at `../.claude/launch.json` (Accio root, outside the project).
+- The launch settings for the preview are kept only on this machine, one folder above the project.
 
 ## Exact next steps for the author
 
