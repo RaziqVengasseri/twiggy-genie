@@ -78,7 +78,7 @@ def _check_money_rules(user: UserContext, cart: Cart, total: int) -> None:
 def preview_order(session: Session, user_id: str) -> PreviewOut:
     settings = get_settings()
     user = load_user_context(session, user_id)
-    cart = get_or_create_cart(session, user_id)
+    cart = get_or_create_cart(session, user_id, lock=True)
     restaurant = _check_cart_is_orderable(session, user, cart)
     view = cart_view(session, user, cart)
     _check_money_rules(user, cart, view.total)
@@ -160,6 +160,7 @@ def place_order(
 ) -> PlaceOrderOut:
     settings = get_settings()
     now = utcnow()
+    cart = get_or_create_cart(session, user_id, lock=True)  # first, so everything below is read after any other call finished
     confirmation = session.get(OrderConfirmation, (confirmation_id or "").strip())
     if confirmation is None or confirmation.user_id != user_id:
         raise CommerceError(
@@ -181,7 +182,6 @@ def place_order(
         raise CommerceError("CONFIRMATION_EXPIRED", "The preview expired. Call preview_order again.")
 
     user = load_user_context(session, user_id)
-    cart = get_or_create_cart(session, user_id)
     view = cart_view(session, user, cart)
     if (
         cart.version != confirmation.cart_version

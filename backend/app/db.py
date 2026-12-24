@@ -1,16 +1,21 @@
 """Database engine and session factory.
 
 The engine is created lazily so tests can point the app at a different database before first use.
-Sessions are short-lived: open, do one unit of work, commit, close. No code holds a transaction open
-while waiting on the network (for example while the agent calls an MCP tool).
+
+There are few connections (ten per process) and many requests. So a connection is borrowed for one unit of work inside
+one thread, and given back before the code waits for anything else: a model, an MCP call, a free thread, or the client.
+A request that kept its connection until the end would, with enough users at once, stop the whole server.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from typing import Any
 
+import anyio
 from sqlalchemy import Engine, create_engine, event
+from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import NullPool, StaticPool
 
@@ -35,9 +40,13 @@ def _build_engine(url: str) -> Engine:
             cursor.close()
 
         return engine
+    # Behind PgBouncer (Neon's pooled address) two statements may run on different server connections, so statements
+    # prepared on one of them must not be relied on.
+    connect_args = {"prepare_threshold": None, "connect_timeout": 10}
     if settings.db_pool == "null":
-        return create_engine(url, poolclass=NullPool, pool_pre_ping=True)
-    return create_engine(url, pool_pre_ping=True, pool_size=5, max_overflow=5)
+        return create_engine(url, poolclass=NullPool, connect_args=connect_args)
+    # pre_ping and recycle replace connections that the database closed while it was asleep.
+    return create_engine(url, pool_pre_ping=True, pool_recycle=240, pool_size=5, max_overflow=5, connect_args=connect_args)
 
 
 def configure_engine(url: str | None = None) -> Engine:
@@ -78,14 +87,17 @@ def session_scope() -> Iterator[Session]:
         session.close()
 
 
-def get_db() -> Iterator[Session]:
-    """FastAPI dependency. Routes commit explicitly through the services they call."""
-    session = session_factory()()
-    try:
-        yield session
-        session.commit()
-    except Exception:
-        session.rollback()
-        raise
-    finally:
-        session.close()
+def insert_or(session: Session, table: Any) -> Any:
+    """An INSERT that can say what to do if the row exists. "Look first, then insert" fails when two requests look at once."""
+    dialect = postgresql if session.get_bind().dialect.name == "postgresql" else sqlite
+    return dialect.insert(table)
+
+
+async def in_session[T](work: Callable[..., T], *args: Any) -> T:
+    """For async code: one unit of work, `work(session, *args)`, in a worker thread so the event loop never waits."""
+
+    def unit() -> T:
+        with session_scope() as session:
+            return work(session, *args)
+
+    return await anyio.to_thread.run_sync(unit)

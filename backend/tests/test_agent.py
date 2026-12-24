@@ -162,6 +162,32 @@ async def test_model_failure_falls_back_to_rules(app):
 
     uid = _user()
     agent = GenieAgent(app, LlmClient(transport=httpx.MockTransport(handler)), mcp_mode="asgi")
-    r = await agent.run_turn(uid, "masala dosa please")
+    r = await agent.run_turn(uid, "a crispy masala dosa for tonight please")
     assert r.usage["llm_failures"] >= 1
     assert r.pending == "purchase_confirmation"  # still worked, with the deterministic parser
+
+
+async def test_an_old_button_cannot_answer_a_newer_question(app):
+    uid = _user()
+    agent = GenieAgent(app, mcp_mode="asgi")
+    first = await agent.run_turn(uid, "masala dosa")
+    second = await agent.run_turn(uid, "make it two", conversation_id=first.conversation_id)
+    assert first.pending_id and second.pending_id and first.pending_id != second.pending_id
+    old = await agent.run_turn(uid, "", conversation_id=first.conversation_id, action="confirm", pending_id=first.pending_id)
+    assert _orders(uid) == [] and old.trace == [] and old.pending_id == second.pending_id
+    await agent.run_turn(uid, "", conversation_id=first.conversation_id, action="confirm", pending_id=second.pending_id)
+    assert len(_orders(uid)) == 1
+
+
+async def test_a_model_that_says_confirm_places_nothing(app):
+    """The model has no way to consent: `confirm` from a model leads to "please answer yes or no"."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"choices": [{"message": {"content": '{"intent": "confirm"}'}}]})
+
+    uid = _user()
+    agent = GenieAgent(app, LlmClient(transport=httpx.MockTransport(handler)), mcp_mode="asgi")
+    r1 = await agent.run_turn(uid, "masala dosa")
+    r2 = await agent.run_turn(uid, "hmm the weather looks lovely", conversation_id=r1.conversation_id)
+    assert r2.usage["llm_calls"] == 1 and _orders(uid) == []
+    assert r2.pending == "purchase_confirmation" and "place_order" not in [t["tool"] for t in r2.trace]

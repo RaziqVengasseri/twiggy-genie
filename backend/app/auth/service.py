@@ -13,9 +13,10 @@ from dataclasses import dataclass
 from datetime import timedelta
 
 from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.auth.security import hash_password, hash_token, new_token, verify_password
+from app.auth.security import UNKNOWN_USER_HASH, hash_password, hash_token, needs_new_hash, new_token, verify_password
 from app.commerce.errors import CommerceError
 from app.commerce.geo import canonical_city, city_centre
 from app.commerce.rules import normalize_allergens, normalize_diet
@@ -115,7 +116,10 @@ def register_user(session: Session, *, email: str, password: str, display_name: 
     values = build_profile_values(session, profile)
     user = User(email=email, password_hash=hash_password(password), display_name=display_name.strip(), kind="customer")
     session.add(user)
-    session.flush()
+    try:
+        session.flush()
+    except IntegrityError as exc:  # the same address was registered a moment ago, by a double click for example
+        raise CommerceError("EMAIL_TAKEN", "An account with this email already exists.", http_status=409) from exc
     session.add(Profile(user_id=user.id, **values))
     session.flush()
     return user
@@ -124,9 +128,13 @@ def register_user(session: Session, *, email: str, password: str, display_name: 
 def authenticate(session: Session, email: str, password: str) -> User | None:
     user = session.scalar(select(User).where(User.email == email.strip().lower()))
     if user is None:
-        verify_password(password, "scrypt$AAAAAAAAAAAAAAAAAAAAAA==$AAAA")  # similar timing for unknown emails
+        verify_password(password, UNKNOWN_USER_HASH)  # similar timing for unknown emails
         return None
-    return user if verify_password(password, user.password_hash) else None
+    if not verify_password(password, user.password_hash):
+        return None
+    if needs_new_hash(user.password_hash):
+        user.password_hash = hash_password(password)
+    return user
 
 
 def create_eval_user(

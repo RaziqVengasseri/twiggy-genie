@@ -9,7 +9,6 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, Field
-from sqlalchemy.orm import Session
 
 from app.api.deps import require_auth
 from app.auth.service import AuthContext
@@ -18,7 +17,7 @@ from app.commerce import cart as cart_svc
 from app.commerce.context import load_user_context
 from app.commerce.errors import CommerceError
 from app.commerce.views import CartMutationOut, CartOut, MenuOut, OrderListOut, OrderOut, SearchOut
-from app.db import get_db
+from app.db import session_scope
 
 router = APIRouter()
 
@@ -40,46 +39,53 @@ class EditCartIn(BaseModel):
 
 
 @router.get("/api/cart", response_model=CartOut)
-def get_cart(ctx: AuthContext = Depends(require_auth), db: Session = Depends(get_db)) -> CartOut:
-    return cart_svc.view_cart(db, ctx.user_id)
+def get_cart(ctx: AuthContext = Depends(require_auth)) -> CartOut:
+    with session_scope() as db:
+        return cart_svc.view_cart(db, ctx.user_id)
 
 
 @router.post("/api/cart/items", response_model=CartMutationOut)
-def add_item(body: AddItemIn, ctx: AuthContext = Depends(require_auth), db: Session = Depends(get_db)):
-    return cart_svc.add_to_cart(
-        db, ctx.user_id, body.dish_id, body.quantity,
-        replace_cart=body.replace_cart, budget_approval_id=body.budget_approval_id,
-    )
+def add_item(body: AddItemIn, ctx: AuthContext = Depends(require_auth)):
+    with session_scope() as db:
+        return cart_svc.add_to_cart(
+            db, ctx.user_id, body.dish_id, body.quantity,
+            replace_cart=body.replace_cart, budget_approval_id=body.budget_approval_id,
+        )
 
 
 @router.post("/api/cart/edit", response_model=CartMutationOut)
-def edit_cart(body: EditCartIn, ctx: AuthContext = Depends(require_auth), db: Session = Depends(get_db)):
-    return cart_svc.edit_cart(
-        db, ctx.user_id, body.action, dish_id=body.dish_id, quantity=body.quantity,
-        new_dish_id=body.new_dish_id, replace_cart=body.replace_cart, budget_approval_id=body.budget_approval_id,
-    )
+def edit_cart(body: EditCartIn, ctx: AuthContext = Depends(require_auth)):
+    with session_scope() as db:
+        return cart_svc.edit_cart(
+            db, ctx.user_id, body.action, dish_id=body.dish_id, quantity=body.quantity,
+            new_dish_id=body.new_dish_id, replace_cart=body.replace_cart, budget_approval_id=body.budget_approval_id,
+        )
 
 
 @router.post("/api/approvals/{approval_id}/decline", status_code=204)
-def decline_approval(approval_id: str, ctx: AuthContext = Depends(require_auth), db: Session = Depends(get_db)):
-    if not approvals.decline(db, ctx.user_id, approval_id):
-        raise CommerceError("APPROVAL_NOT_FOUND", "No pending approval with that id.", http_status=404)
-    return Response(status_code=204)
+def decline_approval(approval_id: str, ctx: AuthContext = Depends(require_auth)):
+    with session_scope() as db:
+        if not approvals.decline(db, ctx.user_id, approval_id):
+            raise CommerceError("APPROVAL_NOT_FOUND", "No pending approval with that id.", http_status=404)
+        return Response(status_code=204)
 
 
 @router.get("/api/orders", response_model=OrderListOut)
-def list_orders(ctx: AuthContext = Depends(require_auth), db: Session = Depends(get_db)) -> OrderListOut:
-    return orders.list_orders(db, ctx.user_id)
+def list_orders(ctx: AuthContext = Depends(require_auth)) -> OrderListOut:
+    with session_scope() as db:
+        return orders.list_orders(db, ctx.user_id)
 
 
 @router.get("/api/orders/{order_id}", response_model=OrderOut)
-def get_order(order_id: str, ctx: AuthContext = Depends(require_auth), db: Session = Depends(get_db)) -> OrderOut:
-    return orders.track_order(db, ctx.user_id, order_id)
+def get_order(order_id: str, ctx: AuthContext = Depends(require_auth)) -> OrderOut:
+    with session_scope() as db:
+        return orders.track_order(db, ctx.user_id, order_id)
 
 
 @router.post("/api/orders/{order_id}/cancel", response_model=OrderOut)
-def cancel_order(order_id: str, ctx: AuthContext = Depends(require_auth), db: Session = Depends(get_db)) -> OrderOut:
-    return orders.cancel_order(db, ctx.user_id, order_id)
+def cancel_order(order_id: str, ctx: AuthContext = Depends(require_auth)) -> OrderOut:
+    with session_scope() as db:
+        return orders.cancel_order(db, ctx.user_id, order_id)
 
 
 @router.get("/api/restaurants/search", response_model=SearchOut)
@@ -90,16 +96,17 @@ def search(
     max_price: int | None = Query(default=None, gt=0),
     max_eta_minutes: int | None = Query(default=None, gt=0),
     ctx: AuthContext = Depends(require_auth),
-    db: Session = Depends(get_db),
 ) -> SearchOut:
-    user = load_user_context(db, ctx.user_id)
-    return catalog.search(
-        db, user,
-        catalog.SearchFilters(query=query, cuisine=cuisine, veg_only=veg_only, max_price=max_price,
-                              max_eta_minutes=max_eta_minutes),
-    )
+    with session_scope() as db:
+        user = load_user_context(db, ctx.user_id)
+        return catalog.search(
+            db, user,
+            catalog.SearchFilters(query=query, cuisine=cuisine, veg_only=veg_only, max_price=max_price,
+                                  max_eta_minutes=max_eta_minutes),
+        )
 
 
 @router.get("/api/restaurants/{restaurant_id}/menu", response_model=MenuOut)
-def menu(restaurant_id: str, ctx: AuthContext = Depends(require_auth), db: Session = Depends(get_db)) -> MenuOut:
-    return catalog.get_menu(db, load_user_context(db, ctx.user_id), restaurant_id)
+def menu(restaurant_id: str, ctx: AuthContext = Depends(require_auth)) -> MenuOut:
+    with session_scope() as db:
+        return catalog.get_menu(db, load_user_context(db, ctx.user_id), restaurant_id)

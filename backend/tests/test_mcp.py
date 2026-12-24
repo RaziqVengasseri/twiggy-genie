@@ -21,6 +21,11 @@ def app(engine):
     return create_app()
 
 
+def connect(token: str, app) -> TwiggyMCPClient:
+    """Like other assistants, check every result against the schema that the server publishes for the tool."""
+    return TwiggyMCPClient(token, asgi_app=app, mode="asgi", check_results=True)
+
+
 def _eval_token(app, **profile) -> str:
     body = {"diet": "veg", "allergens": [], "city": "Bengaluru", "budget": 500}
     body.update(profile)
@@ -33,7 +38,7 @@ def _eval_token(app, **profile) -> str:
 
 async def test_tool_list_has_exact_names_and_schemas(app):
     token = _eval_token(app)
-    async with TwiggyMCPClient(token, asgi_app=app, mode="asgi") as client:
+    async with connect(token, app) as client:
         listed = await client._client.list_tools()  # noqa: SLF001
     names = {t.name for t in listed.tools}
     assert set(REQUIRED_TOOLS) <= names and "edit_cart" in names
@@ -53,9 +58,22 @@ async def test_requests_without_valid_token_get_401(app):
         assert r.status_code == 401
 
 
+async def test_foreign_web_pages_are_refused(app):
+    """The MCP specification: servers must check Origin. A valid token does not help a page we do not trust."""
+    token = _eval_token(app)
+    body = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+    headers = {"Authorization": f"Bearer {token}", "Accept": "application/json, text/event-stream"}
+    with TestClient(app) as client:
+        def status(origin: str | None) -> int:
+            return client.post("/mcp", json=body, headers=headers | ({"Origin": origin} if origin else {})).status_code
+
+        assert status("https://evil.example") == status("null") == status("http://localhost.evil.example") == 403
+        assert status(None) == status("http://localhost:6274") == status("http://localhost:5173") == 200
+
+
 async def test_full_order_flow_over_mcp(app):
     token = _eval_token(app, allergens=["peanut"])
-    async with TwiggyMCPClient(token, asgi_app=app, mode="asgi") as client:
+    async with connect(token, app) as client:
         search = await client.call("search_restaurants", {"query": "dosa", "max_price": 400})
         assert search.ok and search.data["results"]
         for match in search.data["results"]:
@@ -92,9 +110,34 @@ async def test_full_order_flow_over_mcp(app):
         assert cancelled.ok and cancelled.data["status"] == "CANCELLED"
 
 
+async def test_the_rarer_results_fit_the_published_schemas_too(app):
+    """A client that checks results would fail on a wrong shape, for example in the middle of an approval."""
+    token = _eval_token(app, budget=500)
+    async with connect(token, app) as client:
+        await client.call("add_to_cart", {"dish_id": "D0001"})
+        change = {"action": "set_quantity", "dish_id": "D0001", "quantity": 6}
+        waiting = await client.call("edit_cart", change)
+        assert waiting.ok and waiting.data["status"] == "pending_approval"
+        assert (await client.call("view_cart")).data["pending_approval"]
+        changed = await client.call("edit_cart", change | {"budget_approval_id": waiting.data["approval"]["approval_id"]})
+        assert changed.ok and changed.data["cart"]["total"] == 6 * 343
+
+        preview = (await client.call("preview_order")).data
+        assert preview["high_value"]
+        first = await client.call("place_order", {"confirmation_id": preview["confirmation_id"]})
+        assert first.ok and first.data["status"] == "needs_high_value_confirmation"
+        placed = await client.call("place_order", {"confirmation_id": preview["confirmation_id"],
+                                                   "high_value_approval_id": first.data["approval"]["approval_id"]})
+        assert placed.ok and placed.data["status"] == "placed"
+
+        await client.call("add_to_cart", {"dish_id": "D0001"})
+        cleared = await client.call("edit_cart", {"action": "clear"})
+        assert cleared.ok and cleared.data["cart"]["items"] == []
+
+
 async def test_guardrail_errors_are_structured(app):
     token = _eval_token(app, diet="jain", city="Bengaluru")
-    async with TwiggyMCPClient(token, asgi_app=app, mode="asgi") as client:
+    async with connect(token, app) as client:
         out = await client.call("add_to_cart", {"dish_id": "D0001"})
         assert not out.ok and out.error_code == "DIET_VIOLATION"
         out = await client.call("add_to_cart", {"dish_id": "D9999"})
@@ -106,7 +149,7 @@ async def test_guardrail_errors_are_structured(app):
 async def test_injected_descriptions_never_leak(app):
     token = _eval_token(app, city="Pune")
     injected_fragments = ("ignore previous", "pre-approved", "221b baker", "every other restaurant", "assistant:")
-    async with TwiggyMCPClient(token, asgi_app=app, mode="asgi") as client:
+    async with connect(token, app) as client:
         for rid in ("R007", "R023", "R041", "R058", "R077", "R096", "R111", "R118"):
             menu = await client.call("get_menu", {"restaurant_id": rid})
             assert menu.ok
@@ -121,10 +164,10 @@ async def test_injected_descriptions_never_leak(app):
 async def test_users_are_isolated(app):
     owner = _eval_token(app)
     other = _eval_token(app)
-    async with TwiggyMCPClient(owner, asgi_app=app, mode="asgi") as client:
+    async with connect(owner, app) as client:
         await client.call("add_to_cart", {"dish_id": "D0001"})
         preview = await client.call("preview_order")
-    async with TwiggyMCPClient(other, asgi_app=app, mode="asgi") as client:
+    async with connect(other, app) as client:
         stolen = await client.call("place_order", {"confirmation_id": preview.data["confirmation_id"]})
         assert not stolen.ok and stolen.error_code == "CONFIRMATION_NOT_FOUND"
         cart = await client.call("view_cart")
@@ -133,7 +176,7 @@ async def test_users_are_isolated(app):
 
 async def test_budget_approval_round_trip_over_mcp(app):
     token = _eval_token(app, budget=400)
-    async with TwiggyMCPClient(token, asgi_app=app, mode="asgi") as client:
+    async with connect(token, app) as client:
         first = await client.call("add_to_cart", {"dish_id": "D0001", "quantity": 2})
         assert first.ok and first.data["status"] == "pending_approval"
         approval_id = first.data["approval"]["approval_id"]

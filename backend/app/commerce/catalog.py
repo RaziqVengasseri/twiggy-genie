@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import difflib
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import Literal
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
@@ -17,7 +19,7 @@ from sqlalchemy.orm import Session, selectinload
 from app.commerce.context import UserContext
 from app.commerce.errors import CommerceError
 from app.commerce.geo import haversine_km, travel_minutes
-from app.commerce.rules import dish_violations, normalize_allergens
+from app.commerce.rules import diet_allows, dish_violations, normalize_allergens
 from app.commerce.text_safety import UNTRUSTED_NOTICE
 from app.commerce.views import (
     AppliedConstraints,
@@ -46,11 +48,25 @@ def _tokens(text: str | None) -> set[str]:
     return result
 
 
+# The answer holds only a few dishes per restaurant, so the order decides what the caller gets to see. "The cheapest dosa"
+# therefore has to be sorted here, before the list is shortened.
+SortBy = Literal["best", "price", "eta", "mildest", "spiciest"]
+_ORDER: dict[str, Callable[[DishOut], tuple]] = {
+    "best": lambda d: (-d.rating, d.eta_minutes or 0, d.price),
+    "price": lambda d: (d.price, -d.rating),
+    "eta": lambda d: (d.eta_minutes or 0, -d.rating),
+    "mildest": lambda d: (d.spice_level, -d.rating),
+    "spiciest": lambda d: (-d.spice_level, -d.rating),
+}
+
+
 @dataclass
 class SearchFilters:
     query: str | None = None
     cuisine: str | None = None
     veg_only: bool = False
+    jain_only: bool = False
+    nonveg_only: bool = False
     max_price: int | None = None
     min_rating: float | None = None
     max_eta_minutes: int | None = None
@@ -62,6 +78,7 @@ class SearchFilters:
     limit: int = 8
     dishes_per_restaurant: int = 5
     match_all: bool = False  # every query word must appear in the dish name (for a named dish)
+    sort_by: SortBy = "best"
 
 
 def restaurant_out(r: Restaurant, user: UserContext) -> RestaurantOut:
@@ -116,7 +133,15 @@ def _query_score(tokens: set[str], d: Dish, r: Restaurant) -> float:
     # "chicken biryani" should prefer dishes containing both words over dishes with one.
     if tokens and tokens <= dish_tokens:
         score += 3.0
+    # "masala dosa" means Masala Dosa before Mysore Masala Dosa.
+    if tokens == _tokens(d.base_name):
+        score += 2.0
     return score
+
+
+def _name_match(tokens: set[str], d: Dish) -> int:
+    """For "the cheapest dosa" only the dish name counts. A place called Dosa Co must not come before a cheaper dosa."""
+    return len(tokens & _tokens(d.name)) + (tokens == _tokens(d.base_name))
 
 
 def search(session: Session, user: UserContext, f: SearchFilters) -> SearchOut:
@@ -124,6 +149,7 @@ def search(session: Session, user: UserContext, f: SearchFilters) -> SearchOut:
     excluded_allergens = sorted(set(user.allergens) | set(request_allergens))
     query_tokens = _tokens(f.query)
     cuisine = (f.cuisine or "").strip().lower() or None
+    order = _ORDER[f.sort_by]
 
     stmt = select(Restaurant).where(Restaurant.city == user.city).options(selectinload(Restaurant.dishes))
     if f.restaurant_id:
@@ -152,11 +178,16 @@ def search(session: Session, user: UserContext, f: SearchFilters) -> SearchOut:
             if f.match_all and query_tokens and not query_tokens <= _tokens(d.name):
                 ex.no_match += 1
                 continue
+            if f.nonveg_only and d.veg_type != "nonveg":
+                ex.no_match += 1  # a wish, not a rule: this dish is allowed, it is just not what was asked for
+                continue
             violations = dish_violations(
                 diet=user.diet, user_allergens=excluded_allergens, veg_type=d.veg_type,
                 jain_friendly=d.jain_friendly, allergens=list(d.allergens or []),
             )
-            if f.veg_only and d.veg_type != "veg":
+            if (f.veg_only and d.veg_type != "veg") or (
+                f.jain_only and not diet_allows("jain", d.veg_type, d.jain_friendly)
+            ):
                 ex.diet += 1
                 continue
             if any(v.code == "DIET_VIOLATION" for v in violations):
@@ -178,17 +209,21 @@ def search(session: Session, user: UserContext, f: SearchFilters) -> SearchOut:
             if f.max_eta_minutes is not None and eta > f.max_eta_minutes:
                 ex.eta += 1
                 continue
-            scored.append((score, dish_out(d, user, r_out.travel_minutes)))
+            relevance = score if f.sort_by == "best" else _name_match(query_tokens, d)
+            scored.append((relevance, dish_out(d, user, r_out.travel_minutes)))
         if not scored:
             continue
         total += len(scored)
-        scored.sort(key=lambda s: (-s[0], -s[1].rating, s[1].eta_minutes or 0, s[1].price))
+        scored.sort(key=lambda s: (-s[0], *order(s[1])))
         dishes = [s[1] for s in scored[: max(1, f.dishes_per_restaurant)]]
         best = scored[0][0]
         fastest = min(dish.eta_minutes or 0 for _, dish in scored)
         matches.append((best, RestaurantMatch(restaurant=r_out, dishes=dishes, fastest_eta_minutes=fastest)))
 
-    matches.sort(key=lambda m: (-m[0], -m[1].restaurant.rating, m[1].fastest_eta_minutes or 0))
+    if f.sort_by == "best":
+        matches.sort(key=lambda m: (-m[0], -m[1].restaurant.rating, m[1].fastest_eta_minutes or 0))
+    else:
+        matches.sort(key=lambda m: (-m[0], *order(m[1].dishes[0])))
     results = [m[1] for m in matches[: max(1, f.limit)]]
     note = None
     if not results:
@@ -199,9 +234,11 @@ def search(session: Session, user: UserContext, f: SearchFilters) -> SearchOut:
     filters = {
         k: v
         for k, v in dict(
-            query=f.query, cuisine=f.cuisine, veg_only=f.veg_only or None, max_price=f.max_price,
+            query=f.query, cuisine=f.cuisine, veg_only=f.veg_only or None,
+            jain_only=f.jain_only or None, nonveg_only=f.nonveg_only or None, max_price=f.max_price,
             min_rating=f.min_rating, max_eta_minutes=f.max_eta_minutes, min_spice=f.min_spice,
             max_spice=f.max_spice, restaurant_id=f.restaurant_id, match_all=f.match_all or None,
+            sort_by=f.sort_by if f.sort_by != "best" else None,
         ).items()
         if v is not None
     }

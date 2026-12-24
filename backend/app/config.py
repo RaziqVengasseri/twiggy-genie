@@ -40,14 +40,17 @@ class Settings(BaseSettings):
     llm_api_key: str | None = Field(default=None, validation_alias=AliasChoices("LLM_API_KEY", "GROQ_API_KEY"))
     llm_base_url: str = "https://api.groq.com/openai/v1"
     llm_model: str = "openai/gpt-oss-20b"
-    llm_timeout_seconds: float = 20.0
-    llm_input_price_per_million: float = 0.10
-    llm_output_price_per_million: float = 0.50
+    llm_fallback_model: str = "openai/gpt-oss-120b"  # asked once when the first model answers 429; empty = off
+    llm_timeout_seconds: float = 10.0
+    llm_input_price_per_million: float = 0.17
+    llm_output_price_per_million: float = 0.36
+    llm_fallback_input_price_per_million: float = 0.33
+    llm_fallback_output_price_per_million: float = 0.71
     llm_max_output_tokens: int = 800
 
     # Speech-to-text
     stt_model: str = "whisper-large-v3-turbo"
-    stt_max_upload_bytes: int = 5_000_000
+    stt_max_upload_bytes: int = 4_000_000  # Vercel refuses request bodies above 4.5 MB
 
     # Business rules
     confirmation_ttl_seconds: int = 300
@@ -62,12 +65,14 @@ class Settings(BaseSettings):
     # MCP
     mcp_client_mode: Literal["asgi", "http"] = "asgi"
     mcp_allowed_hosts: str = ""
+    mcp_allowed_origins: str = ""  # extra web pages that may call /mcp from a browser
 
-    # Rate limits (per minute)
+    # Rate limits per minute: login and eval tokens per address, chat and voice per user. The evaluator limits are wide,
+    # because an automated test sends its requests as fast as it can.
     rate_limit_enabled: bool = True
     rate_limit_auth_per_minute: int = 20
-    rate_limit_eval_token_per_minute: int = 60
-    rate_limit_chat_per_minute: int = 30
+    rate_limit_eval_token_per_minute: int = 300
+    rate_limit_chat_per_minute: int = 120
     rate_limit_voice_per_minute: int = 10
 
     @property
@@ -77,6 +82,13 @@ class Settings(BaseSettings):
     @property
     def mcp_allowed_host_list(self) -> list[str]:
         return [h.strip() for h in self.mcp_allowed_hosts.split(",") if h.strip()]
+
+    @property
+    def trusted_origins(self) -> set[str]:
+        """Web pages that may call /mcp from a browser: this app, its dev server and any added in the settings."""
+        own = "/".join(self.public_base_url.split("/")[:3])
+        extra = [o.strip() for o in self.mcp_allowed_origins.split(",") if o.strip()]
+        return {o.rstrip("/").lower() for o in (own, *self.cors_origin_list, *extra)}
 
     @property
     def llm_enabled(self) -> bool:

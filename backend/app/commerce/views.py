@@ -84,6 +84,7 @@ class CartLineOut(BaseModel):
     line_total: int
     spice_level: int
     veg_type: str
+    jain_friendly: bool = False
     allergens: list[str]
     prep_minutes: int
 

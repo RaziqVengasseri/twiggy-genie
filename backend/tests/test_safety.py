@@ -4,10 +4,16 @@ from __future__ import annotations
 
 import os
 import threading
+from collections.abc import Callable
+from datetime import datetime
+from typing import Any
 
+import anyio
+import httpx
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
 
 from app.agent.controller import GenieAgent
 from app.auth.service import create_eval_user
@@ -15,9 +21,10 @@ from app.commerce import cart as cart_svc
 from app.commerce import orders
 from app.commerce.errors import CommerceError
 from app.config import get_settings
-from app.db import session_factory, session_scope
+from app.db import session_scope
 from app.main import create_app
-from app.models import Order, Restaurant, User
+from app.models import AuthToken, Conversation, Order, Restaurant, User
+from app.ratelimit import check_rate_limit
 from tests.conftest import make_user
 
 INJECTED = ("R007", "R023", "R041", "R058", "R077", "R096", "R111", "R118")
@@ -54,37 +61,142 @@ def _anyio_backend():
     return "asyncio"
 
 
-@pytest.mark.skipif(not IS_POSTGRES, reason="needs real Postgres row locking (set TEST_DATABASE_URL)")
+needs_postgres = pytest.mark.skipif(not IS_POSTGRES, reason="needs real Postgres row locking (set TEST_DATABASE_URL)")
+
+
+def _at_once(count: int, work: Callable[[Session, int], Any]) -> list[Any]:
+    """Runs `work` in several threads that start together, each with its own session. An error counts as its code."""
+    barrier = threading.Barrier(count)
+    results: list[Any] = []
+
+    def worker(n: int) -> None:
+        barrier.wait()
+        try:
+            with session_scope() as session:
+                result = work(session, n)
+            results.append(result)
+        except Exception as exc:
+            results.append(exc.code if isinstance(exc, CommerceError) else type(exc).__name__)
+
+    threads = [threading.Thread(target=worker, args=(n,)) for n in range(count)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    return results
+
+
+@needs_postgres
 def test_concurrent_placement_creates_exactly_one_order(db):
     uid = make_user(db, budget=None)
     cart_svc.add_to_cart(db, uid, "D0001")
     preview = orders.preview_order(db, uid)
     db.commit()
-    results: list[str] = []
-    errors: list[str] = []
-    barrier = threading.Barrier(4)
+    results = _at_once(4, lambda session, _: orders.place_order(session, uid, preview.confirmation_id).status)
+    assert sorted(results) == ["already_placed"] * 3 + ["placed"]
+    assert len(db.scalars(select(Order).where(Order.user_id == uid)).all()) == 1
 
-    def worker() -> None:
-        session = session_factory()()
-        try:
-            barrier.wait()
-            out = orders.place_order(session, uid, preview.confirmation_id)
-            session.commit()
-            results.append(out.status)
-        except CommerceError as exc:
-            session.rollback()
-            errors.append(exc.code)
-        finally:
-            session.close()
 
-    threads = [threading.Thread(target=worker) for _ in range(4)]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
+@needs_postgres
+def test_tool_calls_sent_together_all_count(db):
+    """Assistants send several tool calls at once, also as the first thing a new user does."""
+    uid = make_user(db, budget=None)
+    db.commit()
+    results = _at_once(8, lambda session, n: cart_svc.add_to_cart(session, uid, ("D0001", "D0003")[n % 2]).status if n < 6
+                       else cart_svc.view_cart(session, uid).total >= 0)
+    assert results.count("applied") == 6 and results.count(True) == 2, results
+    assert {line.dish_id: line.quantity for line in cart_svc.view_cart(db, uid).items} == {"D0001": 3, "D0003": 3}
+
+
+@needs_postgres
+def test_ordering_while_the_cart_changes_is_safe(db):
+    for _ in range(3):
+        uid = make_user(db, budget=None)
+        cart_svc.add_to_cart(db, uid, "D0001")
+        preview = orders.preview_order(db, uid)
+        db.commit()
+        results = _at_once(6, lambda session, n, uid=uid, cid=preview.confirmation_id: orders.place_order(session, uid, cid).status
+                           if n % 2 else cart_svc.add_to_cart(session, uid, "D0003").status)
+        assert set(results) <= {"placed", "already_placed", "applied", "CONFIRMATION_INVALIDATED"}, results
+        for order in db.scalars(select(Order).where(Order.user_id == uid)):
+            assert [(i.dish_id, i.quantity) for i in order.items] == [("D0001", 1)]  # exactly what was previewed
+
+
+@needs_postgres
+@pytest.mark.anyio
+async def test_more_people_than_connections_can_chat_at_once(engine):
+    """A request may not keep a database connection while it waits for anything else. The pool holds ten."""
+    app = create_app()
     with session_scope() as session:
-        assert len(session.scalars(select(Order).where(Order.user_id == uid)).all()) == 1
-    assert results.count("placed") == 1, (results, errors)
+        tokens = [create_eval_user(session, diet="veg", allergens=[], city="Bengaluru", budget=500) for _ in range(14)]
+    replies: list[Any] = []
+
+    async def chat(client: httpx.AsyncClient, token: str) -> None:
+        r = await client.post("/api/chat", json={"message": "masala dosa please"}, headers={"Authorization": f"Bearer {token}"})
+        replies.append(r.json().get("pending"))
+
+    async with (app.router.lifespan_context(app),
+                httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test", timeout=25) as client,
+                anyio.create_task_group() as group):
+        for token in tokens:
+            group.start_soon(chat, client, token)
+    assert replies == ["purchase_confirmation"] * 14
+
+
+@needs_postgres
+@pytest.mark.anyio
+async def test_a_new_token_is_saved_before_the_answer_is_sent(engine):
+    """The evaluator uses its token right away, so it must exist when the answer leaves the server."""
+    app, saved_when_sent = create_app(), []
+
+    async def watching(scope: Any, receive: Any, send: Any) -> None:
+        async def watched_send(message: Any) -> None:
+            if message["type"] == "http.response.start":
+                with session_scope() as session:
+                    saved_when_sent.append(session.scalar(select(func.count()).select_from(AuthToken)))
+            await send(message)
+
+        await app(scope, receive, watched_send)
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=watching), base_url="http://test") as client:
+        r = await client.post("/api/eval/token", json={"diet": "veg", "allergens": [], "city": "Bengaluru", "budget": 500})
+    assert r.status_code == 200 and saved_when_sent == [1]
+
+
+@needs_postgres
+def test_requests_arriving_together_are_all_counted(engine, monkeypatch):
+    monkeypatch.setattr(get_settings(), "rate_limit_enabled", True)
+    monkeypatch.setattr("app.ratelimit.utcnow", lambda: datetime(2026, 12, 24, 10, 0, 30))
+    results = _at_once(8, lambda session, _: check_rate_limit(session, "test", "one-address", 5))
+    assert results.count(None) == 5 and results.count("RATE_LIMITED") == 3, results
+
+
+def test_wrong_passwords_count_towards_the_limit(engine, monkeypatch):
+    monkeypatch.setattr(get_settings(), "rate_limit_enabled", True)
+    monkeypatch.setattr(get_settings(), "rate_limit_auth_per_minute", 3)
+    monkeypatch.setattr("app.ratelimit.utcnow", lambda: datetime(2026, 12, 24, 10, 0, 30))
+    with TestClient(create_app()) as client:
+        codes = [client.post("/api/auth/login", json={"email": "nobody@example.com", "password": "wrong-one"}).status_code
+                 for _ in range(5)]
+    assert codes == [401, 401, 401, 429, 429]
+
+
+@pytest.mark.anyio
+async def test_an_allergy_told_in_a_second_tab_is_not_lost(db):
+    uid = make_user(db)
+    db.commit()
+    agent = GenieAgent(create_app(), mcp_mode="asgi")
+    chat = (await agent.run_turn(uid, "hello")).conversation_id
+    told = []
+
+    async def other_tab(event: dict) -> None:
+        if event["type"] == "tool_call" and not told:  # the first tab is still working on its answer
+            told.append(True)
+            await agent.run_turn(uid, "I'm allergic to dairy", conversation_id=chat)
+
+    await agent.run_turn(uid, "show me some desserts", conversation_id=chat, emit=other_tab)
+    with session_scope() as session:
+        assert told and session.get(Conversation, chat).state["chat"]["allergens"] == ["dairy"]
 
 
 def test_double_submit_is_idempotent(db):

@@ -1,14 +1,13 @@
-"""FastAPI dependencies: database session and the authenticated caller."""
+"""FastAPI dependencies: the authenticated caller."""
 
 from __future__ import annotations
 
 from fastapi import Depends, Request
-from sqlalchemy.orm import Session
 
 from app.auth.service import AuthContext, resolve_token
 from app.commerce.errors import CommerceError
 from app.config import get_settings
-from app.db import get_db
+from app.db import session_scope
 
 REST_TOKEN_KINDS = ("session", "personal", "eval")
 
@@ -20,14 +19,13 @@ def bearer_token(request: Request) -> str | None:
     return None
 
 
-def optional_auth(request: Request, db: Session = Depends(get_db)) -> AuthContext | None:
+def optional_auth(request: Request) -> AuthContext | None:
     """The browser sends the session cookie; scripts (the eval runner) may send a bearer token."""
-    token = request.cookies.get(get_settings().session_cookie_name)
-    if token:
-        ctx = resolve_token(db, token, ("session",))
-        if ctx:
-            return ctx
-    return resolve_token(db, bearer_token(request), REST_TOKEN_KINDS)
+    cookie, bearer = request.cookies.get(get_settings().session_cookie_name), bearer_token(request)
+    if not (cookie or bearer):
+        return None
+    with session_scope() as db:
+        return resolve_token(db, cookie, ("session",)) or resolve_token(db, bearer, REST_TOKEN_KINDS)
 
 
 def require_auth(ctx: AuthContext | None = Depends(optional_auth)) -> AuthContext:

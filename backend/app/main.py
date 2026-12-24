@@ -7,13 +7,15 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
+from app import provider
 from app.commerce.errors import CommerceError
 from app.config import get_settings
 from app.logging_setup import configure_logging, get_logger
@@ -31,8 +33,11 @@ def create_app() -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
+        if settings.llm_enabled:
+            provider.kept_open()  # now, so the first visitor does not wait for it
         async with mcp_endpoint.lifespan():
             yield
+        await provider.close()
 
     app = FastAPI(title="Twiggy Genie", version="1.0.0", lifespan=lifespan)
 
@@ -71,6 +76,15 @@ def create_app() -> FastAPI:
     return app
 
 
+class _Assets(StaticFiles):
+    """Their names contain a hash of the content, so a browser may keep them."""
+
+    def file_response(self, *args: Any, **kwargs: Any) -> Response:
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        return response
+
+
 def _mount_frontend(app: FastAPI, dist_dir: str | None) -> None:
     """Serve the built React app from the same origin when FRONTEND_DIST_DIR is set (local prod mode)."""
     if not dist_dir:
@@ -79,16 +93,18 @@ def _mount_frontend(app: FastAPI, dist_dir: str | None) -> None:
     if not (dist / "index.html").exists():
         log.warning("frontend_dist_dir=%s has no index.html; not serving the SPA", dist)
         return
-    app.mount("/assets", StaticFiles(directory=dist / "assets"), name="assets")
+    app.mount("/assets", _Assets(directory=dist / "assets"), name="assets")
+    # A fixed list of files. A requested path is only looked up here, never joined to a folder, so "../.env" finds nothing.
+    files = {file.name: file for file in dist.iterdir() if file.is_file() and file.name != "index.html"}
 
     @app.get("/{path:path}", include_in_schema=False)
     async def _spa(path: str):
         if path.startswith("api/") or path == "mcp":
             return JSONResponse(status_code=404, content={"error": {"code": "NOT_FOUND", "message": "Not found"}})
-        candidate = dist / path
-        if path and candidate.is_file():
-            return FileResponse(candidate)
-        return FileResponse(dist / "index.html")
+        if path in files:
+            return FileResponse(files[path])
+        # The page itself is checked again on every visit, or a browser could ask for scripts of an older version.
+        return FileResponse(dist / "index.html", headers={"Cache-Control": "no-cache"})
 
 
 app = create_app()

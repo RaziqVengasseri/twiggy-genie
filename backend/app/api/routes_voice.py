@@ -10,14 +10,16 @@ import time
 
 import httpx
 from fastapi import APIRouter, Depends, File, UploadFile
+from sqlalchemy.orm import Session
 
 from app.api.deps import require_auth
 from app.auth.service import AuthContext
 from app.commerce.errors import CommerceError
 from app.config import get_settings
-from app.db import session_scope
+from app.db import in_session
 from app.logging_setup import get_logger
 from app.models import LlmCallLog
+from app.provider import ask_provider
 from app.ratelimit import check_rate_limit
 
 router = APIRouter()
@@ -35,8 +37,7 @@ async def transcribe(file: UploadFile = File(...), ctx: AuthContext = Depends(re
         raise CommerceError(
             "VOICE_NOT_CONFIGURED", "Voice input needs GROQ_API_KEY on the server. You can still type.", http_status=503
         )
-    with session_scope() as session:
-        check_rate_limit(session, "voice", ctx.user_id, settings.rate_limit_voice_per_minute)
+    await in_session(check_rate_limit, "voice", ctx.user_id, settings.rate_limit_voice_per_minute)
     content_type = (file.content_type or "").split(";")[0].strip().lower()
     if content_type and content_type not in _ALLOWED_TYPES:
         raise CommerceError("UNSUPPORTED_AUDIO", f"Unsupported audio type {content_type}.", http_status=415)
@@ -50,24 +51,19 @@ async def transcribe(file: UploadFile = File(...), ctx: AuthContext = Depends(re
     error = None
     text = ""
     try:
-        async with httpx.AsyncClient(
-            base_url=settings.llm_base_url, timeout=30.0, transport=transport_override,
-            headers={"Authorization": f"Bearer {settings.llm_api_key or 'test'}"},
-        ) as client:
-            response = await client.post(
-                "/audio/transcriptions",
-                files={"file": (file.filename or "speech.webm", audio, content_type or "audio/webm")},
-                data={"model": settings.stt_model, "response_format": "json", "temperature": "0"},
-            )
-            response.raise_for_status()
-            text = (response.json().get("text") or "").strip()
+        response = await ask_provider(
+            "/audio/transcriptions", timeout=30.0, transport=transport_override,
+            files={"file": (file.filename or "speech.webm", audio, content_type or "audio/webm")},
+            data={"model": settings.stt_model, "response_format": "json", "temperature": "0"},
+        )
+        response.raise_for_status()
+        text = (response.json().get("text") or "").strip()
     except (httpx.HTTPError, ValueError) as exc:
         error = f"{type(exc).__name__}: {str(exc)[:150]}"
         log.warning("transcription_failed %s", error)
     latency = int((time.perf_counter() - started) * 1000)
-    with session_scope() as session:
-        session.add(LlmCallLog(user_id=ctx.user_id, purpose="transcription", model=settings.stt_model,
-                               latency_ms=latency, ok=error is None, error=error))
+    await in_session(Session.add, LlmCallLog(user_id=ctx.user_id, purpose="transcription", model=settings.stt_model,
+                                             latency_ms=latency, ok=error is None, error=error))
     if error:
         raise CommerceError("TRANSCRIPTION_FAILED", "I couldn't transcribe that. Please try again or type.", http_status=502)
     return {"text": text, "duration_ms": latency}

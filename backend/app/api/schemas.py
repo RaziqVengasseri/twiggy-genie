@@ -87,6 +87,7 @@ class TokenOut(BaseModel):
 class ChatIn(BaseModel):
     message: str = Field(default="", max_length=2000)
     conversation_id: str | None = None
-    # Structured UI actions (buttons) are handled deterministically, without the model.
+    # Buttons are handled in code, without the model. `pending_id` names the question the button belongs to, so an old
+    # button cannot answer a newer question.
     action: Literal["confirm", "decline"] | None = None
-    approval_ref: str | None = Field(default=None, max_length=60)
+    pending_id: str | None = Field(default=None, max_length=20)

@@ -37,12 +37,20 @@ class ToolOutcome:
 
 
 class TwiggyMCPClient:
-    def __init__(self, token: str, *, asgi_app: Any | None = None, base_url: str | None = None, mode: str | None = None):
+    def __init__(self, token: str, *, asgi_app: Any | None = None, base_url: str | None = None, mode: str | None = None,
+                 check_results: bool = False):
+        """`check_results` compares every result with the tool's published schema.
+
+        The library does this by default. It fetches the tool list and compiles the schemas again in every session, and
+        Genie opens one session per chat message: that was half of the time of a message. Genie talks to our own server,
+        which builds its results from validated models, so only the tests switch the check on.
+        """
         settings = get_settings()
         self.mode = mode or settings.mcp_client_mode
         if self.mode == "asgi" and asgi_app is None:
             raise ValueError("asgi mode needs the ASGI app")
         self._token = token
+        self._check_results = check_results
         self._asgi_app = asgi_app
         self._base_url = (base_url or settings.public_base_url).rstrip("/")
         self._http: httpx2.AsyncClient | None = None
@@ -60,7 +68,8 @@ class TwiggyMCPClient:
         else:
             self._http = httpx2.AsyncClient(headers=headers, timeout=60.0)
             url = f"{self._base_url}/mcp"
-        self._client = Client(streamable_http_client(url, http_client=self._http), mode="legacy")
+        self._client = Client(streamable_http_client(url, http_client=self._http), mode="legacy",
+                              validate_tool_results=self._check_results)
         await self._client.__aenter__()
         return self
 

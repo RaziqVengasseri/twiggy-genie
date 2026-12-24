@@ -1,7 +1,7 @@
 """Cart management with every guardrail applied before anything is written.
 
 The single entry point `_apply_change` handles add, set_quantity, remove, clear and replace:
-1. load the user's facts and cart;
+1. load the user's facts, and lock the cart so that calls sent together run one after the other;
 2. build the proposed cart in memory;
 3. validate any dish being added (exists, open, same city, diet, allergens, quantity);
 4. enforce one restaurant per cart;
@@ -26,6 +26,7 @@ from app.commerce.geo import haversine_km, travel_minutes
 from app.commerce.rules import dish_violations
 from app.commerce.views import BudgetStatus, CartLineOut, CartMutationOut, CartOut
 from app.config import get_settings
+from app.db import insert_or
 from app.models import Cart, CartItem, Dish, OrderConfirmation, PendingAction, Restaurant
 from app.timeutil import utcnow
 
@@ -41,14 +42,21 @@ class ProposedChange:
     replace_cart: bool = False
 
 
-def get_or_create_cart(session: Session, user_id: str) -> Cart:
-    cart = session.scalar(
-        select(Cart).where(Cart.user_id == user_id).options(selectinload(Cart.items).selectinload(CartItem.dish))
-    )
+def get_or_create_cart(session: Session, user_id: str, *, lock: bool = False) -> Cart:
+    """The user's one cart.
+
+    `lock` is for every change, preview and order: assistants send several tool calls at once, and each must see the result
+    of the one before. It is always the first lock a call takes, so two calls can never wait for each other. (SQLite has no
+    row locks; it lets one writer in at a time.)
+    """
+    query = select(Cart).where(Cart.user_id == user_id).options(selectinload(Cart.items).selectinload(CartItem.dish))
+    if lock:
+        query = query.with_for_update(of=Cart).execution_options(populate_existing=True)
+    cart = session.scalar(query)
     if cart is None:
-        cart = Cart(user_id=user_id)
-        session.add(cart)
-        session.flush()
+        session.execute(insert_or(session, Cart).values(user_id=user_id, version=1).on_conflict_do_nothing(index_elements=["user_id"]))
+        cart = session.scalar(query)
+    assert cart is not None
     return cart
 
 
@@ -98,7 +106,7 @@ def cart_view(session: Session, user: UserContext, cart: Cart) -> CartOut:
             CartLineOut(
                 dish_id=dish.id, name=dish.name, unit_price=dish.price, quantity=item.quantity,
                 line_total=line_total, spice_level=dish.spice_level, veg_type=dish.veg_type,
-                allergens=list(dish.allergens or []), prep_minutes=dish.prep_minutes,
+                jain_friendly=dish.jain_friendly, allergens=list(dish.allergens or []), prep_minutes=dish.prep_minutes,
             )
         )
     restaurant = session.get(Restaurant, cart.restaurant_id) if cart.restaurant_id else None
@@ -177,6 +185,7 @@ def edit_cart(
     new_dish_id: str | None = None,
     replace_cart: bool = False,
     max_total: int | None = None,
+    remove_limit: bool = False,
     budget_approval_id: str | None = None,
 ) -> CartMutationOut:
     if action not in ACTIONS:
@@ -194,14 +203,15 @@ def edit_cart(
         new_dish_id.strip().upper() if new_dish_id else None,
         replace_cart,
     )
-    return _apply_change(session, user_id, change, max_total, budget_approval_id)
+    return _apply_change(session, user_id, change, max_total, budget_approval_id, remove_limit=remove_limit)
 
 
 def _apply_change(
-    session: Session, user_id: str, change: ProposedChange, max_total: int | None, budget_approval_id: str | None
+    session: Session, user_id: str, change: ProposedChange, max_total: int | None, budget_approval_id: str | None,
+    *, remove_limit: bool = False,
 ) -> CartMutationOut:
     user = load_user_context(session, user_id)
-    cart = get_or_create_cart(session, user_id)
+    cart = get_or_create_cart(session, user_id, lock=True)
     current = {item.dish_id: item.quantity for item in cart.items}
     prices = {item.dish_id: item.dish.price for item in cart.items}
     proposed = dict(current)
@@ -276,7 +286,7 @@ def _apply_change(
     increases = proposed_total > current_total
 
     # Explicit spending limit for this order: a hard cap, never exceeded by an increase.
-    limit = max_total if max_total is not None else cart.spending_limit
+    limit = max_total if max_total is not None else None if remove_limit else cart.spending_limit
     if limit is not None and increases and proposed_total > limit:
         raise CommerceError(
             "SPENDING_LIMIT_EXCEEDED",
@@ -325,7 +335,7 @@ def _apply_change(
         if dish_id not in items_by_dish:
             cart.items.append(CartItem(dish_id=dish_id, quantity=quantity, dish=session.get(Dish, dish_id)))
     cart.restaurant_id = new_restaurant_id
-    if max_total is not None:
+    if max_total is not None or remove_limit:
         cart.spending_limit = max_total
     if approved_now is not None:
         cart.budget_override = approved_now

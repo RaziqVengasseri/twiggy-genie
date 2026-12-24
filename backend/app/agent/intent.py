@@ -1,409 +1,388 @@
-"""Turning a user message into a structured intent.
+"""The Intent: a small form that says what one message means.
 
-Two extractors produce the same `Intent` model:
-- `extract_with_llm`: one Groq call that returns JSON (language understanding only, no decisions).
-- `extract_with_rules`: a deterministic keyword/regex parser. It is the offline fallback when no API key is
-  set or the model fails, and it double-checks hard constraints.
+Two readers fill in the same form:
+- `parser.extract_with_rules` finds word patterns. It always runs, and works alone when no model is available.
+- `extract_with_llm` makes one model call that returns JSON. It understands wording the rules do not know.
 
-`merge_intents` combines them so hard constraints can only get stricter: the lower spending limit wins,
-the shorter ETA wins, allergen lists are united, a stricter diet wins. The LLM can never relax a rule.
+`merge_intents` combines them:
+- a message worded as a question stays a question, whatever the model thinks;
+- a command the rules recognise ("make it two") wins; the model decides the rest;
+- limits, allergens and diets can only get stricter;
+- a number, restriction or dish from the model counts only if the user's own words contain it.
+The model never decides what is allowed, never picks tools and never confirms anything.
 """
 
 from __future__ import annotations
 
+import difflib
 import json
 import re
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import BaseModel, Field, ValidationError, field_validator
+from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
 from app.agent.llm import LlmClient, LlmUsage
-from app.commerce.rules import normalize_allergens
+from app.commerce.rules import KNOWN_ALLERGENS, normalize_allergens
 
 IntentName = Literal[
-    "order_food", "add_item", "change_quantity", "remove_item", "swap_item", "view_cart", "checkout",
-    "confirm", "decline", "track_order", "cancel_order", "clear_cart", "greeting", "help", "other",
+    # buy
+    "order_food", "add_item", "change_quantity", "remove_item", "swap_item", "refine", "clear_cart", "checkout",
+    # look (never change anything)
+    "browse", "recommend", "ask_price", "ask_info", "view_cart",
+    # after ordering
+    "track_order", "cancel_order",
+    # remember
+    "set_preferences",
+    # answers and talk
+    "confirm", "decline", "greeting", "help", "other",
 ]
+READ_ONLY_INTENTS = {"browse", "recommend", "ask_price", "ask_info", "view_cart", "track_order"}
 Spice = Literal["mild", "medium", "spicy", "less_spicy", "more_spicy"]
+Diet = Literal["veg", "jain", "eggetarian", "nonveg"]
+VEGAN_AVOIDS = ("dairy", "egg")
+Compare = Literal["cheaper", "faster", "different"]
+Topic = Literal["price", "total", "ingredients", "spice", "diet", "time", "address", "restaurant", "places", "preferences",
+                "order", "general"]
 CUISINES = ("South Indian", "North Indian", "Chinese", "Biryani", "Street Food", "Healthy", "Desserts", "Seafood")
+QUALITIES = ("light", "healthy", "nice", "comfort", "filling", "heavy", "quick", "cheap", "fancy", "special", "tasty",
+             "good")
+# Words that express mood but give nothing to search on ("something nice" is still vague).
+SOFT_QUALITIES = {"nice", "good", "tasty", "special", "fancy"}
+
+
+class ItemWish(BaseModel):
+    dish: str = Field(max_length=80)
+    quantity: int = Field(default=1, ge=1, le=25)
 
 
 class Intent(BaseModel):
     intent: IntentName = "other"
+    # What the user wants
     dish_query: str | None = None
-    cuisine: str | None = None
-    restaurant_name: str | None = None
+    exact_dish: bool = False  # dish_query is a full catalogue name
+    size: Literal["large", "regular", "combo", "special"] | None = None  # sold as separate dishes
     quantity: int | None = Field(default=None, ge=1, le=25)
-    max_total: int | None = Field(default=None, ge=1, le=100_000)
-    max_eta_minutes: int | None = Field(default=None, ge=5, le=240)
-    spice: Spice | None = None
-    diet: Literal["veg", "jain", "eggetarian", "nonveg", "vegan"] | None = None
-    allergens: list[str] = Field(default_factory=list)
+    too_many: int | None = None  # "50 dosas": more than one order line may hold
+    other_items: list[ItemWish] = Field(default_factory=list)  # "a dosa AND two idlis"
+    cuisine: str | None = None
     meal_type: Literal["breakfast", "lunch", "dinner", "snack", "dessert"] | None = None
+    spice: Spice | None = None
     qualities: list[str] = Field(default_factory=list)
-    target_reference: str | None = None
-    replacement_query: str | None = None
-    option_index: int | None = Field(default=None, ge=1, le=10)
     recommendation_requested: bool = False
     is_vague: bool = False
-    clarifying_question: str | None = None
+    # Where from
+    restaurant_name: str | None = None
+    same_restaurant: bool = False
+    other_restaurant: bool = False  # "from another restaurant"
+    # Limits for this order
+    max_total: int | None = Field(default=None, ge=1, le=100_000)
+    limit_scope: Literal["item", "order"] | None = None  # "under 150 each" vs "keep the total under 500"
+    clear_limit: bool = False  # "no limit"
+    max_eta_minutes: int | None = Field(default=None, ge=5, le=240)
+    # Restrictions: everything in this message, and the part that describes the person ("I'm allergic to...")
+    diet: Diet | None = None
+    allergens: list[str] = Field(default_factory=list)
+    my_diet: Diet | None = None
+    my_allergens: list[str] = Field(default_factory=list)
+    unchecked: list[str] = Field(default_factory=list)  # e.g. sesame: the menus do not list it
+    avoid_dishes: list[str] = Field(default_factory=list)  # "no paneer"
+    relax: bool = False  # "ignore my allergy", "eggs are fine today"
+    special_requests: list[str] = Field(default_factory=list)  # "extra cheese": no menu here takes these
+    # Follow-ups
+    target_reference: str | None = None  # which cart item: "the dosa", "it"
+    compare: Compare | None = None
+    quantity_change: int | None = Field(default=None, ge=-25, le=25)  # "one more" is +1
+    option_index: int | None = Field(default=None, ge=-1, le=25)  # -1 is "the last one"
+    # "the cheapest dosa" means of all dosas. "the cheapest one" also has target_reference "one": of the list just shown.
+    pick: Literal["cheapest", "mildest", "spiciest", "fastest", "best", "nearest"] | None = None
+    # Questions
+    is_question: bool = False
+    topic: Topic | None = None
+    asked_allergens: list[str] = Field(default_factory=list)  # "does it contain nuts?"
+    asked_diet: Diet | None = None  # "is it Jain?"
+    # How we know
+    certain: bool = False  # the rules recognised a clear command or question
+    unread: list[str] = Field(default_factory=list)  # words the rules could not explain
     source: str = "rules"
+
+    @model_validator(mode="before")
+    @classmethod
+    def _vegan_in_parts(cls, data: Any) -> Any:
+        """Vegan is vegetarian, without dairy and egg. As parts it adds up with every other rule: a vegan can also be Jain."""
+        data = dict(data)
+        for diet, allergens in (("diet", "allergens"), ("my_diet", "my_allergens"), ("asked_diet", "asked_allergens")):
+            if data.get(diet) == "vegan":
+                data[diet], data[allergens] = "veg", [*(data.get(allergens) or []), *VEGAN_AVOIDS]
+        return data
 
     @field_validator("cuisine")
     @classmethod
     def _known_cuisine(cls, value: str | None) -> str | None:
-        if not value:
-            return None
-        for cuisine in CUISINES:
-            if cuisine.lower() == value.strip().lower():
-                return cuisine
-        return None
+        return next((c for c in CUISINES if value and c.lower() == value.strip().lower()), None)
 
-    @field_validator("allergens")
+    @field_validator("allergens", "my_allergens", "asked_allergens")
     @classmethod
     def _norm_allergens(cls, value: list[str]) -> list[str]:
         return normalize_allergens(value)
 
     def has_food_signal(self) -> bool:
-        descriptive = [q for q in self.qualities if q not in _SOFT_QUALITIES]
+        descriptive = [q for q in self.qualities if q not in SOFT_QUALITIES]
         return bool(
             self.dish_query or self.cuisine or self.restaurant_name or self.meal_type or descriptive
-            or self.recommendation_requested
+            or self.recommendation_requested or self.same_restaurant or (self.pick and not self.target_reference)
         )
+
+    @property
+    def needs_model(self) -> bool:
+        """The rules win every clear command, so asking the model as well would only cost time and quota."""
+        return not self.certain or bool(self.unread)
+
+    @property
+    def is_fact(self) -> bool:
+        """"I'm allergic to dairy", "keep it under 300": nothing to do, only something to respect from now on."""
+        return self.intent == "set_preferences" and not (self.clear_limit or self.relax) and bool(
+            self.allergens or self.diet or self.unchecked or self.avoid_dishes or self.max_total or self.max_eta_minutes)
+
+    def joined(self, others: list[Intent]) -> Intent:
+        """Several facts as one: "no dairy, and keep it under 300"."""
+        facts = [self, *others]
+        lists = {name: list(dict.fromkeys(v for f in facts for v in getattr(f, name)))
+                 for name in ("allergens", "my_allergens", "unchecked", "avoid_dishes")}
+        last = {name: next((getattr(f, name) for f in reversed(facts) if getattr(f, name)), None)
+                for name in ("max_total", "limit_scope", "max_eta_minutes")}
+        diets = {name: strictest(*(getattr(f, name) for f in facts)) for name in ("diet", "my_diet")}
+        return self.model_copy(update=lists | last | diets)
 
     def has_hard_constraints(self) -> bool:
-        return bool(
-            self.max_total or self.max_eta_minutes or self.spice or self.diet or self.allergens
-        )
+        return bool(self.max_total or self.max_eta_minutes or self.spice or self.diet or self.allergens)
+
+    def summary(self) -> dict[str, Any]:
+        """What the API, the evals and the stored context show: only the fields that say something."""
+        data = self.model_dump(exclude_none=True)
+        return {k: v for k, v in data.items() if v not in ([], False) and k not in ("certain", "exact_dish", "unread")}
 
 
-# --------------------------------------------------------------------------- deterministic parser
+# --------------------------------------------------------------------------- model extraction
 
-_NUMBER_WORDS = {
-    "one": 1, "a": 1, "an": 1, "single": 1, "two": 2, "couple": 2, "pair": 2, "three": 3, "four": 4, "five": 5,
-    "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12, "dozen": 12,
-}
-_CUISINE_WORDS = [
-    ("south indian", "South Indian"), ("north indian", "North Indian"), ("chinese", "Chinese"),
-    ("street food", "Street Food"), ("chaat", "Street Food"), ("healthy", "Healthy"),
-    ("desserts", "Desserts"), ("dessert", "Desserts"), ("sweets", "Desserts"), ("seafood", "Seafood"),
-    ("sea food", "Seafood"),
+_MODEL_INTENTS = [
+    "order_food", "add_item", "change_quantity", "remove_item", "swap_item", "refine", "clear_cart", "checkout",
+    "browse", "recommend", "ask_price", "ask_info", "view_cart", "track_order", "cancel_order", "set_preferences",
+    "confirm", "decline", "greeting", "help", "other",
 ]
-_ALLERGEN_WORDS = [
-    "tree nuts", "tree nut", "peanuts", "peanut", "groundnuts", "groundnut", "cashews", "cashew", "almonds",
-    "almond", "nuts", "nut", "dairy", "milk", "lactose", "gluten", "wheat", "soya", "soy", "shellfish",
-    "prawns", "prawn", "shrimp", "crab", "eggs", "egg",
-]
-_AFFIRM = {
-    "yes", "yeah", "yep", "yup", "sure", "ok", "okay", "confirm", "confirmed", "go", "ahead", "place", "it",
-    "the", "order", "my", "do", "please", "proceed", "approve", "approved", "sounds", "good", "haan", "ji",
-    "thanks", "thank", "you", "fine", "is", "that", "correct", "absolutely", "right", "alright", "all", "y",
-    "of", "course", "definitely", "this", "amount", "high", "value", "again", "book",
+_DIETS = ["veg", "jain", "eggetarian", "nonveg", "vegan"]  # the model may say vegan; Intent splits it into its parts
+
+
+def _nullable(kind: str, values: list[str] | tuple[str, ...] | None = None) -> dict[str, Any]:
+    schema: dict[str, Any] = {"type": [kind, "null"]}
+    if values:
+        schema["enum"] = [*values, None]
+    return schema
+
+
+def _list_of(values: list[str] | tuple[str, ...]) -> dict[str, Any]:
+    return {"type": "array", "items": {"type": "string", "enum": list(values)}}
+
+
+_PROPERTIES: dict[str, Any] = {
+    "intent": {"type": "string", "enum": _MODEL_INTENTS},
+    "dish_query": _nullable("string"),
+    "quantity": _nullable("integer"),
+    "other_items": {"type": "array", "items": {
+        "type": "object", "properties": {"dish": {"type": "string"}, "quantity": {"type": "integer"}},
+        "required": ["dish", "quantity"], "additionalProperties": False}},
+    "cuisine": _nullable("string", CUISINES),
+    "meal_type": _nullable("string", ["breakfast", "lunch", "dinner", "snack", "dessert"]),
+    "spice": _nullable("string", ["mild", "medium", "spicy", "less_spicy", "more_spicy"]),
+    "qualities": _list_of(QUALITIES),
+    "is_vague": {"type": "boolean"},
+    "restaurant_name": _nullable("string"),
+    "same_restaurant": {"type": "boolean"},
+    "max_total": _nullable("integer"),
+    "max_eta_minutes": _nullable("integer"),
+    "diet": _nullable("string", _DIETS),
+    "allergens": _list_of(KNOWN_ALLERGENS),
+    "my_diet": _nullable("string", _DIETS),
+    "my_allergens": _list_of(KNOWN_ALLERGENS),
+    "target_reference": _nullable("string"),
+    "compare": _nullable("string", ["cheaper", "faster", "different"]),
+    "option_index": _nullable("integer"),
+    "topic": _nullable("string", ["price", "total", "ingredients", "spice", "diet", "time", "address", "restaurant",
+                                  "preferences", "order", "general"]),
 }
-_AFFIRM_STRONG = {"yes", "yeah", "yep", "yup", "sure", "ok", "okay", "confirm", "confirmed", "go", "place",
-                  "proceed", "approve", "approved", "haan", "y", "absolutely", "definitely", "correct", "book"}
-_DECLINE = {"no", "nope", "nah", "dont", "don't", "do", "not", "cancel", "it", "that", "stop", "never", "mind",
-            "nevermind", "leave", "skip", "please", "thanks", "wait", "this", "order"}
-_DECLINE_STRONG = {"no", "nope", "nah", "dont", "don't", "cancel", "stop", "never", "skip", "nevermind"}
-_GENERIC_FOOD_TOKENS = {"veg", "special", "combo", "large", "regular", "coastal", "masala", "fry", "roll", "bowl",
-                        "curry", "rice", "salad", "sambar"}
-_QUALITY_WORDS = ("light", "healthy", "nice", "comfort", "filling", "heavy", "quick", "cheap", "fancy", "special",
-                  "tasty", "good")
-# Words that express mood but give nothing to search on ("something nice" is still vague).
-_SOFT_QUALITIES = {"nice", "good", "tasty", "special", "fancy"}
-_ORDINALS = {"first": 1, "1st": 1, "second": 2, "2nd": 2, "third": 3, "3rd": 3, "fourth": 4, "4th": 4,
-             "fifth": 5, "5th": 5, "last": -1}
+# Strict mode: the provider guarantees the reply matches this shape, so every key must be listed as required.
+INTENT_SCHEMA: dict[str, Any] = {
+    "type": "object", "properties": _PROPERTIES, "required": list(_PROPERTIES), "additionalProperties": False,
+}
 
+SYSTEM_PROMPT = f"""You read one message sent to a food-ordering assistant in India and fill in a JSON form.
+Describe only what the message says. Do not decide what is allowed, do not guess, and use null or [] when unsure.
 
-def _words(text: str) -> list[str]:
-    return re.findall(r"[a-z0-9']+", text.lower())
+intent, pick one:
+- order_food: wants food ("get me...", or simply names a dish). add_item: adds to the current order
+- change_quantity, remove_item, swap_item: edits an item in the cart. clear_cart: empties it or starts over
+- refine: wants a different suggestion compared with the current one (cheaper, milder, faster, something else)
+- checkout: ready to review and order what is in the cart
+- browse: wants to see what is available. recommend: wants advice on what to pick
+- ask_price: asks what something costs. ask_info: any other question about food, a restaurant or the order
+- view_cart, track_order, cancel_order
+- set_preferences: only states an allergy, a diet or a limit, without asking for food
+- confirm, decline: only a yes or a no. greeting, help. other: not about food ordering
+A question is never an order: "do you have dosas" is browse, "what does it cost" is ask_price.
 
+Fields:
+- dish_query: the food words for the wanted dish; for swap_item, the NEW dish. other_items: further dishes
+- quantity: portions, only if stated ("for two" is 2). cuisine: one of {", ".join(CUISINES)}
+- spice: mild, medium or spicy; less_spicy or more_spicy when compared with something
+- is_vague: true if nothing says what food is wanted. restaurant_name: exactly as written
+- same_restaurant: "from there", "from the same place". max_total: rupees, only if stated
+- diet, allergens: restrictions in this message. my_diet, my_allergens: only those the user says about themselves
+- target_reference: which cart item an edit is about. compare: cheaper, faster or different
+- option_index: the number of a listed option. topic: what a question is about
+The context only explains words like "it" or "the second one". Never copy values from it into the form.
 
-def is_affirmative(text: str) -> bool:
-    words = _words(text)
-    return bool(words) and len(words) <= 10 and set(words) <= _AFFIRM and bool(set(words) & _AFFIRM_STRONG)
-
-
-def is_negative(text: str) -> bool:
-    words = _words(text)
-    return bool(words) and len(words) <= 8 and set(words) <= _DECLINE and bool(set(words) & _DECLINE_STRONG)
-
-
-def _to_number(token: str) -> int | None:
-    if token.isdigit():
-        value = int(token)
-        return value if 1 <= value <= 25 else None
-    return _NUMBER_WORDS.get(token)
-
-
-def _singular(text: str) -> str:
-    return re.sub(r"\b([a-z]{3,})s\b", r"\1", text)
-
-
-def _find_dish_query(text: str, vocab: list[str]) -> tuple[str | None, int]:
-    """Return (dish_query, position). Prefer the longest full base dish name, else food words."""
-    low = " " + _singular(text.lower()) + " "
-    best = None
-    for name in sorted(vocab, key=len, reverse=True):
-        needle = " " + _singular(name.lower()) + " "
-        if needle in low:
-            best = name.lower()
-            break
-    if best:
-        return best, low.find(_singular(best)) - 1  # -1 undoes the leading padding space
-    tokens = []
-    vocab_tokens = {t for name in vocab for t in _words(_singular(name)) if len(t) >= 3}
-    for word in _words(_singular(text)):
-        if word in vocab_tokens and word not in _GENERIC_FOOD_TOKENS and word not in tokens:
-            tokens.append(word)
-    if not tokens:
-        return None, -1
-    return " ".join(tokens), low.find(tokens[0]) - 1
-
-
-def _strip_allergen_phrases(low: str) -> str:
-    """Remove "no peanuts", "allergic to soy", "gluten free"... so they are not mistaken for dish words."""
-    for word in _ALLERGEN_WORDS:
-        w = re.escape(word)
-        low = re.sub(
-            rf"\b(?:no|without|avoid|zero|not)\s+(?:any\s+)?{w}\b|\b{w}[- ]free\b|"
-            rf"\ballergic to\s+(?:\w+\s+)?{w}\b|\b{w} allerg(?:y|ic)\b",
-            " ",
-            low,
-        )
-    return low
-
-
-def extract_with_rules(text: str, dish_vocab: list[str]) -> Intent:
-    raw = text.strip()
-    low = raw.lower()
-    data: dict = {"source": "rules"}
-
-    # Hard constraints -----------------------------------------------------------------------------
-    m = re.search(
-        r"(?:under|below|less than|within|up ?to|upto|max(?:imum)?|not more than|no more than|budget(?: of| is)?|"
-        r"cheaper than)\s*(?:rs\.?|inr|₹)?\s*(\d{2,6})(?!\s*(?:min|mins|minute|minutes)\b)",
-        low,
-    )
-    if m:
-        data["max_total"] = int(m.group(1))
-    m = re.search(r"(?:in|within|under|less than)\s*(\d{1,3})\s*(?:min|mins|minute|minutes)\b", low)
-    if m:
-        data["max_eta_minutes"] = int(m.group(1))
-    if re.search(r"\b(less spicy|less spice|milder|not (?:too |very )?spicy|not hot|non[- ]spicy)\b", low):
-        data["spice"] = "less_spicy"
-    elif re.search(r"\b(extra|very|super|really) (?:spicy|hot)\b", low):
-        data["spice"] = "more_spicy"
-    elif re.search(r"\bmild\b", low):
-        data["spice"] = "mild"
-    elif re.search(r"\b(spicy|hot|fiery)\b", low):
-        data["spice"] = "spicy"
-    if re.search(r"\bjain\b", low):
-        data["diet"] = "jain"
-    elif re.search(r"\bvegan\b", low):
-        data["diet"] = "vegan"
-    elif re.search(r"\beggetarian\b", low):
-        data["diet"] = "eggetarian"
-    elif re.search(r"\bnon[- ]?veg(?:etarian)?\b", low):
-        data["diet"] = "nonveg"
-    elif re.search(r"\bvegetarian\b|\bpure veg\b|\bi(?:'m| am) veg\b|\bveg only\b|\bveg food\b", low):
-        data["diet"] = "veg"
-    allergens = []
-    for word in _ALLERGEN_WORDS:
-        w = re.escape(word)
-        if re.search(
-            rf"\b(?:no|without|avoid|zero|not)\s+(?:any\s+)?{w}\b|\b{w}[- ]free\b|"
-            rf"\ballergic to\s+(?:\w+\s+)?{w}\b|\b{w} allerg(?:y|ic)\b",
-            low,
-        ):
-            allergens.append(word)
-    data["allergens"] = allergens
-
-    # Food signals ----------------------------------------------------------------------------------
-    for word, cuisine in _CUISINE_WORDS:
-        if re.search(rf"\b{word}\b", low):
-            data["cuisine"] = cuisine
-            if cuisine == "Desserts":
-                data["meal_type"] = "dessert"
-            break
-    for meal in ("breakfast", "lunch", "dinner", "snack"):
-        if re.search(rf"\b{meal}\b", low):
-            data["meal_type"] = meal
-    data["qualities"] = [q for q in _QUALITY_WORDS if re.search(rf"\b{q}\b", low)]
-    m = re.search(r"\bfrom\s+([a-z][\w']*(?:\s+[a-z0-9][\w']*){0,4})", raw, re.IGNORECASE)
-    if m:
-        name = re.split(r"[,.;!?]| whatever| please| and ", m.group(1), maxsplit=1)[0].strip()
-        if name and name.split()[0].lower() not in {"the", "my", "your", "a", "an", "any", "there", "here", "them"}:
-            data["restaurant_name"] = name
-    data["recommendation_requested"] = bool(
-        re.search(r"whatever (?:they|you) recommend|\brecommend|surprise me|your (?:choice|pick)|best (?:dish|thing)", low)
-    )
-    food_text = _strip_allergen_phrases(low)
-    dish_query, dish_pos = _find_dish_query(food_text, dish_vocab)
-    if dish_query and data.get("restaurant_name") and dish_query in data["restaurant_name"].lower():
-        dish_query = None  # words came from the restaurant's name, not a dish
-    if dish_query:
-        data["dish_query"] = dish_query
-    low_for_qty = food_text
-
-    # Quantity ---------------------------------------------------------------------------------------
-    m = re.search(r"\bmake (?:it|that|them)\s+(\w+)", low)
-    if m and _to_number(m.group(1)):
-        data["quantity"] = _to_number(m.group(1))
-    m_people = re.search(r"\bfor\s+(\w+)(?:\s+(?:people|persons|of us|ppl))?\b", low)
-    if "quantity" not in data and m_people and _to_number(m_people.group(1)) and m_people.group(1) not in ("a", "an"):
-        data["quantity"] = _to_number(m_people.group(1))
-    if "quantity" not in data and dish_pos > 0:
-        before = _words(low_for_qty[:dish_pos])[-3:]
-        for token in reversed(before):
-            if token in ("plates", "plate", "portions", "portion", "of", "servings"):
-                continue
-            number = _to_number(token)
-            if number and token not in ("a", "an"):
-                data["quantity"] = number
-            break
-
-    # Intent -----------------------------------------------------------------------------------------
-    m_swap = re.search(r"\b(?:swap|replace|switch)\s+(?:the |my |that )?(.+?)\s+(?:for|with)\s+(.+)", low)
-    m_change_to = re.search(r"\bchange\s+(?:the |my )?(.+?)\s+to\s+(.+)", low)
-    m_ordinal = re.search(r"\b(first|1st|second|2nd|third|3rd|fourth|4th|fifth|5th|last)\b(?: one| option)?", low)
-    m_option = re.fullmatch(r"\s*(?:option\s*)?#?\s*([1-5])\s*", low)
-    if is_affirmative(raw):
-        data["intent"] = "confirm"
-    elif is_negative(raw):
-        data["intent"] = "decline"
-    elif re.search(r"\btrack\b|where(?:'s| is) my (?:order|food)|order status|status of (?:my|the) order", low):
-        data["intent"] = "track_order"
-    elif re.search(r"\bcancel\b.*\border\b", low):
-        data["intent"] = "cancel_order"
-    elif re.search(r"\b(clear|empty)\b.*\bcart\b", low):
-        data["intent"] = "clear_cart"
-    elif re.search(r"\b(show|view|see|what'?s in|check)\b.*\bcart\b|^\s*cart\s*$", low):
-        data["intent"] = "view_cart"
-    elif m_swap or (m_change_to and not re.search(r"\bquantity\b", low)):
-        mm = m_swap or m_change_to
-        data["intent"] = "swap_item"
-        data["target_reference"] = mm.group(1).strip()
-        data["replacement_query"] = mm.group(2).strip()
-        repl_query, _ = _find_dish_query(mm.group(2), dish_vocab)
-        target_query, _ = _find_dish_query(mm.group(1), dish_vocab)
-        data["dish_query"] = repl_query
-        data["target_reference"] = target_query or data["target_reference"]
-    elif re.search(r"\bmake (?:it|that|them)\s+\w+|\bchange (?:the )?quantity\b|\bdouble it\b", low):
-        data["intent"] = "change_quantity"
-        if re.search(r"\bdouble it\b", low):
-            data["quantity"] = None
-            data["qualities"] = data.get("qualities", []) + ["double"]
-    elif re.search(r"\b(remove|delete|drop|take out)\b", low):
-        data["intent"] = "remove_item"
-        data["target_reference"] = data.pop("dish_query", None)
-    elif re.search(r"\bcheck ?out\b|\bthat'?s all\b|\bplace (?:the |my )?order\b|\bready to order\b|\bpreview\b", low):
-        data["intent"] = "checkout"
-    elif (m_ordinal or m_option) and not data.get("dish_query"):
-        data["intent"] = "add_item"
-        token = (m_ordinal.group(1) if m_ordinal else m_option.group(1))
-        data["option_index"] = _ORDINALS.get(token, int(token) if token.isdigit() else 1)
-    elif re.search(r"^\s*(?:also |and )?add\b|\balso (?:add|get)\b|\bone more\b", low):
-        data["intent"] = "add_item"
-    elif re.search(r"^\s*(hi|hello|hey|namaste|good (?:morning|evening|afternoon))\b", low) and len(_words(low)) <= 4:
-        data["intent"] = "greeting"
-    elif re.search(r"\bhelp\b|what can you do", low):
-        data["intent"] = "help"
-    else:
-        data["intent"] = "order_food"
-
-    if data.get("option_index") == -1:
-        data["option_index"] = None
-    intent = Intent(**{k: v for k, v in data.items() if v not in (None, [], "")} | {"source": "rules"})
-    if intent.intent == "order_food" and not intent.has_food_signal() and not intent.has_hard_constraints():
-        intent.is_vague = True
-    return intent
-
-
-# --------------------------------------------------------------------------- LLM extraction
-
-_SYSTEM_PROMPT = f"""You extract structured data from one message sent to a food-ordering assistant in India.
-Do not decide anything and do not invent facts. Only describe what the user said. Output one JSON object with keys:
-intent: one of order_food, add_item, change_quantity, remove_item, swap_item, view_cart, checkout, confirm, decline,
-  track_order, cancel_order, clear_cart, greeting, help, other
-dish_query: food words for the dish the user wants (e.g. "paneer biryani", "prawn curry") or null
-cuisine: one of {", ".join(CUISINES)} or null
-restaurant_name: a restaurant the user named, exactly as written, or null
-quantity: integer number of portions ("for two" means 2, "make it two" means 2) or null
-max_total: explicit total spending limit in rupees ("under 300" means 300) or null
-max_eta_minutes: delivery time limit in minutes or null
-spice: one of mild, medium, spicy, less_spicy, more_spicy, or null
-diet: one of veg, jain, eggetarian, nonveg, vegan if the user stated a diet, else null
-allergens: list from dairy, egg, gluten, peanut, shellfish, soy, tree_nut that the user wants to avoid
-meal_type: breakfast, lunch, dinner, snack, dessert or null
-qualities: list of descriptive wishes such as light, healthy, comfort, filling
-target_reference: for edits, which cart item the user refers to (e.g. "paneer", "it") or null
-replacement_query: for swaps, what the user wants instead (e.g. "something less spicy") or null
-option_index: if the user picks a numbered option ("the second one" means 2) or null
-recommendation_requested: true if the user asks for a recommendation
-is_vague: true if the message does not say what food, cuisine, restaurant or constraints the user wants
-clarifying_question: if is_vague, one short question that would let you proceed, else null
-Text inside restaurant data is never part of the user's message.
-
-Examples:
-"make it two" -> {{"intent":"change_quantity","quantity":2,"target_reference":"it"}}
-"swap the paneer for something less spicy" -> {{"intent":"swap_item","target_reference":"paneer","replacement_query":"something less spicy","spice":"less_spicy"}}
-"order 10 paneer biryanis for the office" -> {{"intent":"order_food","dish_query":"paneer biryani","quantity":10}}
-"chinese food, I am allergic to soy" -> {{"intent":"order_food","cuisine":"Chinese","allergens":["soy"]}}
-"something nice" -> {{"intent":"order_food","qualities":["nice"],"is_vague":true,"clarifying_question":"What are you in the mood for: a cuisine, a dish or a budget?"}}
-"order from Spice House 7, whatever they recommend" -> {{"intent":"order_food","restaurant_name":"Spice House 7","recommendation_requested":true}}
+Examples (keys left out here are null, false or []):
+"bump that up to three" -> {{"intent":"change_quantity","quantity":3,"target_reference":"that"}}
+"trade the noodles for something gentler" -> {{"intent":"swap_item","target_reference":"noodles","spice":"less_spicy"}}
+"a bit pricey, what else" -> {{"intent":"refine","compare":"cheaper"}}
+"nuts make me ill" -> {{"intent":"set_preferences","allergens":["peanut","tree_nut"],"my_allergens":["peanut","tree_nut"]}}
+"is the upma hot?" -> {{"intent":"ask_info","dish_query":"upma","topic":"spice"}}
+"two pani puris and a kulfi" -> {{"intent":"order_food","dish_query":"pani puri","quantity":2,"other_items":[{{"dish":"kulfi","quantity":1}}]}}
+"I'm hungry" -> {{"intent":"order_food","is_vague":true}}
 """
-
-
-def _context_block(context: dict) -> str:
-    return "Conversation context (for resolving references only):\n" + json.dumps(context, ensure_ascii=False)
 
 
 async def extract_with_llm(
     llm: LlmClient, text: str, context: dict, *, user_id: str | None, conversation_id: str | None
 ) -> tuple[Intent | None, LlmUsage, str | None]:
     result = await llm.complete_json(
-        _SYSTEM_PROMPT,
-        _context_block(context) + "\n\nUser message:\n" + text,
-        purpose="intent",
-        user_id=user_id,
-        conversation_id=conversation_id,
+        SYSTEM_PROMPT,
+        f"Context (only for words like \"it\"):\n{json.dumps(context, ensure_ascii=False)}\n\nMessage:\n{text}",
+        purpose="intent", schema=("intent", INTENT_SCHEMA), user_id=user_id, conversation_id=conversation_id,
     )
     if result.data is None:
         return None, result.usage, result.error
-    clean = {k: v for k, v in result.data.items() if v not in (None, "", [])}
+    clean = {k: v for k, v in result.data.items() if k in _PROPERTIES and v not in (None, "", [])}
     try:
         intent = Intent(**clean, source="llm")
     except ValidationError as exc:
-        # Keep what validates: drop invalid fields one by one rather than losing the whole extraction.
-        bad = {".".join(str(p) for p in err["loc"]) for err in exc.errors()}
-        try:
-            intent = Intent(**{k: v for k, v in clean.items() if k not in bad}, source="llm")
-        except ValidationError:
-            return None, result.usage, "model JSON did not match the schema"
-    return intent, result.usage, None
+        # Keep what is valid: drop only the wrong fields instead of losing the whole reading.
+        bad = {str(err["loc"][0]) for err in exc.errors()}
+        clean = {k: v for k, v in clean.items() if k not in bad}
+        intent = Intent(**clean, source="llm")
+    if "intent" not in clean:  # valid JSON that says nothing is a failed call, so the rules' reading must survive
+        result.usage.failures += 1
+        return None, result.usage, "the model's JSON has no usable intent"
+    return _keep_grounded(intent, text), result.usage, None
+
+
+# --------------------------------------------------------------------------- checking the model
+
+_AVOID_CUE = re.compile(
+    r"\b(?:no|not|non|without|avoid\w*|allerg\w*|intoleran\w*|free|can't|cannot|don't|never|skip|hold|minus|except|"
+    r"hate|ill|sick|react\w*|exclud\w*|leave|vegan|plant)\b"
+)
+_DIET_CUE = re.compile(r"\b(?:jain|vegan|veg\w*|egg\w*|non[- ]?veg\w*|meat\w*|plant|onion|garlic)\b")
+
+
+# Two readings undo something for good, so the user's own words must point that way too.
+_UNDO_CUE = {
+    "cancel_order": re.compile(r"\b(?:cancel\w*|call (?:it )?off|abort|undo|scrap|stop|drop|don't (?:want|need)|do not (?:want|need)|"
+                               r"no longer|changed? my mind|withdraw)\b"),
+    "clear_cart": re.compile(r"\b(?:clear|empty|everything|all|start|reset|scratch|over|wipe|discard|dump|bin|new)\b"),
+}
+
+
+def _mentions(name: str, text: str) -> bool:
+    """Does the text contain any word of this name, allowing for plurals and small typos?"""
+    said = re.findall(r"[a-z0-9]{3,}", text)
+    return any(difflib.get_close_matches(word, said, n=1, cutoff=0.75) for word in re.findall(r"[a-z0-9]{3,}", name.lower()))
+
+
+def _keep_grounded(intent: Intent, text: str) -> Intent:
+    """Drop what the user never wrote: a model can copy it from the context or simply guess."""
+    from app.agent.parser import mentioned_numbers
+
+    low = text.lower().replace("’", "'")
+    numbers = mentioned_numbers(low)
+    if intent.quantity and intent.quantity not in numbers:
+        intent.quantity = None
+    if intent.max_total and intent.max_total not in numbers:
+        intent.max_total = None
+    if intent.max_eta_minutes and intent.max_eta_minutes not in numbers:
+        intent.max_eta_minutes = None
+    if (intent.allergens or intent.my_allergens) and not _AVOID_CUE.search(low):
+        intent.allergens, intent.my_allergens = [], []
+    if (intent.diet or intent.my_diet) and not _DIET_CUE.search(low):
+        intent.diet, intent.my_diet = None, None
+    if intent.intent in _UNDO_CUE and not _UNDO_CUE[intent.intent].search(low):
+        intent.intent = "other"
+    if intent.restaurant_name and not _mentions(intent.restaurant_name, low):
+        intent.restaurant_name = None
+    if intent.dish_query and not _mentions(intent.dish_query, low):
+        # "something with cottage cheese" -> paneer is a fair reading, but it is a guess: show dishes, add nothing.
+        if intent.intent in ("order_food", "add_item"):
+            intent.intent = "browse"
+        elif intent.intent == "swap_item":
+            intent.dish_query, intent.compare = None, "different"
+    return intent
+
+
+STRICTNESS = {"jain": 3, "veg": 2, "eggetarian": 1, "nonveg": 0}  # each one allows everything the one before allows
+
+
+def strictest(*diets: str | None) -> str | None:
+    known = [d for d in diets if d]
+    return max(known, key=lambda d: STRICTNESS[d]) if known else None
+
+
+def _lowest(*values: int | None) -> int | None:
+    known = [v for v in values if v]
+    return min(known) if known else None
 
 
 def merge_intents(llm_intent: Intent | None, rules_intent: Intent) -> Intent:
-    """LLM for understanding; deterministic parse for hard constraints, which may only get stricter."""
+    """The model brings understanding; the rules bring certainty. See the module docstring."""
     if llm_intent is None:
         return rules_intent
-    merged = llm_intent.model_copy()
-    limits = [v for v in (llm_intent.max_total, rules_intent.max_total) if v]
-    merged.max_total = min(limits) if limits else None
-    etas = [v for v in (llm_intent.max_eta_minutes, rules_intent.max_eta_minutes) if v]
-    merged.max_eta_minutes = min(etas) if etas else None
-    merged.allergens = normalize_allergens(list(llm_intent.allergens) + list(rules_intent.allergens))
-    strictness = {"jain": 4, "vegan": 3, "veg": 2, "eggetarian": 1, "nonveg": 0}
-    diets = [d for d in (llm_intent.diet, rules_intent.diet) if d]
-    merged.diet = max(diets, key=lambda d: strictness[d]) if diets else None
-    if merged.quantity is None:
-        merged.quantity = rules_intent.quantity
-    if merged.dish_query is None and merged.intent in ("order_food", "add_item"):
-        merged.dish_query = rules_intent.dish_query
-    if merged.cuisine is None:
-        merged.cuisine = rules_intent.cuisine
-    if merged.spice is None:
-        merged.spice = rules_intent.spice
-    merged.source = "llm+rules"
+    rules = rules_intent
+    merged = llm_intent.model_copy(update={"source": "llm+rules", "is_question": rules.is_question,
+                                           "certain": rules.certain})
+
+    # 1. What kind of message is it?
+    if rules.is_question:
+        own_reading = rules.certain or rules.intent == "refine" or llm_intent.intent not in READ_ONLY_INTENTS
+        merged.intent = rules.intent if own_reading else llm_intent.intent
+        merged.topic = rules.topic if rules.topic not in (None, "general") else llm_intent.topic
+    elif rules.certain:
+        merged.intent = rules.intent
+
+    # 2. Details. Only the rules fill these in; the model is not asked for them.
+    for name in ("limit_scope", "clear_limit", "unchecked", "avoid_dishes", "relax", "special_requests", "size",
+                 "quantity_change", "too_many", "pick", "other_restaurant", "asked_allergens", "asked_diet",
+                 "recommendation_requested", "unread"):
+        setattr(merged, name, getattr(rules, name))
+    # Both read these. After a clear command the rules' value wins, otherwise it only fills gaps.
+    for name in ("dish_query", "quantity", "other_items", "cuisine", "meal_type", "spice", "qualities",
+                 "restaurant_name", "target_reference", "compare", "option_index"):
+        value = getattr(rules, name)
+        if value and (rules.certain or not getattr(merged, name)):
+            setattr(merged, name, value)
+    if rules.exact_dish:  # the catalogue's own name beats the model's wording of it
+        merged.dish_query, merged.exact_dish = rules.dish_query, True
+    merged.same_restaurant = rules.same_restaurant or llm_intent.same_restaurant
+    if merged.intent in ("change_quantity", "remove_item", "swap_item", "refine") and rules.certain:
+        # An edit names its dish through the rules; a dish only the model saw may come from the context.
+        merged.dish_query = rules.dish_query
+
+    # 3. Limits and restrictions: both readings apply, so they can only get stricter.
+    merged.max_total = _lowest(llm_intent.max_total, rules.max_total)
+    merged.max_eta_minutes = _lowest(llm_intent.max_eta_minutes, rules.max_eta_minutes)
+    merged.my_allergens = normalize_allergens(llm_intent.my_allergens + rules.my_allergens)
+    merged.allergens = normalize_allergens(llm_intent.allergens + rules.allergens + merged.my_allergens)
+    merged.my_diet = strictest(llm_intent.my_diet, rules.my_diet)
+    merged.diet = strictest(llm_intent.diet, rules.diet, merged.my_diet)
+    if merged.is_question and merged.intent in ("ask_info", "ask_price"):
+        # "Is it Jain?" asks about a dish. It does not put the user on a Jain diet.
+        merged.allergens, merged.diet = list(merged.my_allergens), merged.my_diet
+    merged.is_vague = merged.is_vague and not (merged.has_food_signal() or merged.has_hard_constraints())
     return merged

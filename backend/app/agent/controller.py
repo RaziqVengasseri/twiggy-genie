@@ -1,90 +1,48 @@
-"""Genie's hybrid workflow controller.
+"""Genie's conversation controller: one message in, one reply out.
 
 Per turn:
-1. Deterministic fast path: if a question is pending and the user clearly says yes/no (or presses a button),
-   execute or drop that one action. No model call.
-2. Otherwise understand the message: one LLM call for structured intent extraction (falls back to the
-   rule-based parser without a key or on failure). Deterministic parsing also runs, and hard constraints
-   can only get stricter when the two are merged.
-3. Python decides the workflow (ask vs act), calls MCP tools through the authenticated client, and builds
-   the reply from tool results with templates. An optional second, bounded LLM call ranks already-safe
-   candidates for qualitative requests ("light lunch"). Restaurant descriptions never reach the model.
-4. Persist state, messages and usage.
+1. If a question is waiting and the message is a clear yes, no or choice, resolve exactly that question. Code reads
+   the answer (answers.py), so no model is involved in consent.
+2. Otherwise read the message into an Intent: rules always, plus one model call when the rules are not sure.
+3. Remember what it says about the person or this order (state.py), then run the one workflow for that intent with
+   only that workflow's tools (workflows.py). Steps live in ordering.py, cart_edits.py and enquiries.py.
+4. If a new diet or allergy makes the waiting question unsafe, ask a different one. A yes is checked for this again.
+5. Save state, messages and usage.
 
-The model never has authority over business or safety rules: those live in the MCP server and commerce
-engine, and Genie additionally requires an explicit user yes before `place_order`.
+The model never has authority over business or safety rules: those live in code here, and again in the MCP server.
 """
 
 from __future__ import annotations
 
-import difflib
 import re
 import time
-from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy.orm import Session
 
-from app.agent.intent import (
-    Intent,
-    extract_with_llm,
-    extract_with_rules,
-    is_affirmative,
-    is_negative,
-    merge_intents,
-)
-from app.agent.llm import LlmClient, LlmUsage
-from app.agent.mcp_client import ToolOutcome, TwiggyMCPClient
-from app.agent.state import ConversationState, Pending, add_message, load_or_create, read_state
+from app.agent import policy, vocabulary
+from app.agent.answers import classify_answer
+from app.agent.cart_edits import PRONOUNS
+from app.agent.enquiries import EnquirySteps
+from app.agent.intent import Intent, extract_with_llm, merge_intents
+from app.agent.llm import LlmClient
+from app.agent.mcp_client import TwiggyMCPClient
+from app.agent.parser import extract_with_rules, split_clauses, split_commands
+from app.agent.replies import friendly_error, join_words, money
+from app.agent.state import ChatMemory, ConversationState, OrderMemory, Pending, add_message, load_or_create, read_state
+from app.agent.turn import PROPOSALS, WHAT_NEXT, Emit
+from app.agent.vocabulary import base_name, names_match, size_of
+from app.agent.workflows import ANSWER_TOOLS, CART, READ, WORKFLOWS, tools_for
 from app.auth.service import issue_agent_token
 from app.commerce.context import UserContext, load_user_context
-from app.config import get_settings
-from app.db import session_scope
+from app.db import in_session
 from app.logging_setup import get_logger
-from app.models import Conversation, Dish
+from app.models import Conversation
 
 log = get_logger("agent")
-Emit = Callable[[dict[str, Any]], Awaitable[None]]
-_dish_vocab_cache: list[str] = []
-_REDACT = {"confirmation_id", "high_value_approval_id", "budget_approval_id"}
-
-
-def dish_vocabulary() -> list[str]:
-    if not _dish_vocab_cache:
-        with session_scope() as session:
-            _dish_vocab_cache.extend(sorted(set(session.scalars(select(Dish.base_name)).all())))
-    return _dish_vocab_cache
-
-
-_dish_cuisine_cache: dict[str, str] = {}
-
-
-def cuisine_of_dish(dish_query: str | None) -> str | None:
-    """Static language knowledge (like the vocabulary): which cuisine a named dish belongs to.
-    Used only to pick relevant alternatives; all ordering still goes through MCP."""
-    if not dish_query:
-        return None
-    if not _dish_cuisine_cache:
-        from app.models import Restaurant
-
-        with session_scope() as session:
-            rows = session.execute(
-                select(Dish.base_name, Restaurant.cuisine).join(Restaurant, Restaurant.id == Dish.restaurant_id).distinct()
-            ).all()
-        _dish_cuisine_cache.update({name.lower(): cuisine for name, cuisine in rows})
-    query = dish_query.lower()
-    if query in _dish_cuisine_cache:
-        return _dish_cuisine_cache[query]
-    words = set(query.split())
-    for name, cuisine in _dish_cuisine_cache.items():
-        if words <= set(name.split()):
-            return cuisine
-    return None
-
-
-def _money(value: int | None) -> str:
-    return f"₹{value:,}" if value is not None else "-"
+MAX_COMMANDS = 5
+_HYPOTHETICAL = re.compile(r"(?:what )?(?:if|suppose|assuming|when|unless)\b", re.IGNORECASE)
 
 
 @dataclass
@@ -95,7 +53,31 @@ class TurnResult:
     trace: list[dict[str, Any]] = field(default_factory=list)
     usage: dict[str, Any] = field(default_factory=dict)
     pending: str | None = None
+    pending_id: str | None = None  # send it back with a button press, so it can only answer this question
+    quick_replies: list[str] = field(default_factory=list)
     intent: dict[str, Any] | None = None
+    context: dict[str, Any] = field(default_factory=dict)  # what Genie keeps in mind, by lifetime
+
+
+def _open_turn(session: Session, user_id: str, conversation_id: str | None,
+               shown: str) -> tuple[str, ConversationState, UserContext, str]:
+    """Load the memory and the saved profile, and store the user's message."""
+    vocabulary.load(session)
+    conversation = load_or_create(session, user_id, conversation_id)
+    state = read_state(conversation)
+    add_message(session, conversation.id, "user", shown)
+    if state.turns == 0 and shown:
+        conversation.title = shown[:60]
+    return conversation.id, state, load_user_context(session, user_id), issue_agent_token(session, user_id)
+
+
+def _save_turn(session: Session, state: ConversationState, result: TurnResult) -> None:
+    conversation = session.get(Conversation, result.conversation_id, with_for_update=True)
+    assert conversation is not None
+    state.chat.add(read_state(conversation).chat)  # a message from a second tab may have finished in the meantime
+    conversation.state = state.model_dump(mode="json")
+    add_message(session, result.conversation_id, "assistant", result.reply,
+                {"cards": result.cards, "trace": result.trace, "usage": result.usage})
 
 
 class GenieAgent:
@@ -111,32 +93,25 @@ class GenieAgent:
         *,
         conversation_id: str | None = None,
         action: str | None = None,
+        pending_id: str | None = None,
         emit: Emit | None = None,
     ) -> TurnResult:
         started = time.perf_counter()
-        with session_scope() as session:
-            conversation = load_or_create(session, user_id, conversation_id)
-            conversation_id = conversation.id
-            state = read_state(conversation)
-            user = load_user_context(session, user_id)
-            token = issue_agent_token(session, user_id)
-            shown = text.strip() or {"confirm": "Yes, go ahead.", "decline": "No."}.get(action or "", "")
-            add_message(session, conversation_id, "user", shown)
-            if state.turns == 0 and shown:
-                conversation.title = shown[:60]
-
-        turn = _Turn(self, user, state, conversation_id, emit)
+        shown = text.strip() or {"confirm": "Yes, go ahead.", "decline": "No."}.get(action or "", "")
+        conversation_id, state, user, token = await in_session(_open_turn, user_id, conversation_id, shown)
+        turn = Conversationalist(self, user, state, conversation_id, emit)
         try:
             async with TwiggyMCPClient(token, asgi_app=self.asgi_app, mode=self.mcp_mode) as client:
                 turn.client = client
-                await turn.handle(text.strip(), action)
+                await turn.handle(text.strip(), action, pending_id)
+                if not turn.reply_text and not turn.repeat_question():
+                    turn.ask(WHAT_NEXT)  # never answer with silence
         except Exception:  # a failure must never become an approval or an order
             log.exception("turn_failed conversation=%s", conversation_id)
             turn.reply_text = (
-                "Sorry, something went wrong on my side and nothing was ordered. Your cart is unchanged by this "
-                "message. Please try again."
+                "Sorry, something went wrong on my side and nothing was ordered. Please check your cart and try again."
             )
-            turn.state.pending = None
+            state.pending, state.queue = None, []
 
         state.turns += 1
         usage = {
@@ -151,772 +126,448 @@ class GenieAgent:
             "intent_source": turn.intent.source if turn.intent else "deterministic",
         }
         result = TurnResult(
-            conversation_id=conversation_id,
-            reply=turn.reply_text,
-            cards=turn.cards,
-            trace=turn.trace,
-            usage=usage,
+            conversation_id=conversation_id, reply=turn.reply_text, cards=turn.cards, trace=turn.trace, usage=usage,
             pending=state.pending.kind if state.pending else None,
-            intent=turn.intent.model_dump(exclude_none=True) if turn.intent else None,
+            pending_id=state.pending.id if state.pending else None,
+            quick_replies=state.pending.quick_replies(turn.cards) if state.pending else [],
+            intent=turn.intent.summary() if turn.intent else None,
+            context=policy.context_view(user, state),
         )
-        with session_scope() as session:
-            conversation = session.get(Conversation, conversation_id)
-            assert conversation is not None
-            conversation.state = state.model_dump(mode="json")
-            add_message(session, conversation_id, "assistant", result.reply,
-                        {"cards": result.cards, "trace": result.trace, "usage": usage})
+        await in_session(_save_turn, state, result)
         if emit:
             await turn.stream_text(result.reply)
             await emit({"type": "message", "text": result.reply, "cards": result.cards})
-            await emit({"type": "done", "conversation_id": conversation_id, "usage": usage, "pending": result.pending})
+            await emit({"type": "done", "conversation_id": conversation_id, "usage": usage, "pending": result.pending,
+                        "pending_id": result.pending_id, "quick_replies": result.quick_replies,
+                        "context": result.context})
         return result
 
 
-class _Turn:
-    """One turn's working memory and the workflow steps."""
+class Conversationalist(EnquirySteps):
+    """Decides what one message is: an answer, a missing detail, or something new."""
 
-    def __init__(self, agent: GenieAgent, user: UserContext, state: ConversationState, conversation_id: str, emit):
-        self.agent = agent
-        self.user = user
-        self.state = state
-        self.conversation_id = conversation_id
-        self.emit = emit
-        self.client: TwiggyMCPClient | None = None
-        self.trace: list[dict[str, Any]] = []
-        self.cards: list[dict[str, Any]] = []
-        self.reply_text = ""
-        self.llm_usage = LlmUsage()
-        self.intent: Intent | None = None
-
-    # ----------------------------------------------------------------------------- plumbing
-
-    async def _emit(self, event: dict[str, Any]) -> None:
-        if self.emit:
-            await self.emit(event)
-
-    async def stream_text(self, text: str) -> None:
-        if not self.emit:
+    async def handle(self, text: str, action: str | None, pending_id: str | None = None) -> None:
+        waiting = self.state.pending
+        if action and pending_id and (waiting is None or waiting.id != pending_id):
+            self.say("That button belongs to an earlier question, so I haven't done anything.")
+            if not self.repeat_question():
+                self.ask(WHAT_NEXT)
             return
-        words = re.split(r"(\s+)", text)
-        chunk = ""
-        for piece in words:
-            chunk += piece
-            if len(chunk) >= 24:
-                await self.emit({"type": "delta", "text": chunk})
-                chunk = ""
-        if chunk:
-            await self.emit({"type": "delta", "text": chunk})
-
-    async def call(self, tool: str, args: dict[str, Any] | None = None) -> ToolOutcome:
-        assert self.client is not None
-        shown_args = {k: ("•••" if k in _REDACT else v) for k, v in (args or {}).items() if v not in (None, [], False)}
-        await self._emit({"type": "tool_call", "tool": tool, "args": shown_args})
-        outcome = await self.client.call(tool, args)
-        summary = _summarise(outcome)
-        entry = {
-            "tool": tool, "args": shown_args, "ok": outcome.ok, "error_code": outcome.error_code,
-            "latency_ms": outcome.latency_ms, "summary": summary,
-        }
-        self.trace.append(entry)
-        await self._emit({"type": "tool_result", **entry})
-        if outcome.ok and tool in ("add_to_cart", "edit_cart", "view_cart") and "cart" in outcome.data:
-            await self._emit({"type": "cart", "cart": outcome.data["cart"]})
-        elif outcome.ok and tool == "view_cart":
-            await self._emit({"type": "cart", "cart": outcome.data})
-        elif outcome.ok and tool == "place_order" and outcome.data.get("status") in ("placed", "already_placed"):
-            await self._emit({"type": "cart_cleared"})
-        return outcome
-
-    def say(self, text: str) -> None:
-        self.reply_text = (self.reply_text + "\n\n" + text).strip() if self.reply_text else text
-
-    def ask(self, question: str) -> None:
-        """Exactly one clarifying question per turn."""
-        self.say(question)
-
-    # ----------------------------------------------------------------------------- entry point
-
-    async def handle(self, text: str, action: str | None) -> None:
-        pending = self.state.pending
-        # 1. Deterministic fast path for answers to the pending question.
-        if pending is not None:
-            if action == "confirm" or (text and is_affirmative(text)):
-                await self._resolve_pending(True)
-                return
-            if action == "decline" or (text and is_negative(text)):
-                await self._resolve_pending(False)
-                return
-        elif action in ("confirm", "decline") or (text and (is_affirmative(text) or is_negative(text))):
-            self.say("There's nothing waiting for your confirmation right now. What would you like to order?")
+        kind, amount = (waiting.kind, waiting.data.get("amount")) if waiting else (None, None)
+        answer = {"confirm": "yes", "decline": "no"}.get(action or "") or classify_answer(text, kind, amount)
+        if answer != "other":
+            if waiting is not None:
+                await self.resolve(waiting, answer == "yes")
+            elif answer == "no" and "cancel" in text.lower() and self.state.last_order_id:
+                await self.cancel_placed(text)
+            else:
+                self.say(f"There's nothing waiting for your confirmation right now. {WHAT_NEXT}")
             return
         if not text:
-            self.ask("What would you like to order?")
+            self.ask(WHAT_NEXT)
             return
-
-        # 2. Understand the message (one model call at most).
-        await self._emit({"type": "status", "text": "Understanding your request"})
-        self.intent = await self._understand(text)
-        intent = self.intent
-
-        # A pending option list can be answered with "the second one" or a dish name.
-        if pending is not None and pending.kind == "choose_option" and intent.option_index:
-            await self._choose_option(intent.option_index, pending.data)
+        if waiting is not None and await self.fill_detail(waiting, text):
             return
-        # Any other new instruction supersedes the pending question.
-        self.state.pending = None
-        await self._dispatch(intent)
+        if waiting is not None and await self.decline_with_reason(waiting, text):
+            return
+        self.state.queue = []  # a new instruction replaces steps that were waiting for an answer
+        await self.run_message(text)
 
-    async def _understand(self, text: str) -> Intent:
-        vocab = dish_vocabulary()
-        rules_intent = extract_with_rules(text, vocab)
-        if not self.agent.llm.enabled:
-            return rules_intent
-        context = {
-            "pending_question": self.state.pending.kind if self.state.pending else None,
-            "last_options": [o.get("name") for o in self.state.last_options][:5],
-        }
-        llm_intent, usage, error = await extract_with_llm(
-            self.agent.llm, text, context, user_id=self.user.user_id, conversation_id=self.conversation_id
-        )
+    async def decline_with_reason(self, waiting: Pending, text: str) -> bool:
+        """"I can't eat dairy, cancel it": a no, together with a rule to remember."""
+        *facts, last = split_commands(text)
+        reads = [self.read_by_rules(fact) for fact in facts]
+        if not reads or classify_answer(last, waiting.kind) != "no" or not all(read.is_fact for read in reads):
+            return False
+        self.intent = reads[0]
+        self.note_rules([], reads)
+        await self.resolve(waiting, False)
+        await self.run_steps([])  # the cart may break the new rule too
+        return True
+
+    async def cancel_placed(self, text: str) -> None:
+        """"cancel it" with no question waiting can only mean the placed order. A bare "cancel" is too little to act on."""
+        if re.search(r"\b(?:it|that|this)\b", text.lower()):
+            self.intent = Intent(intent="cancel_order", certain=True)
+            await self.run_workflow(self.intent)
+        else:
+            self.ask('Do you mean the order you placed? Say "cancel my order" and I\'ll try to cancel it.')
+
+    # ------------------------------------------------------------------------- understanding
+
+    @staticmethod
+    def read_by_rules(text: str) -> Intent:
+        return extract_with_rules(text, vocabulary.dish_names(), vocabulary.restaurant_names())
+
+    async def understand(self, text: str) -> Intent:
+        rules = self.read_by_rules(text)
+        if not self.agent.llm.enabled or not rules.needs_model or self.model_read:
+            return rules
+        self.model_read = True
+        await self.emit({"type": "status", "text": "Understanding your request"})
+        read, usage, error = await extract_with_llm(
+            self.agent.llm, text, self.model_context(), user_id=self.user.user_id, conversation_id=self.conversation_id)
         self.llm_usage.add(usage)
         if error:
-            await self._emit({"type": "status", "text": "Model unavailable; using the built-in parser"})
-        return merge_intents(llm_intent, rules_intent)
+            await self.emit({"type": "status", "text": "Model unavailable, using the built-in parser"})
+        return merge_intents(read, rules)
 
-    async def _dispatch(self, intent: Intent) -> None:
-        kind = intent.intent
-        if kind in ("greeting", "help"):
-            self.say(
-                "Hi! Tell me what you'd like, for example \"a spicy veg dinner under ₹300\" or \"chicken biryani "
-                f"for two\". I only show dishes that fit your {self.user.diet} diet"
-                + (f" and avoid {', '.join(self.user.allergens)}" if self.user.allergens else "")
-                + ", and I always ask before placing an order."
-            )
-        elif kind == "track_order":
-            await self._track()
-        elif kind == "cancel_order":
-            await self._cancel()
-        elif kind == "view_cart":
-            await self._view_cart()
-        elif kind == "clear_cart":
-            await self._edit({"action": "clear"}, "Your cart is now empty.")
-        elif kind == "checkout":
-            await self._checkout()
-        elif kind == "change_quantity":
-            await self._change_quantity(intent)
-        elif kind == "remove_item":
-            await self._remove(intent)
-        elif kind == "swap_item":
-            await self._swap(intent)
-        elif kind == "confirm":
-            self.say("There's nothing waiting for your confirmation right now. What would you like to order?")
-        elif kind == "decline":
-            self.say("Okay. Tell me what you'd like instead.")
-        elif kind == "add_item" and intent.option_index and self.state.last_options:
-            await self._choose_option(intent.option_index, {"options": self.state.last_options,
-                                                            "quantity": intent.quantity, "preview": True})
-        elif kind in ("add_item", "order_food"):
-            await self._order(intent, preview=(kind == "order_food"))
-        else:
-            self.ask(intent.clarifying_question or "What would you like to order: a particular dish, a cuisine, or a budget?")
-
-    # ----------------------------------------------------------------------------- pending answers
-
-    async def _resolve_pending(self, yes: bool) -> None:
-        pending = self.state.pending
-        assert pending is not None
-        self.state.pending = None
-        data = pending.data
-        if not yes:
-            messages = {
-                "purchase_confirmation": "Okay, I haven't placed the order. Your cart is still there if you change your mind.",
-                "high_value_confirmation": "Okay, I haven't placed the order.",
-                "budget_approval": "Okay, I left your cart unchanged and kept your budget.",
-                "replace_cart": "Okay, I kept your current cart.",
-                "choose_option": "Okay. Tell me what you'd like instead.",
-            }
-            self.say(messages[pending.kind])
-            return
-
-        if pending.kind == "purchase_confirmation":
-            await self._place(data["confirmation_id"], None)
-        elif pending.kind == "high_value_confirmation":
-            await self._place(data["confirmation_id"], data["approval_id"])
-        elif pending.kind == "budget_approval":
-            args = dict(data["args"], budget_approval_id=data["approval_id"])
-            outcome = await self.call(data["tool"], args)
-            if not outcome.ok:
-                self.say(_friendly_error(outcome, "I couldn't apply that change"))
-                return
-            if outcome.data["status"] == "pending_approval":  # the cart moved on; ask about the new amount
-                approval = outcome.data["approval"]
-                self.state.pending = Pending(kind="budget_approval", data=dict(
-                    data, approval_id=approval["approval_id"], amount=approval["amount"]))
-                self.ask(f"The total is now {_money(approval['amount'])}. Approve that for this order? (yes/no)")
-                return
-            self.say(f"Approved {_money(data['amount'])} for this order only; your saved budget is unchanged.")
-            await self._after_cart_change(outcome.data["cart"], data.get("preview", False), data.get("done_text"))
-        elif pending.kind == "replace_cart":
-            await self._add(data["option"], data["quantity"], data.get("limit"), data.get("preview", True),
-                            replace_cart=True, alternatives=[])
-        elif pending.kind == "choose_option":
-            options = data.get("options", [])
-            if len(options) == 1:
-                await self._choose_option(1, data)
-            else:
-                self.state.pending = pending
-                self.ask(f"Which one would you like? Reply with a number from 1 to {len(options)}.")
-
-    async def _place(self, confirmation_id: str, approval_id: str | None) -> None:
-        outcome = await self.call(
-            "place_order", {"confirmation_id": confirmation_id, "high_value_approval_id": approval_id}
-        )
-        if not outcome.ok:
-            if outcome.error_code in ("CONFIRMATION_EXPIRED", "CONFIRMATION_INVALIDATED"):
-                await self._preview_and_ask("That preview was no longer valid, so here is a fresh one.")
-                return
-            self.say(_friendly_error(outcome, "I couldn't place the order"))
-            return
-        data = outcome.data
-        if data["status"] == "needs_high_value_confirmation":
-            approval = data["approval"]
-            self.state.pending = Pending(
-                kind="high_value_confirmation",
-                data={"confirmation_id": confirmation_id, "approval_id": approval["approval_id"],
-                      "total": approval["amount"]},
-            )
-            self.cards.append({"type": "approval", "kind": "high_value", "amount": approval["amount"]})
-            self.ask(
-                f"This order totals {_money(approval['amount'])}, which is above "
-                f"{_money(get_settings().high_value_threshold)}. Please confirm once more: shall I place it? (yes/no)"
-            )
-            return
-        order = data["order"]
-        self.state.last_order_id = order["order_id"]
-        self.state.in_order_flow = False
-        self.state.active_limit = None
-        self.cards.append({"type": "order", "order": order})
-        prefix = "That order was already placed, so here it is again (no duplicate)." if data["status"] == "already_placed" else "Order placed!"
-        self.say(
-            f"{prefix} {order['restaurant_name']} has your order of {_items_text(order['items'])}. "
-            f"Total {_money(order['total'])}. Estimated delivery in about {order['eta_minutes']} minutes. "
-            "You can ask me to track it, or cancel it before the kitchen starts preparing."
-        )
-
-    # ----------------------------------------------------------------------------- ordering
-
-    def _search_args(self, intent: Intent, quantity: int, limit: int | None) -> dict[str, Any]:
-        args: dict[str, Any] = {"query": intent.dish_query, "cuisine": intent.cuisine, "limit": 8}
-        if intent.meal_type == "dessert":
-            args["cuisine"] = args["cuisine"] or "Desserts"
-        elif intent.meal_type == "breakfast" and not intent.dish_query:
-            args["query"] = "idli dosa upma vada"
-        elif intent.meal_type == "snack" and not intent.dish_query and not intent.cuisine:
-            args["cuisine"] = "Street Food"
-        if intent.diet in ("veg", "jain", "vegan"):
-            args["veg_only"] = True
-        allergens = list(intent.allergens) + (["dairy", "egg"] if intent.diet == "vegan" else [])
-        if allergens:
-            args["exclude_allergens"] = allergens
-        if limit:
-            args["max_price"] = max(1, limit // max(1, quantity))
-        if intent.max_eta_minutes:
-            args["max_eta_minutes"] = intent.max_eta_minutes
-        spice = intent.spice
-        if spice == "spicy":
-            args["min_spice"] = 3
-        elif spice == "more_spicy":
-            args["min_spice"] = 4
-        elif spice == "mild":
-            args["max_spice"] = 1
-        elif spice == "less_spicy":
-            args["max_spice"] = 2
-        elif spice == "medium":
-            args["min_spice"], args["max_spice"] = 2, 3
-        return args
-
-    async def _order(self, intent: Intent, *, preview: bool) -> None:
-        if intent.is_vague and not intent.has_food_signal() and not intent.has_hard_constraints():
-            self.ask(intent.clarifying_question or "What are you in the mood for: a particular dish, a cuisine, or a budget?")
-            return
-        if intent.diet == "jain" and self.user.diet != "jain":
-            self.say("Noted: I'll treat this as a Jain request.")
-        quantity = intent.quantity or 1
-        if intent.max_total:
-            self.state.active_limit = intent.max_total
-        limit = intent.max_total or (self.state.active_limit if intent.intent == "add_item" else None)
-
-        if intent.restaurant_name:
-            await self._order_from_restaurant(intent, quantity, limit, preview)
-            return
-
-        args = self._search_args(intent, quantity, limit)
-        if intent.dish_query:
-            # A named dish must really be that dish: never silently substitute a partial match
-            # (eval failure #12: "egg fried rice" for an egg-allergic user became "Schezwan Fried Rice").
-            args["match_all_words"] = True
-        outcome = await self.call("search_restaurants", args)
-        if not outcome.ok:
-            self.say(_friendly_error(outcome, "I couldn't search the menu"))
-            return
-        candidates = _flatten(outcome.data)
-        if not candidates:
-            await self._no_results(intent, outcome.data, args, quantity, limit, preview)
-            return
-        ranked = await self._rank(intent, candidates)
-        await self._add(ranked[0], quantity, limit, preview, alternatives=ranked[1:4])
-
-    async def _rank(self, intent: Intent, candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        ranked = list(candidates)
-        qualities = set(intent.qualities)
-        if qualities & {"light", "healthy"}:
-            ranked.sort(key=lambda c: (c["cuisine"] != "Healthy", c["spice_level"], c["prep_minutes"], -c["rating"]))
-        elif intent.recommendation_requested or qualities & {"nice", "special", "tasty", "good"}:
-            ranked.sort(key=lambda c: (-c["rating"], c["eta_minutes"] or 0))
-        elif qualities & {"cheap"}:
-            ranked.sort(key=lambda c: c["price"])
-        elif qualities & {"quick"}:
-            ranked.sort(key=lambda c: c["eta_minutes"] or 0)
-        # Bounded extra reasoning: only for qualitative requests without a named dish, at most one call.
-        qualitative = bool(qualities - {"double"}) or (intent.meal_type and not intent.dish_query)
-        if qualitative and self.agent.llm.enabled and len(ranked) > 1:
-            choice = await self._llm_choose(intent, ranked[:10])
-            if choice is not None:
-                ranked.remove(choice)
-                ranked.insert(0, choice)
-        return ranked
-
-    async def _llm_choose(self, intent: Intent, options: list[dict[str, Any]]) -> dict[str, Any] | None:
-        listing = [
-            {k: o[k] for k in ("dish_id", "name", "cuisine", "price", "spice_level", "prep_minutes", "rating")}
-            for o in options
-        ]
-        request = {
-            "meal_type": intent.meal_type, "qualities": intent.qualities, "spice": intent.spice,
-            "dish_query": intent.dish_query,
+    def model_context(self) -> dict[str, Any]:
+        """Only what is needed to understand words such as "it". No ids, address, approvals or restaurant text."""
+        cart, waiting = self.state.cart or {}, self.state.pending
+        context = {
+            "question_waiting": waiting.question if waiting else None,
+            "cart": [f"{i['quantity']} x {i['name']}" for i in cart.get("items", [])],
+            "listed_options": [f"{n}. {o['name']}" for n, o in enumerate(self.state.last_options[:5], 1)],
+            "talking_about": (self.state.focus or {}).get("name"),
+            "already_applied": self.rules.in_words(),
         }
-        result = await self.agent.llm.complete_json(
-            "Pick the single best dish for the request from the candidate list. Every candidate already satisfies "
-            "the user's safety rules. Reply as JSON {\"dish_id\": \"...\", \"reason\": \"...\"}. Use only ids from "
-            "the list.",
-            f"Request: {request}\nCandidates: {listing}",
-            purpose="reasoning", user_id=self.user.user_id, conversation_id=self.conversation_id,
-        )
-        self.llm_usage.add(result.usage)
-        chosen = (result.data or {}).get("dish_id")
-        return next((o for o in options if o["dish_id"] == chosen), None)  # ids outside the list are ignored
+        return {k: v for k, v in context.items() if v}
 
-    async def _add(
-        self,
-        option: dict[str, Any],
-        quantity: int,
-        limit: int | None,
-        preview: bool,
-        *,
-        replace_cart: bool = False,
-        alternatives: list[dict[str, Any]],
-    ) -> None:
-        tried = [option] + list(alternatives)
-        for candidate in tried:
-            args = {"dish_id": candidate["dish_id"], "quantity": quantity, "max_total": limit,
-                    "replace_cart": replace_cart}
-            outcome = await self.call("add_to_cart", args)
-            if not outcome.ok:
-                if outcome.error_code == "CART_HAS_OTHER_RESTAURANT":
-                    self.state.pending = Pending(kind="replace_cart", data={
-                        "option": candidate, "quantity": quantity, "limit": limit, "preview": preview})
-                    self.ask(
-                        f"Your cart has items from another restaurant, and a cart holds one restaurant. Replace them "
-                        f"with {quantity} × {candidate['name']} from {candidate['restaurant_name']}? (yes/no)"
-                    )
-                    return
-                if outcome.error_code in ("SPENDING_LIMIT_EXCEEDED", "RESTAURANT_CLOSED", "DIET_VIOLATION",
-                                          "ALLERGEN_VIOLATION", "INVALID_QUANTITY"):
-                    continue  # try the next safe candidate
-                self.say(_friendly_error(outcome, "I couldn't add that"))
-                return
-            data = outcome.data
-            self.state.last_dish_id = candidate["dish_id"]
-            added_text = (
-                f"{quantity} × {candidate['name']} from {candidate['restaurant_name']} "
-                f"({_money(candidate['price'])} each)"
-            )
-            if data["status"] == "pending_approval":
-                approval = data["approval"]
-                self.state.pending = Pending(kind="budget_approval", data={
-                    "approval_id": approval["approval_id"], "amount": approval["amount"], "tool": "add_to_cart",
-                    "args": args, "preview": preview, "done_text": f"Added {added_text}."})
-                self.cards.append({"type": "approval", "kind": "budget", "amount": approval["amount"],
-                                   "budget": self.user.default_budget})
-                self.ask(
-                    f"I found {added_text}. That brings your total to {_money(approval['amount'])}, above your "
-                    f"default budget of {_money(self.user.default_budget)}. Approve {_money(approval['amount'])} "
-                    "for this order only? (yes/no)"
-                )
-                return
-            await self._after_cart_change(data["cart"], preview, f"Added {added_text}.")
+    # ------------------------------------------------------------------------- running workflows
+
+    def read_parts(self, text: str) -> tuple[list[str], list[Intent]]:
+        """Separate what to do from what to respect: "make it two, but keep it under 500", "is it safe? I can't have dairy".
+
+        In a message with a question, only such facts are taken out. The rest stays one question and changes nothing.
+        """
+        parts = split_clauses(text) if "?" in text else split_commands(text)
+        commands, facts = [], []
+        for part in parts:
+            read = self.read_by_rules(part)
+            is_fact = read.is_fact and "?" not in part and not _HYPOTHETICAL.match(part)
+            (facts if is_fact else commands).append(read if is_fact else part)
+        return ([" ".join(commands)] if "?" in text and commands else commands), facts
+
+    async def run_message(self, text: str) -> None:
+        commands, facts = self.read_parts(text)
+        intents = [await self.understand(part) for part in commands[:MAX_COMMANDS]]
+        useful = [i for i in intents if i.intent != "other" and not i.is_vague] or intents[:1]
+        self.note_rules([*useful, self.read_by_rules(text)] if "?" in text else useful, facts)
+        if len(commands) > MAX_COMMANDS:
+            self.say(f"I can do {MAX_COMMANDS} things from one message, so I stop before \"{commands[MAX_COMMANDS]}\". Please send the rest again.")
+        told = [allergen for fact in facts for allergen in fact.allergens]
+        if told:  # "is it safe? I'm allergic to dairy" asks about dairy
+            useful = [i.model_copy(update={"asked_allergens": told}) if i.topic == "ingredients" and not i.asked_allergens else i for i in useful]
+        useful = useful or [facts[0].joined(facts[1:])]
+        self.intent = useful[0]
+        steps: list[dict[str, Any]] = [{"intent": i.model_dump(exclude_none=True)} for i in useful]
+        waiting = self.state.pending
+        if waiting and waiting.kind in PROPOSALS and waiting.data.get("option") and not self.outdated(waiting):
+            wish = {"add": waiting.data["option"], "quantity": waiting.data["quantity"], "preview": True}
+            if all(self.leaves_alone(wish["add"]["name"], i) for i in useful):
+                steps.append(wish)  # "also add a vada": the dish that waits for approval is still wanted
+                self.home = wish["add"]["restaurant_id"]
+            elif useful[0].intent in ("order_food", "browse", "recommend") and not (useful[0].option_index or useful[0].pick):
+                self.say(f"I've left out the {wish['quantity']} × {wish['add']['name']} that needed your answer.")
+        await self.run_steps(steps)
+
+    @staticmethod
+    def leaves_alone(proposed: str, intent: Intent) -> bool:
+        """Is this message about something other than the dish that waits for approval?"""
+        if intent.intent == "add_item":
+            return bool(intent.dish_query or intent.cuisine or intent.meal_type)
+        target = intent.target_reference
+        return (intent.intent in ("remove_item", "change_quantity", "swap_item", "refine") and bool(target) and target not in PRONOUNS
+                and not names_match(proposed, target or ""))
+
+    async def run_workflow(self, intent: Intent) -> None:
+        workflow = WORKFLOWS[intent.intent]
+        waiting = self.state.pending
+        self.allowed = tools_for(intent)
+        self.state.current_intent = intent.intent
+        if not workflow.keeps_question:
+            self.previous, self.state.pending = waiting, None
+        self.remember_rules(intent)
+        self.remember_tastes(intent)
+        if intent.diet == "nonveg" and self.refuse_non_veg():
             return
-        self.say(
-            "I couldn't add any of the matching dishes within your limits"
-            + (f" (up to {_money(limit)})" if limit else "") + ". Try a different dish or a higher limit."
-        )
+        steps_before = len(self.trace)
+        await getattr(self, workflow.step)(intent)
+        if workflow.keeps_question:
+            if waiting is not None and self.state.pending is waiting:
+                self.repeat_question()
+        elif self.state.pending is None and not (self.asked or self.settled or self.changed_since(steps_before)):
+            self.keep_waiting()  # nothing came of it, so the earlier question still stands
 
-    async def _after_cart_change(self, cart: dict[str, Any], preview: bool, done_text: str | None) -> None:
-        if done_text:
-            self.say(done_text)
-        if (preview or self.state.in_order_flow) and cart.get("items"):
-            await self._preview_and_ask(None)
+    def refuse_non_veg(self) -> bool:
+        """"I want non-veg" while a stricter diet applies: name the rule, and do not pick something else instead."""
+        chat, order = self.state.chat.diet, self.state.order.diet
+        for diet, where in ((self.user.diet, "is saved in your profile. You can change it on your Profile page"),
+                            (chat, "is what you told me in this chat"),
+                            (order, 'is what you asked for in this order. To drop it, say "start over"')):
+            if diet and diet != "nonveg":
+                word = policy.DIET_WORDS[diet]
+                self.say(f"I can't look for non-veg dishes: {word} {where}.")
+                if not self.keep_waiting() and not self.more_to_come:
+                    self.ask(f"Would you like something {word}?")
+                return True
+        return False
+
+    def changed_since(self, steps_before: int) -> bool:
+        changing = ("add_to_cart", "edit_cart", "cancel_order")
+        return any(t["ok"] and t["tool"] in changing for t in self.trace[steps_before:])
+
+    def note_rules(self, intents: list[Intent], facts: list[Intent]) -> None:
+        """An allergy, a diet or a limit counts for the whole message, wherever it stands: "a lassi, and I can't have dairy".
+
+        So it is stored and confirmed before any step runs. Only what Genie did not know yet is confirmed.
+        """
+        known, chat, order = self.rules, self.state.chat, self.state.order
+        unchecked = chat.unchecked
+        for intent in (*intents, *facts):
+            self.remember_rules(intent)
+        for intent in intents:  # "checkout with a limit of 300"; but "is it under my limit of 300?" sets nothing
+            if intent.max_total and intent.limit_scope == "order" and (not intent.is_question or intent.intent in ("browse", "recommend")):
+                order.limit = intent.max_total
+        for fact in facts:
+            self.remember_tastes(fact)
+            order.limit, order.max_eta = fact.max_total or order.limit, fact.max_eta_minutes or order.max_eta
+        self.new_rules = self.new_rules or self.rules != known
+
+        def news(memory: ChatMemory | OrderMemory) -> list[str]:
+            return policy.labels(memory.diet if memory.diet not in known.diets else None,
+                                 [a for a in memory.allergens if a not in known.allergens])
+
+        self.note(news(chat), chat=True)
+        now = self.rules
+        self.note(news(order) + policy.labels(None, [], [word for word in now.avoid if word not in known.avoid],
+                                              now.limit if now.limit != known.limit else None,
+                                              now.max_eta if now.max_eta != known.max_eta else None))
+        unknown = [word for word in chat.unchecked if word not in unchecked]
+        if unknown:
+            self.say(f"The menus don't list {join_words(unknown, 'or')}, so I can't check for it. Please ask the restaurant before you order.")
+        self.noted_at = len(self.reply_text)
+
+    async def run_steps(self, steps: list[dict[str, Any]]) -> None:
+        """Run several steps of one message in order. If one needs an answer, the rest wait in `state.queue`."""
+        inside_another = self.more_to_come  # "remove both, then add a lassi": removing both runs its own steps
+        waits = False
+        while steps and not waits:
+            step, steps = steps[0], steps[1:]
+            before = self.state.pending
+            self.more_to_come = inside_another or bool(steps)
+            if "intent" in step:
+                await self.run_workflow(Intent(**step["intent"]))
+            else:
+                self.allowed = CART
+                if "add" in step:
+                    await self.add(step["add"], step["quantity"], preview=step["preview"])
+                else:
+                    await self.remove_step(step)
+            waits = self.state.pending is not None and self.state.pending is not before
+        self.state.queue = [*self.state.queue, *steps]
+        self.more_to_come = inside_another
+        if inside_another:
             return
-        self.cards.append({"type": "cart", "cart": cart})
-        if cart.get("items"):
-            self.say(f"Your cart total is {_money(cart['total'])}. Say \"checkout\" when you're ready to review the order.")
+        if waits:
+            pass  # this turn already ends with a new question
+        elif self.preview_due:
+            self.allowed = CART
+            await self.preview_and_ask()
+        elif self.outdated(self.state.pending):
+            await self.ask_instead(self.state.pending)
+        if self.new_rules:
+            await self.compare_cart_with_new_rules()
 
-    async def _preview_and_ask(self, prefix: str | None) -> None:
-        outcome = await self.call("preview_order")
+    async def compare_cart_with_new_rules(self) -> None:
+        """A rule that came in this message may not fit what is already in the cart. Ask about it, or at least say it."""
+        waiting = self.state.pending
+        if waiting and waiting.kind in ("resolve_conflict", "purchase_confirmation"):
+            return  # these come after the same comparison
+        self.allowed = READ
+        cart = await self.cart_in_progress()
+        if cart:
+            cart = await self.store_limit(cart)
+        if cart and waiting is None and not self.asked:
+            await self.ask_about_conflict(cart)
+        elif cart and (conflict := self.conflict_in(cart)):  # the turn already ends with a question, so this goes before it
+            note = f"{conflict[1]} I can't order it as it is."
+            self.reply_text = f"{self.reply_text[:self.noted_at]}\n\n{note}{self.reply_text[self.noted_at:]}"
+
+    async def ask_instead(self, waiting: Pending | None) -> None:
+        """A dish in the waiting question breaks a rule that came later, so nobody may say yes to it any more.
+
+        Ask about what still fits. This only looks: the message that brought the rule was not an order.
+        """
+        assert waiting is not None
+        self.allowed = READ
+        self.previous, self.state.pending = None, None
+        still_fit = [d for d in waiting.dishes if self.rules.allows(d)]
+        if waiting.kind == "choose_option" and still_fit:
+            self.offer(still_fit, waiting.data.get("quantity"), waiting.data.get("preview", True),
+                       "These still fit. Would you like one?", waiting.data.get("replace"))
+            return
+        cart = await self.cart_in_progress()
+        if cart and await self.ask_about_conflict(cart):
+            return
+        dish = next((d for d in waiting.dishes if d not in still_fit), None)
+        if dish is None:  # every rule is kept, only the new limit is in the way
+            self.ask_for_other_limit(waiting)
+            return
+        self.say(f"{base_name(dish['name'])} {join_words(self.rules.problems(dish))}, so I won't add it.")
+        self.reason_given, self.state.focus = True, None
+        wish = self.wish_again()
+        if wish.get("dish_query"):  # another version of this dish may fit
+            wish = {"dish_query": base_name(dish["name"]).lower()}
+        await self.browse(Intent(intent="browse", **wish))
+
+    # ------------------------------------------------------------------------- answers to the waiting question
+
+    async def resolve(self, waiting: Pending, yes: bool) -> None:
+        """A clear yes or no, applied to this one question only."""
+        if yes and self.outdated(waiting):  # the last check before anything is bought or added
+            await self.ask_instead(waiting)
+            return
+        self.allowed = ANSWER_TOOLS[waiting.kind] if yes else frozenset()
+        self.previous, self.state.pending = waiting, None
+        queue, self.state.queue = self.state.queue, []
+        self.state.note_answer(waiting.kind, "yes" if yes else "no")
+        data = waiting.data
+        if not yes:
+            self.decline(waiting)
+            if queue:
+                self.say("I've stopped there and skipped the rest of that request.")
+            return
+        self.more_to_come = bool(queue)
+        if waiting.kind == "purchase_confirmation":
+            await self.place(data["confirmation_id"], None)
+        elif waiting.kind == "high_value_confirmation":
+            await self.place(data["confirmation_id"], data["approval_id"])
+        elif waiting.kind == "budget_approval":
+            await self.apply_approved_budget(data)
+        elif waiting.kind == "replace_cart":
+            await self.add(data["option"], data["quantity"], preview=data.get("preview", True), replace_cart=True)
+        elif waiting.kind == "resolve_conflict":
+            await self.edit(data["args"], data["done_text"], data.get("dish"))
+        elif waiting.kind == "choose_option" and len(data["options"]) == 1:
+            await self.choose(1, None, data)
+        elif waiting.kind == "clarify" and data["slot"] == "restaurant" and data.get("value"):
+            await self.run_workflow(Intent(**data["intent"] | {"restaurant_name": data["value"]}))
+        else:  # "yes" does not say which one, or how many
+            self.keep_waiting()
+            return
+        self.more_to_come = False
+        if queue and self.state.pending is None:
+            await self.run_steps(queue)
+        elif queue:
+            self.state.queue = [*self.state.queue, *queue]
+
+    def decline(self, waiting: Pending) -> None:
+        budget = f" ({money(self.user.default_budget)})" if self.user.default_budget else ""
+        replies = {
+            "purchase_confirmation": "Okay, I haven't placed the order. Your cart is still there if you change your mind.",
+            "high_value_confirmation": "Okay, I haven't placed the order. Your cart is still there if you change your mind.",
+            "budget_approval": f"Okay, I left your cart unchanged and kept your usual budget{budget}.",
+            "replace_cart": "Okay, I kept your current cart.",
+            "resolve_conflict": f"Okay, I left your cart as it is. I can't place it while {waiting.data.get('blocked_because')}.",
+            "choose_option": "Okay. Tell me what you'd like instead.",
+            "clarify": "Okay, I left everything as it is.",
+        }
+        self.say(replies[waiting.kind])
+
+    async def apply_approved_budget(self, data: dict[str, Any]) -> None:
+        outcome = await self.call(data["tool"], dict(data["args"], budget_approval_id=data["approval_id"]))
+        if not outcome.ok and outcome.error_code in ("APPROVAL_EXPIRED", "APPROVAL_MISMATCH", "APPROVAL_NOT_FOUND", "APPROVAL_USED"):
+            outcome = await self.call(data["tool"], data["args"])  # ask again for the amount as it is now
         if not outcome.ok:
-            self.say(_friendly_error(outcome, "I couldn't prepare the order preview"))
+            self.say(friendly_error(outcome, "I couldn't apply that change"))
             return
-        p = outcome.data
-        self.state.pending = Pending(kind="purchase_confirmation", data={
-            "confirmation_id": p["confirmation_id"], "total": p["total"], "high_value": p["high_value"]})
-        self.state.in_order_flow = True
-        card = {k: v for k, v in p.items() if k not in ("confirmation_id", "instructions")}
-        self.cards.append({"type": "preview", "preview": card})
-        if prefix:
-            self.say(prefix)
-        extra = (
-            f" Because it's above {_money(get_settings().high_value_threshold)}, I'll ask you to confirm twice."
-            if p["high_value"] else ""
-        )
-        self.ask(
-            f"Here's your order from {p['restaurant_name']}: {_items_text(p['items'])}. Total {_money(p['total'])}, "
-            f"arriving in about {p['eta_minutes']} minutes at {p['delivery_address']}.{extra} "
-            "Shall I place it? (yes/no)"
-        )
+        if outcome.data["status"] == "pending_approval":
+            approval = outcome.data["approval"]
+            self.ask_budget(data["tool"], data["args"], approval["amount"], approval["approval_id"], "That approval is no longer valid.",
+                            data["done_text"], data["preview"], data.get("option"), data.get("quantity"))
+            return
+        self.state.order.approved_budget = data["amount"]
+        if data.get("option"):
+            self.focus_on(data["option"], "cart")
+        self.say(f"Approved {money(data['amount'])} for this order only. Your usual budget stays the same.")
+        await self.after_change(outcome.data["cart"], data.get("preview", False), data.get("done_text"))
 
-    async def _no_results(self, intent, data, args, quantity, limit, preview) -> None:
-        excluded = data.get("excluded", {})
-        what = intent.dish_query or (f"{intent.cuisine} food" if intent.cuisine else "that")
-        allergen_names = ", ".join(sorted(set(self.user.allergens) | set(intent.allergens))) or "your allergens"
-        if excluded.get("allergens") and (intent.dish_query or intent.cuisine):
-            reason = f"Every {what} available near you contains {allergen_names}, so I won't add it."
-        elif excluded.get("diet") and (intent.dish_query or intent.cuisine):
-            reason = f"The {what} options near you don't fit your {self.user.diet} diet, so I won't add them."
-        elif excluded.get("price") or excluded.get("eta") or excluded.get("spice"):
-            reason = f"Nothing matching {what} fits all your limits (budget, delivery time or spice)."
-        elif intent.dish_query or intent.cuisine:
-            reason = f"No open restaurant in {self.user.city} serves {what} right now."
+    # ------------------------------------------------------------------------- a missing detail
+
+    async def fill_detail(self, waiting: Pending, text: str) -> bool:
+        """"2", "the cheaper one", "the dosa": complete the waiting question without a model. False if it is something new."""
+        if waiting.kind not in ("choose_option", "clarify"):
+            return False
+        commands, facts = self.read_parts(text)
+        data, slot = waiting.data, waiting.data.get("slot")
+        answers = [self.read_by_rules(part) for part in commands]
+        if slot == "limit" and not answers:  # "make it 700, and no dairy": the amount is the answer
+            answers = [fact for fact in facts if fact.max_total]
+        if len(answers) != 1 or answers[0].is_question:
+            return False
+        read = answers[0]
+        if waiting.kind == "choose_option":
+            return await self.fill_choice(waiting, read, facts)
+        update: dict[str, Any] | None = None
+        if slot == "quantity" and (read.quantity or read.too_many) and not read.dish_query:
+            update = {"quantity": read.quantity, "too_many": read.too_many, "quantity_change": None}
+        elif slot == "target":
+            index = read.option_index
+            named = [c for c in data["choices"] if read.dish_query and names_match(c, read.dish_query)]
+            if index and 1 <= index <= len(data["choices"]):
+                named = [data["choices"][index - 1]]
+            if len(named) == 1 and read.intent in ("order_food", "add_item"):
+                update = {"target_reference": named[0].lower()}
+        elif slot == "restaurant" and not read.dish_query:
+            choices, index = data.get("choices", []), read.option_index or 0
+            name = read.restaurant_name or (choices[index if index < 0 else index - 1] if 0 < abs(index) <= len(choices) else None)
+            if name:
+                update = {"restaurant_name": name, "same_restaurant": False}
+        elif slot == "limit":
+            return await self.fill_limit(waiting, read, facts, text)
+        if update is None:
+            return False
+        self.note_rules([read], facts)  # "two, and I'm allergic to dairy"
+        self._answered(waiting, "answered")
+        self.intent = Intent(**data["intent"] | update)
+        await self.run_steps([{"intent": self.intent.model_dump(exclude_none=True)}])
+        return True
+
+    async def fill_choice(self, waiting: Pending, read: Intent, facts: list[Intent]) -> bool:
+        options = waiting.data["options"]
+        something_new = bool(read.max_total or read.max_eta_minutes or read.allergens or read.diet or read.avoid_dishes or read.compare
+                             or read.other_items or read.cuisine or read.intent not in ("add_item", "order_food"))
+        index, pick = read.option_index, read.pick if read.target_reference else None  # "the cheapest dosa" may not be in the list
+        if not index and not read.pick and not something_new and (read.dish_query or read.size or read.restaurant_name):
+            matches = [n for n, o in enumerate(options, 1)
+                       if (not read.dish_query or names_match(o["name"], read.dish_query))
+                       and (not read.size or size_of(o["name"]) == read.size)
+                       and (not read.restaurant_name or o["restaurant_name"] == read.restaurant_name)]
+            index = matches[0] if len(matches) == 1 else None
+        if something_new or not (index or pick):
+            return False
+        only_a_number = read.option_index and read.quantity == read.option_index and len(options) > 1
+        self.note_rules([read], facts)
+        self._answered(waiting, "chose")
+        await self.choose(index, pick, waiting.data, None if only_a_number else read.quantity)
+        return True
+
+    async def fill_limit(self, waiting: Pending, read: Intent, facts: list[Intent], text: str) -> bool:
+        numbers = [int(n) for n in "".join(c if c.isdigit() else " " for c in text.replace(",", "")).split()]
+        plain = len(numbers) == 1 and numbers[0] > 25 and not read.dish_query and not read.cuisine
+        amount = read.max_total or (numbers[0] if plain else None)
+        if not amount or read.dish_query or read.cuisine:
+            return False
+        data = waiting.data
+        self.state.order.limit = amount  # said below, in this question's own words
+        self.note_rules([read], facts)
+        self._answered(waiting, "answered")
+        self.say(f"Your limit for this order is now {money(amount)}.")
+        if data.get("option"):
+            await self.add(data["option"], data["quantity"], preview=data.get("preview", True))
+        elif data.get("args"):
+            await self.edit({k: v for k, v in data["args"].items() if k != "max_total"}, data["done_text"], data.get("dish"))
         else:
-            reason = "I couldn't find anything that fits all of that."
-        self.say(reason)
-        # Offer safe alternatives, relaxing one wish at a time while keeping every safety rule and limit:
-        # 1) similar dishes (partial word match), 2) same cuisine, 3) anything that fits.
-        attempts = []
-        if args.get("match_all_words") and len((intent.dish_query or "").split()) > 1:
-            attempts.append({k: v for k, v in args.items() if k != "match_all_words"})
-        no_query = {k: v for k, v in args.items() if k not in ("query", "match_all_words")}
-        if intent.dish_query and not no_query.get("cuisine") and cuisine_of_dish(intent.dish_query):
-            no_query = dict(no_query, cuisine=cuisine_of_dish(intent.dish_query))  # same cuisine as the dish asked for
-        if intent.dish_query and no_query.get("cuisine"):
-            attempts.append(no_query)
-        attempts.append({k: v for k, v in no_query.items() if k != "cuisine"})
-        options: list[dict[str, Any]] = []
-        for relaxed in attempts:
-            outcome = await self.call("search_restaurants", relaxed)
-            options = _flatten(outcome.data)[:3] if outcome.ok else []
-            if options:
-                break
-        if not options:
-            self.say("I couldn't find a safe alternative within your limits either. Try another dish or budget.")
-            return
-        self._offer_options(options, quantity, limit, preview, "Would you like one of these instead?")
+            cart = await self.cart_in_progress()
+            if cart:
+                await self.recheck_cart(cart, Intent(max_total=amount))
+            else:
+                self.ask(WHAT_NEXT)
+        return True
 
-    def _offer_options(self, options, quantity, limit, preview, question: str) -> None:
-        self.state.last_options = options
-        self.state.pending = Pending(kind="choose_option", data={
-            "options": options, "quantity": quantity, "limit": limit, "preview": preview})
-        self.cards.append({"type": "options", "options": options})
-        lines = "\n".join(
-            f"{i}. {o['name']} from {o['restaurant_name']}: {_money(o['price'])}, about {o['eta_minutes']} min"
-            for i, o in enumerate(options, 1)
-        )
-        self.ask(f"{question}\n{lines}\nReply with a number, or tell me something else.")
-
-    async def _choose_option(self, index: int, data: dict[str, Any]) -> None:
-        options = data.get("options") or self.state.last_options
-        if not options:
-            self.ask("Which dish would you like?")
-            return
-        position = len(options) if index == -1 else index
-        if not 1 <= position <= len(options):
-            self.state.pending = Pending(kind="choose_option", data=data)
-            self.ask(f"Please pick a number from 1 to {len(options)}.")
-            return
-        self.state.pending = None
-        quantity = data.get("quantity") or 1
-        await self._add(options[position - 1], quantity, data.get("limit"), data.get("preview", True), alternatives=[])
-
-    async def _order_from_restaurant(self, intent: Intent, quantity: int, limit: int | None, preview: bool) -> None:
-        wanted = intent.restaurant_name or ""
-        outcome = await self.call("search_restaurants", {"query": wanted, "include_closed": True, "limit": 20})
-        found = [m["restaurant"] for m in (outcome.data.get("results", []) if outcome.ok else [])]
-        exact = [r for r in found if _norm(r["name"]) == _norm(wanted) or r["id"].lower() == wanted.lower()]
-        if not exact:
-            close = difflib.get_close_matches(wanted.lower(), [r["name"].lower() for r in found], n=2, cutoff=0.4)
-            names = [next(r["name"] for r in found if r["name"].lower() == c) for c in close]
-            suggestion = f" Did you mean {' or '.join(names)}?" if names else " Could you check the name?"
-            self.ask(f"I couldn't find a restaurant called \"{wanted}\" in {self.user.city}.{suggestion}")
-            return
-        restaurant = exact[0]
-        if not restaurant["is_open"]:
-            self.say(f"{restaurant['name']} is closed right now, so it can't take orders.")
-            return
-        menu = await self.call("get_menu", {"restaurant_id": restaurant["id"]})
-        if not menu.ok:
-            self.say(_friendly_error(menu, "I couldn't open that menu"))
-            return
-        dishes = [d for d in menu.data["dishes"] if d["allowed_for_user"]]
-        if intent.dish_query:
-            words = set(intent.dish_query.lower().split())
-            dishes = [d for d in dishes if words & set(d["name"].lower().split())] or dishes
-        if limit:
-            dishes = [d for d in dishes if d["price"] * quantity <= limit]
-        if not dishes:
-            self.say(f"Nothing at {restaurant['name']} fits your diet, allergies and limits.")
-            return
-        dishes.sort(key=lambda d: (-d["rating"], d["price"]))
-        options = [_option(d, restaurant) for d in dishes]
-        self.say(f"Here's the top-rated dish at {restaurant['name']} that suits you.")
-        await self._add(options[0], quantity, limit, preview, alternatives=options[1:3])
-
-    # ----------------------------------------------------------------------------- cart edits
-
-    async def _cart(self) -> dict[str, Any] | None:
-        outcome = await self.call("view_cart")
-        return outcome.data if outcome.ok else None
-
-    def _resolve_line(self, cart: dict[str, Any], reference: str | None) -> dict[str, Any] | None | str:
-        lines = cart.get("items", [])
-        if not lines:
-            return None
-        if reference and reference.lower() not in ("it", "that", "this", "them", "one"):
-            ref_words = set(re.findall(r"[a-z]+", reference.lower())) - {"the", "a", "my", "one"}
-            matches = [ln for ln in lines if ref_words & set(re.findall(r"[a-z]+", ln["name"].lower()))]
-            if len(matches) == 1:
-                return matches[0]
-            if len(matches) > 1:
-                return "ambiguous"
-        if self.state.last_dish_id:
-            for line in lines:
-                if line["dish_id"] == self.state.last_dish_id:
-                    return line
-        if len(lines) == 1:
-            return lines[0]
-        return "ambiguous"
-
-    async def _change_quantity(self, intent: Intent) -> None:
-        cart = await self._cart()
-        if not cart or not cart.get("items"):
-            self.ask("Your cart is empty, so I'm not sure what to change. What would you like to order?")
-            return
-        line = self._resolve_line(cart, intent.target_reference)
-        if line in (None, "ambiguous"):
-            names = ", ".join(item["name"] for item in cart["items"])
-            self.ask(f"Which item should I change: {names}?")
-            return
-        quantity = intent.quantity
-        if quantity is None and "double" in intent.qualities:
-            quantity = line["quantity"] * 2
-        if quantity is None:
-            self.ask(f"How many {line['name']} would you like?")
-            return
-        await self._edit({"action": "set_quantity", "dish_id": line["dish_id"], "quantity": quantity},
-                         f"Updated {line['name']} to {quantity}.")
-
-    async def _remove(self, intent: Intent) -> None:
-        cart = await self._cart()
-        if not cart or not cart.get("items"):
-            self.say("Your cart is already empty.")
-            return
-        line = self._resolve_line(cart, intent.target_reference)
-        if line in (None, "ambiguous"):
-            self.ask("Which item should I remove: " + ", ".join(item["name"] for item in cart["items"]) + "?")
-            return
-        await self._edit({"action": "remove", "dish_id": line["dish_id"]}, f"Removed {line['name']}.")
-
-    async def _swap(self, intent: Intent) -> None:
-        cart = await self._cart()
-        if not cart or not cart.get("items"):
-            self.ask("Your cart is empty, so there's nothing to swap. What would you like to order?")
-            return
-        line = self._resolve_line(cart, intent.target_reference)
-        if line in (None, "ambiguous"):
-            self.ask("Which item should I swap: " + ", ".join(item["name"] for item in cart["items"]) + "?")
-            return
-        menu = await self.call("get_menu", {"restaurant_id": cart["restaurant_id"]})
-        if not menu.ok:
-            self.say(_friendly_error(menu, "I couldn't open the menu"))
-            return
-        current_base = re.sub(r"\s+\((?:Combo|Large|Regular|Special)\)$", "", line["name"])
-        candidates = [
-            d for d in menu.data["dishes"]
-            if d["allowed_for_user"] and d["id"] != line["dish_id"] and not d["name"].startswith(current_base)
-        ]
-        spice = intent.spice
-        if spice in ("less_spicy", "mild"):
-            ceiling = 1 if spice == "mild" else line["spice_level"] - 1
-            candidates = [d for d in candidates if d["spice_level"] <= ceiling]
-        elif spice in ("spicy", "more_spicy"):
-            candidates = [d for d in candidates if d["spice_level"] > line["spice_level"]]
-        if intent.dish_query:
-            words = set(intent.dish_query.lower().split())
-            named = [d for d in candidates if words & set(d["name"].lower().split())]
-            candidates = named
-        limit = self.state.active_limit
-        if limit:
-            others = cart["total"] - line["line_total"]
-            candidates = [d for d in candidates if others + d["price"] * line["quantity"] <= limit]
-        if not candidates:
-            self.say(
-                f"I couldn't find a suitable swap for {line['name']} at {cart['restaurant_name']} that fits your "
-                "diet, allergies and limits, so I left your cart as it is."
-            )
-            return
-        candidates.sort(key=lambda d: (abs(d["price"] - line["unit_price"]), -d["rating"]))
-        new = candidates[0]
-        await self._edit(
-            {"action": "replace", "dish_id": line["dish_id"], "new_dish_id": new["id"], "quantity": line["quantity"]},
-            f"Swapped {line['name']} (spice {line['spice_level']}) for {new['name']} (spice {new['spice_level']}).",
-        )
-        self.state.last_dish_id = new["id"]
-
-    async def _edit(self, args: dict[str, Any], done_text: str) -> None:
-        if self.state.active_limit and args.get("action") in ("set_quantity", "replace"):
-            args = dict(args, max_total=self.state.active_limit)
-        outcome = await self.call("edit_cart", args)
-        if not outcome.ok:
-            self.say(_friendly_error(outcome, "I couldn't change the cart"))
-            return
-        data = outcome.data
-        if data["status"] == "pending_approval":
-            approval = data["approval"]
-            self.state.pending = Pending(kind="budget_approval", data={
-                "approval_id": approval["approval_id"], "amount": approval["amount"], "tool": "edit_cart",
-                "args": args, "preview": self.state.in_order_flow, "done_text": done_text})
-            self.cards.append({"type": "approval", "kind": "budget", "amount": approval["amount"],
-                               "budget": self.user.default_budget})
-            self.ask(
-                f"That would bring your total to {_money(approval['amount'])}, above your default budget of "
-                f"{_money(self.user.default_budget)}. Approve {_money(approval['amount'])} for this order only? (yes/no)"
-            )
-            return
-        if args.get("action") == "clear":
-            self.state.in_order_flow = False
-            self.state.active_limit = None
-        await self._after_cart_change(data["cart"], False, done_text)
-
-    async def _view_cart(self) -> None:
-        cart = await self._cart()
-        if cart is None:
-            self.say("I couldn't load your cart right now.")
-            return
-        self.cards.append({"type": "cart", "cart": cart})
-        if not cart.get("items"):
-            self.say("Your cart is empty. What would you like to order?")
-        else:
-            self.say(f"Your cart from {cart['restaurant_name']}: {_items_text(cart['items'])}. Total {_money(cart['total'])}.")
-
-    async def _checkout(self) -> None:
-        cart = await self._cart()
-        if not cart or not cart.get("items"):
-            self.ask("Your cart is empty. What would you like to order?")
-            return
-        await self._preview_and_ask(None)
-
-    async def _track(self) -> None:
-        outcome = await self.call("track_order", {"order_id": self.state.last_order_id})
-        if not outcome.ok:
-            self.say("You don't have any orders yet." if outcome.error_code == "ORDER_NOT_FOUND"
-                     else _friendly_error(outcome, "I couldn't track the order"))
-            return
-        order = outcome.data
-        self.state.last_order_id = order["order_id"]
-        self.cards.append({"type": "order", "order": order})
-        status = order["status"].replace("_", " ").lower()
-        if order["status"] in ("DELIVERED", "CANCELLED"):
-            self.say(f"Your order from {order['restaurant_name']} is {status}.")
-        else:
-            self.say(f"Your order from {order['restaurant_name']} is {status}. About {order['minutes_remaining']} minutes to go.")
-
-    async def _cancel(self) -> None:
-        order_id = self.state.last_order_id
-        if not order_id:
-            latest = await self.call("track_order", {})
-            if not latest.ok:
-                self.say("You don't have an order to cancel.")
-                return
-            order_id = latest.data["order_id"]
-        outcome = await self.call("cancel_order", {"order_id": order_id})
-        if not outcome.ok:
-            self.say(_friendly_error(outcome, "I couldn't cancel the order"))
-            return
-        self.cards.append({"type": "order", "order": outcome.data})
-        self.say(f"Done: your order from {outcome.data['restaurant_name']} is cancelled.")
-
-
-# --------------------------------------------------------------------------- helpers
-
-
-def _norm(name: str) -> str:
-    return re.sub(r"[^a-z0-9]", "", name.lower())
-
-
-def _option(dish: dict[str, Any], restaurant: dict[str, Any]) -> dict[str, Any]:
-    return {
-        "dish_id": dish["id"], "name": dish["name"], "price": dish["price"], "spice_level": dish["spice_level"],
-        "veg_type": dish["veg_type"], "allergens": dish["allergens"], "prep_minutes": dish["prep_minutes"],
-        "rating": dish["rating"], "eta_minutes": dish.get("eta_minutes"), "restaurant_id": restaurant["id"],
-        "restaurant_name": restaurant["name"], "cuisine": restaurant["cuisine"],
-    }
-
-
-def _flatten(search: dict[str, Any]) -> list[dict[str, Any]]:
-    """Interleave restaurants so the top options come from different places."""
-    per_restaurant = [[_option(d, m["restaurant"]) for d in m["dishes"]] for m in search.get("results", [])]
-    flat: list[dict[str, Any]] = []
-    depth = max((len(x) for x in per_restaurant), default=0)
-    for i in range(depth):
-        for dishes in per_restaurant:
-            if i < len(dishes):
-                flat.append(dishes[i])
-    return flat
-
-
-def _items_text(items: list[dict[str, Any]]) -> str:
-    return ", ".join(f"{i['quantity']} × {i['name']}" for i in items)
-
-
-def _summarise(outcome: ToolOutcome) -> str:
-    if not outcome.ok:
-        return f"{outcome.error_code}: {outcome.error_message}"[:160]
-    d = outcome.data
-    if outcome.name == "search_restaurants":
-        return f"{d.get('total_matching_dishes', 0)} matching dishes in {len(d.get('results', []))} restaurants"
-    if outcome.name == "get_menu":
-        allowed = sum(1 for x in d.get("dishes", []) if x.get("allowed_for_user"))
-        return f"{d['restaurant']['name']}: {allowed} of {len(d.get('dishes', []))} dishes allowed for you"
-    if outcome.name in ("add_to_cart", "edit_cart"):
-        return f"{d.get('status')}; cart total ₹{d.get('cart', {}).get('total')}"
-    if outcome.name == "view_cart":
-        return f"{d.get('item_count', 0)} items, total ₹{d.get('total')}"
-    if outcome.name == "preview_order":
-        return f"preview ready, total ₹{d.get('total')}, ETA {d.get('eta_minutes')} min"
-    if outcome.name == "place_order":
-        return str(d.get("status"))
-    if outcome.name in ("track_order", "cancel_order"):
-        return str(d.get("status"))
-    return "ok"
-
-
-def _friendly_error(outcome: ToolOutcome, prefix: str) -> str:
-    return f"{prefix}: {outcome.error_message or outcome.error_code}"
+    def _answered(self, waiting: Pending, how: str) -> None:
+        self.allowed = ANSWER_TOOLS[waiting.kind]
+        self.previous, self.state.pending = waiting, None
+        self.state.note_answer(waiting.kind, how)

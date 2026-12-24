@@ -13,6 +13,7 @@ everything up for demos.
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+from math import ceil
 
 from app.config import get_settings
 from app.models import Order
@@ -64,7 +65,8 @@ def cancellable(order: Order, now: datetime) -> bool:
 
 
 def minutes_remaining(order: Order, now: datetime) -> int:
+    """Counts down from the promised ETA, also when SIM_TIME_SCALE makes the simulator faster than a real clock."""
     if order.cancelled_at is not None:
         return 0
-    seconds = (order.delivered_at - now).total_seconds()
-    return max(0, int(-(-seconds // 60)))
+    left = (order.delivered_at - now) / (order.delivered_at - order.placed_at)
+    return max(0, ceil(left * order.eta_minutes))

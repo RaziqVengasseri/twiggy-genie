@@ -1,6 +1,7 @@
 """Twiggy MCP server.
 
 - Transport: Streamable HTTP, stateless, JSON responses, at exactly /mcp.
+- Origin: a request from a foreign web page is refused with 403, as the MCP specification requires.
 - Auth: every request needs `Authorization: Bearer <token>` (personal, eval or agent token).
   An ASGI wrapper rejects missing/invalid tokens with 401 before the MCP layer runs; each tool then
   resolves the same token to a user (the SDK runs stateless handlers in a separate task, so request
@@ -15,10 +16,10 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 from collections.abc import Callable
 from contextlib import asynccontextmanager
-from functools import partial
 from typing import Annotated, Any, Literal
 
 import anyio
@@ -45,7 +46,7 @@ from app.commerce.views import (
     SearchOut,
 )
 from app.config import get_settings
-from app.db import session_scope
+from app.db import in_session, session_scope
 from app.logging_setup import get_logger
 from app.models import ToolCallLog
 
@@ -88,11 +89,6 @@ def _token_from_headers(headers: Any) -> str | None:
     return value[7:].strip() if value.lower().startswith("bearer ") else None
 
 
-def _authenticate(token: str | None) -> AuthContext | None:
-    with session_scope() as session:
-        return resolve_token(session, token, MCP_TOKEN_KINDS)
-
-
 def _log_call(auth: AuthContext | None, tool: str, args: dict[str, Any], ok: bool, code: str | None, ms: int) -> None:
     try:
         with session_scope() as session:
@@ -121,21 +117,16 @@ def _error(code: str, message: str, details: dict[str, Any] | None = None) -> Ca
     return CallToolResult(is_error=True, content=[TextContent(type="text", text=json.dumps(payload))])
 
 
-def _in_session(fn: Callable[[Session, str], BaseModel], user_id: str) -> BaseModel:
-    with session_scope() as session:
-        return fn(session, user_id)
-
-
 async def _run(ctx: Context, tool: str, args: dict[str, Any], fn: Callable[[Session, str], BaseModel]) -> CallToolResult:
     started = time.perf_counter()
     auth: AuthContext | None = None
     code: str | None = None
     try:
-        auth = await anyio.to_thread.run_sync(_authenticate, _token_from_headers(ctx.headers))
+        auth = await in_session(resolve_token, _token_from_headers(ctx.headers), MCP_TOKEN_KINDS)
         if auth is None:
             code = "UNAUTHENTICATED"
             return _error(code, "Missing, invalid, expired or revoked bearer token.")
-        result = await anyio.to_thread.run_sync(partial(_in_session, fn, auth.user_id))
+        result = await in_session(fn, auth.user_id)
         return _ok(result)
     except CommerceError as exc:
         code = exc.code
@@ -174,7 +165,7 @@ BudgetApproval = Annotated[
     name="search_restaurants",
     description=(
         "Find dishes and restaurants in the user's city that fit their diet and allergens (always enforced). "
-        "Filters: query (dish/restaurant words), cuisine, veg_only, max_price per dish, min_rating (restaurant), "
+        "Filters: query (dish/restaurant words), cuisine, veg_only, jain_only, nonveg_only, max_price per dish, min_rating (restaurant), "
         "max_eta_minutes (prep + travel), min_spice/max_spice (0-5), exclude_allergens. Closed restaurants are "
         "excluded unless include_closed=true. 'excluded' explains what the filters removed."
     ),
@@ -196,12 +187,17 @@ async def search_restaurants(
     match_all_words: Annotated[
         bool, Field(description="Require every query word in the dish name (use for a specific named dish)")
     ] = False,
+    jain_only: Annotated[bool, Field(description="Only Jain-friendly dishes, for a Jain request")] = False,
+    nonveg_only: Annotated[bool, Field(description="Only dishes with meat or fish, when the user asks for non-veg")] = False,
+    sort_by: Annotated[catalog.SortBy, Field(
+        description="best = best match and rating (default), price = cheapest first, eta = fastest delivery first, mildest, spiciest. "
+                    "Only a few dishes per restaurant are returned, so use this for questions like 'the cheapest dosa'")] = "best",
 ) -> Annotated[CallToolResult, SearchOut]:
     filters = catalog.SearchFilters(
-        query=query, cuisine=cuisine, veg_only=veg_only, max_price=max_price, min_rating=min_rating,
+        query=query, cuisine=cuisine, veg_only=veg_only, jain_only=jain_only, nonveg_only=nonveg_only, max_price=max_price, min_rating=min_rating,
         max_eta_minutes=max_eta_minutes, min_spice=min_spice, max_spice=max_spice,
         exclude_allergens=exclude_allergens or [], include_closed=include_closed, limit=limit,
-        match_all=match_all_words,
+        match_all=match_all_words, sort_by=sort_by,
     )
     args = dict(filters.__dict__)
     return await _run(ctx, "search_restaurants", args,
@@ -264,13 +260,17 @@ async def edit_cart(
     new_dish_id: Annotated[str | None, Field(description="Replacement dish for action=replace", max_length=10)] = None,
     replace_cart: Annotated[bool, Field(description="Allow a replacement from another restaurant")] = False,
     max_total: MaxTotal = None,
+    remove_limit: Annotated[
+        bool, Field(description="Drop the stored max_total. Only when the user clearly said there is no limit any more")
+    ] = False,
     budget_approval_id: BudgetApproval = None,
 ) -> Annotated[CallToolResult, CartMutationOut]:
     args = dict(action=action, dish_id=dish_id, quantity=quantity, new_dish_id=new_dish_id,
-                replace_cart=replace_cart, max_total=max_total, budget_approval_id=budget_approval_id)
+                replace_cart=replace_cart, max_total=max_total, remove_limit=remove_limit,
+                budget_approval_id=budget_approval_id)
     return await _run(ctx, "edit_cart", args, lambda s, uid: cart_svc.edit_cart(
         s, uid, action, dish_id=dish_id, quantity=quantity, new_dish_id=new_dish_id, replace_cart=replace_cart,
-        max_total=max_total, budget_approval_id=budget_approval_id))
+        max_total=max_total, remove_limit=remove_limit, budget_approval_id=budget_approval_id))
 
 
 @mcp.tool(
@@ -357,8 +357,19 @@ def _security_settings() -> TransportSecuritySettings:
     return TransportSecuritySettings(enable_dns_rebinding_protection=True, allowed_hosts=hosts, validate_origin=False)
 
 
+_THIS_COMPUTER = re.compile(r"https?://(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?", re.IGNORECASE)
+
+
+def _origin_allowed(origin: str | None) -> bool:
+    """Browsers name the page a request comes from. Assistants, scripts and Genie are not browsers and send nothing.
+
+    Pages on the user's own computer are allowed, because that is where the MCP Inspector runs.
+    """
+    return not origin or origin.lower() in get_settings().trusted_origins or bool(_THIS_COMPUTER.fullmatch(origin))
+
+
 class McpEndpoint:
-    """ASGI app for /mcp: bearer check, then the SDK's stateless Streamable HTTP handling.
+    """ASGI app for /mcp: origin and bearer check, then the SDK's stateless Streamable HTTP handling.
 
     In a long-running server the session manager is started once by the FastAPI lifespan. On platforms
     that do not run ASGI lifespan events (some serverless runtimes), a fresh stateless manager is started
@@ -388,7 +399,12 @@ class McpEndpoint:
         if scope["type"] != "http":  # pragma: no cover
             return
         headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope.get("headers", [])}
-        auth = await anyio.to_thread.run_sync(_authenticate, _token_from_headers(headers))
+        if not _origin_allowed(headers.get("origin")):
+            await _send_json(send, 403, {"error": {"code": "ORIGIN_NOT_ALLOWED",
+                                                   "message": "This web page may not call /mcp from a browser. "
+                                                              "Add its address to MCP_ALLOWED_ORIGINS on the server."}})
+            return
+        auth = await in_session(resolve_token, _token_from_headers(headers), MCP_TOKEN_KINDS)
         if auth is None:
             await _send_json(send, 401, {"error": {"code": "UNAUTHENTICATED",
                                                     "message": "Send Authorization: Bearer <token>. "

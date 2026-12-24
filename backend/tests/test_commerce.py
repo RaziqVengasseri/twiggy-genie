@@ -55,6 +55,20 @@ def test_search_eta_filter_uses_prep_plus_travel(db):
             assert dish.eta_minutes <= 25
 
 
+@pytest.mark.parametrize(("sort_by", "value"), [
+    ("price", lambda d: d.price), ("eta", lambda d: d.eta_minutes),
+    ("mildest", lambda d: d.spice_level), ("spiciest", lambda d: -d.spice_level),
+])
+def test_sorting_happens_before_the_list_is_shortened(db, sort_by, value):
+    """"The cheapest" means the cheapest of all dishes, not of the few best-rated ones that fit into one answer."""
+    for city in ("Bengaluru", "Mumbai", "Chennai"):
+        user = load_user_context(db, make_user(db, city=city))
+        for wish in ({}, {"cuisine": "South Indian"}, {"query": "dosa", "match_all": True}):
+            every = [d for m in catalog.search(db, user, SearchFilters(limit=99, dishes_per_restaurant=99, **wish)).results for d in m.dishes]
+            short = catalog.search(db, user, SearchFilters(limit=1, dishes_per_restaurant=1, sort_by=sort_by, **wish)).results
+            assert [value(short[0].dishes[0])] == [min(map(value, every))] if every else short == []
+
+
 def test_menu_marks_blocked_dishes(db):
     uid = make_user(db, diet="jain")
     menu = catalog.get_menu(db, load_user_context(db, uid), "R001")
@@ -151,6 +165,26 @@ def test_explicit_spending_limit_is_hard(db):
     with pytest.raises(CommerceError) as exc:  # limit persists for this order
         cart_svc.edit_cart(db, uid, "set_quantity", dish_id="D0001", quantity=2)
     assert _codes(exc) == "SPENDING_LIMIT_EXCEEDED"
+
+
+def test_removing_the_limit_still_leaves_the_budget_rule(db):
+    uid = make_user(db, budget=500)
+    cart_svc.add_to_cart(db, uid, "D0001", max_total=400)
+    out = cart_svc.edit_cart(db, uid, "set_quantity", dish_id="D0001", quantity=1, remove_limit=True)
+    assert out.cart.budget.spending_limit is None
+    out = cart_svc.edit_cart(db, uid, "set_quantity", dish_id="D0001", quantity=2)  # 686 is above the budget of 500
+    assert out.status == "pending_approval" and out.cart.total == 343
+
+
+def test_jain_only_search_is_stricter_than_a_vegetarian_profile(db):
+    user = load_user_context(db, make_user(db, diet="veg"))
+
+    def dishes(**filters):
+        found = catalog.search(db, user, SearchFilters(cuisine="South Indian", **filters))
+        return [d for match in found.results for d in match.dishes]
+
+    assert any(not d.jain_friendly for d in dishes())
+    assert dishes(jain_only=True) and all(d.jain_friendly for d in dishes(jain_only=True))
 
 
 # --------------------------------------------------------------------------- the full approval journey
@@ -292,6 +326,20 @@ def test_status_timeline_and_eta(db):
     assert status_at(order, t0 + timedelta(minutes=2, seconds=1)) == "PREPARING"
     assert status_at(order, order.out_for_delivery_at) == "OUT_FOR_DELIVERY"
     assert status_at(order, order.delivered_at) == "DELIVERED"
+
+
+def test_minutes_remaining_follow_the_promised_eta_at_any_speed(db, monkeypatch):
+    """With SIM_TIME_SCALE=0.2 a 40-minute order takes 8 real minutes, but it must still say 40 minutes at the start."""
+    from app.commerce.simulator import minutes_remaining, schedule
+
+    monkeypatch.setattr(get_settings(), "sim_time_scale", 0.2)
+    placed = utcnow()
+    times = schedule(placed, 25, 15)
+    order = Order(placed_at=placed, delivered_at=times["DELIVERED"], eta_minutes=40)
+    assert times["DELIVERED"] - placed == timedelta(minutes=8)
+    assert minutes_remaining(order, placed) == 40
+    assert minutes_remaining(order, placed + timedelta(minutes=4)) == 20
+    assert minutes_remaining(order, placed + timedelta(minutes=9)) == 0
 
 
 def test_cancel_only_before_preparing(db):
