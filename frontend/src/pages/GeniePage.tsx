@@ -253,7 +253,7 @@ export default function GeniePage({ user, meta }: { user: User; meta: Meta | nul
         {/* Composer */}
         <div className="border-t border-stone-200 bg-white px-4 py-3">
           <div className="mx-auto max-w-3xl">
-            <ContextBar context={context} user={user} />
+            <ContextBar context={context} user={user} limit={cart?.budget.spending_limit} />
             {(recorder.error || recorder.transcribing) && (
               <div className={`mb-2 text-xs ${recorder.error ? "text-red-600" : "text-stone-500"}`}>
                 {recorder.error ?? "Transcribing… you can edit the text before sending."}

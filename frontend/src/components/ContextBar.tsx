@@ -9,7 +9,7 @@ const STYLES = {
   wishes: { chip: "border-violet-200 bg-violet-50 text-violet-800", title: "What you're looking for. It ends when you choose a dish that is different" },
 };
 
-export default function ContextBar({ context, user }: { context: ChatContext | null; user: User }) {
+export default function ContextBar({ context, user, limit }: { context: ChatContext | null; user: User; limit?: number | null }) {
   const saved = context?.saved ?? user.profile;
   if (!saved) return null;
   const labels = {
@@ -19,7 +19,8 @@ export default function ContextBar({ context, user }: { context: ChatContext | n
       ...(saved.default_budget ? [`budget ${rupees(saved.default_budget)}`] : []),
     ],
     chat: context?.chat ?? [],
-    order: context?.order ?? [],
+    // A new chat has no context yet, but the limit of an unfinished order still counts.
+    order: context?.order ?? (limit ? [`total up to ${rupees(limit)}`] : []),
     wishes: context?.wishes ?? [],
   };
   return (

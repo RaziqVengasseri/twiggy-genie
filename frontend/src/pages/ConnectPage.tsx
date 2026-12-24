@@ -109,7 +109,10 @@ export default function ConnectPage({ meta }: { meta: Meta | null }) {
             2,
           )}
         />
-        <Snippet title="MCP Inspector" code={`npx @modelcontextprotocol/inspector\n# Transport: Streamable HTTP · URL: ${mcpUrl}\n# Authentication: Bearer ${token}`} />
+        <Snippet
+          title="MCP Inspector (needs Node 22.19 or newer)"
+          code={`npx @modelcontextprotocol/inspector@2.13.0 --web --transport http --server-url ${mcpUrl} --header "Authorization: Bearer ${token}"`}
+        />
         <Snippet
           title="Evaluator token (fresh test user)"
           code={`curl -X POST ${mcpUrl.replace(/\/mcp$/, "")}/api/eval/token \\\n  -H "Content-Type: application/json" \\\n  -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'`}
