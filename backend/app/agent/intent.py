@@ -34,6 +34,8 @@ IntentName = Literal[
     "track_order", "cancel_order",
     # remember
     "set_preferences",
+    # nothing: "don't cancel it", "if it takes too long, cancel it", "I might start over"
+    "leave_as_is",
     # answers and talk
     "confirm", "decline", "greeting", "help", "other",
 ]
@@ -43,12 +45,15 @@ Diet = Literal["veg", "jain", "eggetarian", "nonveg"]
 VEGAN_AVOIDS = ("dairy", "egg")
 Compare = Literal["cheaper", "faster", "different"]
 Topic = Literal["price", "total", "ingredients", "spice", "diet", "time", "address", "restaurant", "places", "preferences",
-                "order", "general"]
+                "order", "refund", "general"]
 CUISINES = ("South Indian", "North Indian", "Chinese", "Biryani", "Street Food", "Healthy", "Desserts", "Seafood")
 QUALITIES = ("light", "healthy", "nice", "comfort", "filling", "heavy", "quick", "cheap", "fancy", "special", "tasty",
              "good")
 # Words that express mood but give nothing to search on ("something nice" is still vague).
 SOFT_QUALITIES = {"nice", "good", "tasty", "special", "fancy"}
+
+
+A_DESSERT = "dessert"  # an ItemWish that names no dish: "a masala dosa and something sweet"
 
 
 class ItemWish(BaseModel):
@@ -81,7 +86,7 @@ class Intent(BaseModel):
     # Limits for this order
     max_total: int | None = Field(default=None, ge=1, le=100_000)
     limit_scope: Literal["item", "order"] | None = None  # "under 150 each" vs "keep the total under 500"
-    clear_limit: bool = False  # "no limit"
+    limit_wish: Literal["remove", "keep", "change"] | None = None  # "no limit", "keep my limit", "raise my limit" (to what?)
     max_eta_minutes: int | None = Field(default=None, ge=5, le=240)
     # Restrictions: everything in this message, and the part that describes the person ("I'm allergic to...")
     diet: Diet | None = None
@@ -99,6 +104,7 @@ class Intent(BaseModel):
     option_index: int | None = Field(default=None, ge=-1, le=25)  # -1 is "the last one"
     # "the cheapest dosa" means of all dosas. "the cheapest one" also has target_reference "one": of the list just shown.
     pick: Literal["cheapest", "mildest", "spiciest", "fastest", "best", "nearest"] | None = None
+    held: Literal["no", "if", "maybe", "undo"] | None = None  # why a command is no request, see mood.py
     # Questions
     is_question: bool = False
     topic: Topic | None = None
@@ -145,8 +151,9 @@ class Intent(BaseModel):
     @property
     def is_fact(self) -> bool:
         """"I'm allergic to dairy", "keep it under 300": nothing to do, only something to respect from now on."""
-        return self.intent == "set_preferences" and not (self.clear_limit or self.relax) and bool(
-            self.allergens or self.diet or self.unchecked or self.avoid_dishes or self.max_total or self.max_eta_minutes)
+        return self.intent == "set_preferences" and not (self.limit_wish in ("remove", "change") or self.relax) and bool(
+            self.allergens or self.diet or self.unchecked or self.avoid_dishes or self.max_total or self.max_eta_minutes
+            or self.limit_wish)
 
     def joined(self, others: list[Intent]) -> Intent:
         """Several facts as one: "no dairy, and keep it under 300"."""
@@ -156,7 +163,7 @@ class Intent(BaseModel):
         last = {name: next((getattr(f, name) for f in reversed(facts) if getattr(f, name)), None)
                 for name in ("max_total", "limit_scope", "max_eta_minutes")}
         diets = {name: strictest(*(getattr(f, name) for f in facts)) for name in ("diet", "my_diet")}
-        return self.model_copy(update=lists | last | diets)
+        return self.model_copy(update=lists | last | diets | ({"limit_wish": None} if others else {}))  # keeping a limit is no news
 
     def has_hard_constraints(self) -> bool:
         return bool(self.max_total or self.max_eta_minutes or self.spice or self.diet or self.allergens)
@@ -364,6 +371,15 @@ def strictest(*diets: str | None) -> str | None:
     return max(known, key=lambda d: STRICTNESS[d]) if known else None
 
 
+def stricter(intent: Intent, also: Intent | dict[str, Any]) -> Intent:
+    """The same reading plus the person's own allergies and diet from `also`: whatever a message asks for, these always count."""
+    said = also if isinstance(also, dict) else also.model_dump(include={"my_allergens", "my_diet"})
+    allergens = normalize_allergens([*intent.my_allergens, *said.get("my_allergens", [])])
+    diet = strictest(intent.my_diet, said.get("my_diet"))
+    return intent.model_copy(update={"my_allergens": allergens, "allergens": normalize_allergens(intent.allergens + allergens),
+                                     "my_diet": diet, "diet": strictest(intent.diet, diet)})
+
+
 def _lowest(*values: int | None) -> int | None:
     known = [v for v in values if v]
     return min(known) if known else None
@@ -384,9 +400,12 @@ def merge_intents(llm_intent: Intent | None, rules_intent: Intent) -> Intent:
         merged.topic = rules.topic if rules.topic not in (None, "general") else llm_intent.topic
     elif rules.certain or (merged.intent == "set_preferences" and rules.asks_for_food):
         merged.intent = rules.intent  # "vegan food for my trip" states a rule, but it also asks for food
+    elif merged.intent == "cancel_order":  # it cannot be undone, so only the user's own clear words do it
+        return stricter(rules.model_copy(update={"intent": "leave_as_is", "held": "maybe", "topic": "order", "source": "llm+rules"}),
+                        llm_intent)
 
     # 2. Details. Only the rules fill these in; the model is not asked for them.
-    for name in ("limit_scope", "clear_limit", "unchecked", "avoid_dishes", "relax", "special_requests", "size",
+    for name in ("held", "limit_scope", "limit_wish", "unchecked", "avoid_dishes", "relax", "special_requests", "size",
                  "quantity_change", "too_many", "pick", "other_restaurant", "goes_with_cart", "keep", "every", "asked_allergens", "asked_diet",
                  "recommendation_requested", "unread"):
         setattr(merged, name, getattr(rules, name))
@@ -406,7 +425,7 @@ def merge_intents(llm_intent: Intent | None, rules_intent: Intent) -> Intent:
         merged.dish_query = rules.dish_query
 
     # 3. Limits and restrictions: both readings apply, so they can only get stricter.
-    merged.max_total = _lowest(llm_intent.max_total, rules.max_total)
+    merged.max_total = rules.max_total if rules.limit_wish else _lowest(llm_intent.max_total, rules.max_total)
     merged.max_eta_minutes = _lowest(llm_intent.max_eta_minutes, rules.max_eta_minutes)
     merged.my_allergens = normalize_allergens(llm_intent.my_allergens + rules.my_allergens)
     merged.allergens = normalize_allergens(llm_intent.allergens + rules.allergens + merged.my_allergens)

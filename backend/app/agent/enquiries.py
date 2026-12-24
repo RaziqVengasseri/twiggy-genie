@@ -283,12 +283,20 @@ class EnquirySteps(CartSteps):
         waiting = self.state.pending
         if waiting and waiting.kind in ("purchase_confirmation", "high_value_confirmation"):
             self.say(f"The total is {money(waiting.data['total'])}, with no extra taxes or delivery fees.")
+            self.compare_with_limit(waiting.data["total"])
             return
         cart = await self.read_cart()
         if not cart or not cart.get("items"):
             self.say("Your cart is empty, so there is no total yet.")
         else:
             self.say(f"Your cart total is {money(cart['total'])} for {items_text(cart['items'])}, with no extra taxes or delivery fees.")
+            self.compare_with_limit(cart["total"])
+
+    def compare_with_limit(self, total: int) -> None:
+        limit = self.state.order.limit
+        if limit:
+            self.say(f"Your limit for this order is {money(limit)}, so " + (
+                f"{money(limit - total)} is left." if total <= limit else f"that is {money(total - limit)} too much."))
 
     # ------------------------------------------------------------------------- ask_info
 
@@ -302,8 +310,10 @@ class EnquirySteps(CartSteps):
             self.say(f"Orders go to your saved address: {self.user.address_line}, {self.user.city}. You can change it on your Profile page.")
         elif topic == "restaurant" and (intent.restaurant_name or self.state.order.restaurant):
             await self.tell_restaurant(intent)
-        elif topic == "order":
+        elif topic in ("order", "refund"):
             await self.tell_cancellable()
+            if topic == "refund":
+                self.say("I have no information about charges or refunds.")
         elif topic == "time":
             await self.tell_time(intent)
         elif topic in ("ingredients", "spice", "diet"):
@@ -433,7 +443,7 @@ class EnquirySteps(CartSteps):
         left = f" About {order['minutes_remaining']} minutes to go." if order["status"] in _ACTIVE else ""
         self.say(f"Your order from {order['restaurant_name']} is {status}.{left}")
 
-    async def tell_cancellable(self) -> None:
+    async def tell_cancellable(self, hint: bool = True) -> None:
         """"Can I still cancel?" is a question: answer it, cancel nothing."""
         outcome = await self.call("track_order", {"order_id": self.state.last_order_id})
         if not outcome.ok:
@@ -441,11 +451,15 @@ class EnquirySteps(CartSteps):
             return
         order = outcome.data
         status = order["status"].replace("_", " ").lower()
-        if order["cancellable"]:
-            self.say(f"Yes. Your order from {order['restaurant_name']} is {status}, and it can be cancelled until the kitchen starts "
+        if order["cancellable"] and not hint:
+            self.say(f"Your order from {order['restaurant_name']} is {status}.")
+        elif order["cancellable"]:
+            self.say(f"Your order from {order['restaurant_name']} is {status}. It can be cancelled until the kitchen starts "
                      'preparing it. Say "cancel my order" to do it.')
+        elif order["status"] == "CANCELLED":
+            self.say(f"Your order from {order['restaurant_name']} is already cancelled.")
         else:
-            self.say(f"No. Your order from {order['restaurant_name']} is {status}, so it can't be cancelled any more.")
+            self.say(f"Your order from {order['restaurant_name']} is {status}, so it can't be cancelled any more.")
 
     async def cancel(self, intent: Intent) -> None:
         waiting = self.previous
@@ -472,6 +486,27 @@ class EnquirySteps(CartSteps):
             return
         self.cards.append({"type": "order", "order": outcome.data})
         self.say(f"Done: your order from {outcome.data['restaurant_name']} is cancelled.")
+
+    async def leave_as_is(self, intent: Intent) -> None:
+        """"Don't cancel it", "if it takes too long, cancel it", "I might start over": no clear request, so nothing changes."""
+        about_order = intent.topic == "order" and self.state.pending is None
+        first = not self.reply_text
+        nothing = "I haven't cancelled anything" if about_order else "I've changed nothing"
+        later = "" if about_order else " Tell me when you want me to do it."  # for an order, the exact words follow
+        self.say({"no": f"Okay, {nothing}.",
+                  "if": f"I can only act on a clear request, not on an \"if\", so {nothing}.{later}",
+                  "maybe": f"{nothing}.{later}",
+                  "undo": "I can't undo a change by myself. Tell me what to add, change or remove."}[intent.held or "no"])
+        if self.state.pending is not None or self.more_to_come or not first:
+            return
+        if about_order:
+            await self.tell_cancellable(hint=intent.held != "no")
+            return
+        cart = await self.read_cart()
+        if cart and cart.get("items"):
+            self.say(f"Your cart has {items_text(cart['items'])}, {money(cart['total'])}. Say \"checkout\" when you're ready to review the order.")
+        else:
+            self.ask(f"Your cart is empty. {WHAT_NEXT}")
 
     # ------------------------------------------------------------------------- talk
 

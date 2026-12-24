@@ -19,6 +19,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.agent import policy, vocabulary
@@ -29,7 +30,7 @@ from app.agent.intent import Intent, extract_with_llm, merge_intents
 from app.agent.llm import LlmClient
 from app.agent.mcp_client import TwiggyMCPClient
 from app.agent.parser import extract_with_rules, split_clauses, split_commands
-from app.agent.replies import friendly_error, join_words, money
+from app.agent.replies import friendly_error, items_text, join_words, money
 from app.agent.state import ChatMemory, ConversationState, OrderMemory, Pending, add_message, load_or_create, read_state
 from app.agent.turn import PROPOSALS, WHAT_NEXT, Emit
 from app.agent.vocabulary import base_name, names_match, size_of
@@ -38,10 +39,11 @@ from app.auth.service import issue_agent_token
 from app.commerce.context import UserContext, load_user_context
 from app.db import in_session
 from app.logging_setup import get_logger
-from app.models import Conversation
+from app.models import Cart, Conversation
 
 log = get_logger("agent")
 MAX_COMMANDS = 5
+_CHANGE_IT = re.compile(r"\b(?:raise|increase|change|set|update|extend) (?:it|that)\b|\b(?:new|different|higher|bigger|another|other) one\b")
 _HYPOTHETICAL = re.compile(r"(?:what )?(?:if|suppose|assuming|when|unless)\b", re.IGNORECASE)
 
 
@@ -66,8 +68,10 @@ def _open_turn(session: Session, user_id: str, conversation_id: str | None,
     conversation = load_or_create(session, user_id, conversation_id)
     state = read_state(conversation)
     add_message(session, conversation.id, "user", shown)
-    if state.turns == 0 and shown:
-        conversation.title = shown[:60]
+    if state.turns == 0:
+        conversation.title = shown[:60] or conversation.title
+        # A limit belongs to the order, not to the chat. An order that was started earlier still has it.
+        state.order.limit = session.scalar(select(Cart.spending_limit).where(Cart.user_id == user_id))
     return conversation.id, state, load_user_context(session, user_id), issue_agent_token(session, user_id)
 
 
@@ -153,7 +157,7 @@ class Conversationalist(EnquirySteps):
             if not self.repeat_question():
                 self.ask(WHAT_NEXT)
             return
-        kind, amount = (waiting.kind, waiting.data.get("amount")) if waiting else (None, None)
+        kind, amount = (waiting.asks, waiting.data.get("amount")) if waiting else (None, None)
         answer = {"confirm": "yes", "decline": "no"}.get(action or "") or classify_answer(text, kind, amount)
         if answer != "other":
             if waiting is not None:
@@ -177,7 +181,7 @@ class Conversationalist(EnquirySteps):
         """"I can't eat dairy, cancel it": a no, together with a rule to remember."""
         *facts, last = split_commands(text)
         reads = [self.read_by_rules(fact) for fact in facts]
-        if not reads or classify_answer(last, waiting.kind) != "no" or not all(read.is_fact for read in reads):
+        if not reads or classify_answer(last, waiting.asks) != "no" or not all(read.is_fact for read in reads):
             return False
         self.intent = reads[0]
         self.note_rules([], reads)
@@ -191,7 +195,7 @@ class Conversationalist(EnquirySteps):
             self.intent = Intent(intent="cancel_order", certain=True)
             await self.run_workflow(self.intent)
         else:
-            self.ask('Do you mean the order you placed? Say "cancel my order" and I\'ll try to cancel it.')
+            self.ask('To cancel the order you placed, say "cancel my order".')
 
     # ------------------------------------------------------------------------- understanding
 
@@ -250,8 +254,12 @@ class Conversationalist(EnquirySteps):
         told = [allergen for fact in facts for allergen in fact.allergens]
         if told:  # "is it safe? I'm allergic to dairy" asks about dairy
             useful = [i.model_copy(update={"asked_allergens": told}) if i.topic == "ingredients" and not i.asked_allergens else i for i in useful]
+        useful = [i for i in useful if i.held != "no"] or useful[:1]  # "don't remove the dosa, add an idli": adding the idli says enough
         useful = useful or [facts[0].joined(facts[1:])]
         self.intent = useful[0]
+        if any(i.limit_wish == "remove" for i in useful):  # "add a dosa, no limit": the limit goes first, then the dosa comes
+            no_limit = Intent(intent="set_preferences", limit_wish="remove", certain=True)
+            useful = [no_limit, *(i for i in useful if i.intent != "set_preferences" or i.limit_wish != "remove")]
         steps: list[dict[str, Any]] = [{"intent": i.model_dump(exclude_none=True)} for i in useful]
         waiting = self.state.pending
         if waiting and waiting.kind in PROPOSALS and waiting.data.get("option") and not self.outdated(waiting):
@@ -305,7 +313,7 @@ class Conversationalist(EnquirySteps):
                 word = policy.DIET_WORDS[diet]
                 self.say(f"I can't look for non-veg dishes: {word} {where}.")
                 if not self.keep_waiting() and not self.more_to_come:
-                    self.ask(f"Would you like something {word}?")
+                    self.ask(f"Would you like something {word}?", Pending(kind="clarify", data={"on_yes": {"intent": "recommend"}}))
                 return True
         return False
 
@@ -447,8 +455,8 @@ class Conversationalist(EnquirySteps):
             await self.edit(data["args"], data["done_text"], data.get("dish"))
         elif waiting.kind == "choose_option" and len(data["options"]) == 1:
             await self.choose(1, None, data)
-        elif waiting.kind == "clarify" and data["slot"] == "restaurant" and data.get("value"):
-            await self.run_workflow(Intent(**data["intent"] | {"restaurant_name": data["value"]}))
+        elif waiting.kind == "clarify" and data.get("on_yes"):  # "Did you mean Chaat Hub 1?", "Would you like something near you?"
+            await self.run_workflow(Intent(**data["on_yes"]))
         else:  # "yes" does not say which one, or how many
             self.keep_waiting()
             return
@@ -459,6 +467,15 @@ class Conversationalist(EnquirySteps):
             self.state.queue = [*self.state.queue, *queue]
 
     def decline(self, waiting: Pending) -> None:
+        if waiting.asks == "limit" and self.state.order.limit:
+            self.say(f"Okay, your limit for this order stays at {money(self.state.order.limit)}.")
+            cart = self.state.cart or {}
+            if cart.get("items"):
+                self.say(f"Your cart is unchanged: {items_text(cart['items'])}, {money(cart['total'])}. "
+                         'Say "checkout" when you\'re ready to review the order.')
+            else:
+                self.ask(WHAT_NEXT)
+            return
         budget = f" ({money(self.user.default_budget)})" if self.user.default_budget else ""
         replies = {
             "purchase_confirmation": "Okay, I haven't placed the order. Your cart is still there if you change your mind.",
@@ -499,7 +516,7 @@ class Conversationalist(EnquirySteps):
         data, slot = waiting.data, waiting.data.get("slot")
         answers = [self.read_by_rules(part) for part in commands]
         if slot == "limit" and not answers:  # "make it 700, and no dairy": the amount is the answer
-            answers = [fact for fact in facts if fact.max_total]
+            answers = [fact for fact in facts if fact.max_total or fact.limit_wish]
         if len(answers) != 1 or answers[0].is_question:
             return False
         read = answers[0]
@@ -508,13 +525,13 @@ class Conversationalist(EnquirySteps):
         update: dict[str, Any] | None = None
         if slot == "quantity" and (read.quantity or read.too_many) and not read.dish_query:
             update = {"quantity": read.quantity, "too_many": read.too_many, "quantity_change": None}
-        elif slot == "target":
+        elif slot in ("target", "keep"):  # which one should change, or stay?
             index = read.option_index
             named = [c for c in data["choices"] if read.dish_query and names_match(c, read.dish_query)]
             if index and 1 <= index <= len(data["choices"]):
                 named = [data["choices"][index - 1]]
             if len(named) == 1 and read.intent in ("order_food", "add_item"):
-                update = {"target_reference": named[0].lower()}
+                update = {"target_reference": named[0].lower()} if slot == "target" else {"keep": [named[0].lower()]}
         elif slot == "restaurant" and not read.dish_query:
             choices, index = data.get("choices", []), read.option_index or 0
             name = read.restaurant_name or (choices[index if index < 0 else index - 1] if 0 < abs(index) <= len(choices) else None)
@@ -550,9 +567,17 @@ class Conversationalist(EnquirySteps):
         return True
 
     async def fill_limit(self, waiting: Pending, read: Intent, facts: list[Intent], text: str) -> bool:
+        if read.limit_wish == "keep":  # "no, stay within my limit"
+            self.note_rules([read], facts)
+            await self.resolve(waiting, False)
+            return True
         numbers = [int(n) for n in "".join(c if c.isdigit() else " " for c in text.replace(",", "")).split()]
         plain = len(numbers) == 1 and numbers[0] > 25 and not read.dish_query and not read.cuisine
         amount = read.max_total or (numbers[0] if plain else None)
+        if not amount and (read.limit_wish == "change" or _CHANGE_IT.search(text.lower())):  # "a new limit", "raise it": to what?
+            self.previous = waiting
+            self.ask_new_limit()
+            return True
         if not amount or read.dish_query or read.cuisine:
             return False
         data = waiting.data
@@ -568,6 +593,8 @@ class Conversationalist(EnquirySteps):
             cart = await self.cart_in_progress()
             if cart:
                 await self.recheck_cart(cart, Intent(max_total=amount))
+            elif self.state.order.request and self.state.last_options:
+                await self.search_again(None, buy=False)
             else:
                 self.ask(WHAT_NEXT)
         return True

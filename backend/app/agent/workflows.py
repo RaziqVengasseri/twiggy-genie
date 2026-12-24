@@ -43,6 +43,8 @@ WORKFLOWS: dict[str, Workflow] = {
     "cancel_order": Workflow("cancel", READ | {"cancel_order"}),
     # Remember
     "set_preferences": Workflow("set_preferences", CART),
+    # Nothing: a command that is no request, such as "don't cancel it". See mood.py.
+    "leave_as_is": Workflow("leave_as_is", READ, keeps_question=True),
     # Talk. "confirm" and "decline" arrive here only from the model, which is never enough: see answers.py.
     "greeting": Workflow("greet", NONE, keeps_question=True),
     "help": Workflow("greet", NONE, keeps_question=True),

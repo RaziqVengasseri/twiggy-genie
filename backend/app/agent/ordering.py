@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app.agent import policy
-from app.agent.intent import STRICTNESS, Intent, ItemWish
+from app.agent.intent import A_DESSERT, STRICTNESS, Intent, ItemWish
 from app.agent.policy import DIET_WORDS
 from app.agent.replies import (
     allergens_text,
@@ -312,11 +312,14 @@ class OrderingSteps(Turn):
                 missing = f'I couldn\'t find a restaurant called "{intent.restaurant_name}" in {self.user.city}.'
                 elsewhere = city_of(intent.restaurant_name)
                 if elsewhere:
+                    wish = intent.model_copy(update={"intent": "browse", "restaurant_name": None, "is_question": False})
+                    wish.topic = None if wish.has_food_signal() else "places"
                     self.ask(f"{intent.restaurant_name} is in {elsewhere}, and Twiggy delivers only within {self.user.city}. "
-                             "Would you like something from a restaurant near you?")
+                             "Would you like something from a restaurant near you?",
+                             Pending(kind="clarify", data={"on_yes": wish.model_dump(exclude_none=True)}))
                 elif len(close) == 1:
                     self.ask(f"{missing} Did you mean {close[0].name}? (yes/no)", Pending(kind="clarify", data={
-                        "slot": "restaurant", "value": close[0].name, "intent": intent.model_dump(exclude_none=True)}))
+                        "on_yes": intent.model_dump(exclude_none=True) | {"restaurant_name": close[0].name}}))
                 elif close:
                     names = [c.name for c in close]
                     self.ask(f"{missing} Did you mean {join_words(names, 'or')}?", Pending(kind="clarify", data={
@@ -419,8 +422,7 @@ class OrderingSteps(Turn):
     async def order_several(self, intent: Intent, cart: dict | None, preview: bool) -> None:
         """"2 masala dosas and a medu vada": one restaurant must have them all, because a cart holds one."""
         wishes = [ItemWish(dish=intent.dish_query or "", quantity=intent.quantity or 1), *intent.other_items]
-        intents = [intent.model_copy(update={"dish_query": w.dish, "quantity": w.quantity, "other_items": [],
-                                             "exact_dish": False}) for w in wishes]
+        intents = [_one_of_several(intent, wish) for wish in wishes]
         plans: dict[str, list[tuple[dict, int]]] = {}
         if intent.restaurant_name or intent.same_restaurant or cart:
             menu = await self.restaurant_menu(intent, cart)
@@ -448,13 +450,13 @@ class OrderingSteps(Turn):
         await self.run_steps([{"add": o, "quantity": q, "preview": preview} for o, q in plan])
 
     async def explain_split(self, intents: list[Intent], plans: dict[str, list[tuple[dict, int]]], preview: bool) -> None:
-        names = [i.dish_query or "" for i in intents]
+        names = [i.dish_query or f"a {A_DESSERT}" for i in intents]
         options: dict[str, dict] = {}
         for wish in intents:
-            match = next((dict(o, quantity=q) for plan in plans.values() for o, q in plan if names_match(o["name"], wish.dish_query or "")), None)
+            match = next((dict(o, quantity=q) for plan in plans.values() for o, q in plan if _is_for(o, wish)), None)
             if match:
                 options[match["dish_id"]] = match
-        missing = [n for n in names if not any(names_match(o["name"], n) for o in options.values())]
+        missing = [n for n, wish in zip(names, intents, strict=True) if not any(_is_for(o, wish) for o in options.values())]
         if missing:
             self.say(f"No open restaurant near you has {join_words(missing, 'or')} that fits what you asked for.")
         else:
@@ -543,7 +545,8 @@ class OrderingSteps(Turn):
             f"{quantity} × {dish['name']} would make your total {money(details.get('proposed_total'))}, above the "
             f"{money(details.get('limit'))} limit you set for this order, so I haven't added it. "
             "Would you like something cheaper, or a new limit?",
-            Pending(kind="clarify", data={"slot": "limit", "option": dish, "quantity": quantity, "preview": preview}),
+            Pending(kind="clarify", data={"slot": "limit", "option": dish, "quantity": quantity, "preview": preview,
+                                          "choices": ["Something cheaper", "A new limit"]}),
             again="Would you like something cheaper, or a new limit? You can also just tell me the new amount.",
         )
 
@@ -662,7 +665,7 @@ class OrderingSteps(Turn):
     async def nothing_found(self, intent: Intent, cart: dict | None, data: dict, args: dict, quantity: int, preview: bool) -> None:
         """Say which rule removed the matches, then offer up to three dishes that keep every rule."""
         excluded, rules = data.get("excluded", {}), self.rules
-        what = intent.dish_query or _food_words(intent.cuisine) or "that"
+        what = " ".join(filter(None, (intent.cuisine, intent.dish_query))) if intent.dish_query else food_words(intent.cuisine) or "that"
         one = intent.dish_query or _one_dish(intent.cuisine) or "match"
         named = bool(intent.dish_query or intent.cuisine)
         if excluded.get("price") and args.get("max_price"):
@@ -672,7 +675,8 @@ class OrderingSteps(Turn):
                 self.say(f"Your cart is {money(cart['total'])} and your limit for this order is {money(self.state.order.limit)}, so "
                          f"{money(max(left, 0))} is left. The cheapest match is {cheapest['name']} at {money(cheapest['price'])}.")
                 self.ask("Would you like a different limit, or shall I leave the cart as it is?",
-                         Pending(kind="clarify", data={"slot": "limit", "option": cheapest, "quantity": quantity, "preview": preview}))
+                         Pending(kind="clarify", data={"slot": "limit", "option": cheapest, "quantity": quantity, "preview": preview,
+                                                       "choices": ["A different limit", "Leave the cart as it is"]}))
                 return
             if cheapest:
                 each = " each" if quantity > 1 else ""
@@ -808,10 +812,23 @@ def _only_a_place(intent: Intent) -> bool:
         intent.dish_query or intent.cuisine or intent.meal_type or intent.spice or intent.qualities or intent.recommendation_requested)
 
 
-def _food_words(cuisine: str | None) -> str | None:
+def _one_of_several(intent: Intent, wish: ItemWish) -> Intent:
+    """One wish of "a masala dosa and something sweet" as a request of its own."""
+    alone = {"quantity": wish.quantity, "other_items": [], "exact_dish": False}
+    if wish.dish == A_DESSERT:
+        return intent.model_copy(update=alone | {"dish_query": None, "size": None, "cuisine": "Desserts", "meal_type": "dessert",
+                                                 "spice": None, "qualities": []})
+    return intent.model_copy(update=alone | {"dish_query": wish.dish})
+
+
+def _is_for(option: dict[str, Any], wish: Intent) -> bool:
+    return names_match(option["name"], wish.dish_query) if wish.dish_query else option.get("cuisine") == wish.cuisine
+
+
+def food_words(cuisine: str | None) -> str | None:
     if cuisine in ("Desserts", "Street Food", "Seafood", "Biryani"):
         return cuisine.lower()
-    return f"{cuisine} food" if cuisine else None
+    return f"{'healthy' if cuisine == 'Healthy' else cuisine} food" if cuisine else None
 
 
 def _one_dish(cuisine: str | None) -> str | None:

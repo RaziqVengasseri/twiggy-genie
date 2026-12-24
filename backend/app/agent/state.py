@@ -43,6 +43,11 @@ class Pending(BaseModel):
     data: dict[str, Any] = Field(default_factory=dict)
 
     @property
+    def asks(self) -> str:
+        """What a yes or a no is about. The question about a limit has its own words for no ("keep it")."""
+        return "limit" if self.data.get("slot") == "limit" else self.kind
+
+    @property
     def dishes(self) -> list[dict[str, Any]]:
         """The dishes a yes would add or order. They are compared with the rules again before a yes counts."""
         dish = self.data.get("option") or self.data.get("dish")
@@ -62,7 +67,7 @@ class Pending(BaseModel):
         """
         if any(card["type"] == _CARD_WITH_BUTTONS.get(self.kind) for card in cards):
             return []
-        if self.kind == "clarify" and not self.data.get("value"):
+        if self.kind == "clarify" and not self.data.get("on_yes"):
             return self.data.get("choices", [])[:6]
         options = self.data.get("options", []) if self.kind == "choose_option" else []
         return [str(n) for n in range(1, len(options) + 1)][:6] if len(options) > 1 else ["Yes", "No"]

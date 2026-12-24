@@ -11,6 +11,7 @@ from sqlalchemy import select
 from app.agent.controller import GenieAgent
 from app.agent.llm import LlmClient
 from app.auth.service import create_eval_user
+from app.commerce.cart import view_cart
 from app.db import session_scope
 from app.main import create_app
 from app.models import Order
@@ -156,6 +157,35 @@ async def test_removing_the_last_dishes_leaves_an_empty_cart_and_no_error(app):
     assert "Your cart is empty now" in reply.reply and "couldn't" not in reply.reply and reply.pending is None
 
 
+async def test_a_limit_belongs_to_the_order_so_a_new_chat_knows_it_and_can_lift_it(app):
+    """Genie said "no spending limit" in the second chat while the server still had the limit of the first one."""
+    uid = _user(budget=1500)
+    agent = GenieAgent(app, mcp_mode="asgi")
+
+    def cart():
+        with session_scope() as session:
+            seen = view_cart(session, uid)
+            return seen.total, seen.budget.spending_limit
+
+    await agent.run_turn(uid, "add a masala dosa, keep the total under 300")
+    assert cart() == (286, 300)
+    second = await agent.run_turn(uid, "add a mysore masala dosa from Chaat Hub 1")
+    assert "above the ₹300 limit" in second.reply and second.context["order"] == ["total up to ₹300"]
+    lifted = await agent.run_turn(uid, "no limit", conversation_id=second.conversation_id)
+    assert "no spending limit" in lifted.reply and "Added 1 × Mysore Masala Dosa" in lifted.reply
+    assert cart() == (286 + 343, None) and lifted.context["order"] == []
+
+
+async def test_an_empty_cart_does_not_hide_a_limit_that_the_user_lifts(app):
+    uid = _user(budget=1500)
+    agent = GenieAgent(app, mcp_mode="asgi")
+    chat = None
+    for message in ("add a masala dosa, keep the total under 300", "remove it", "no limit", "add a mysore masala dosa from Chaat Hub 1"):
+        reply = await agent.run_turn(uid, message, conversation_id=chat)
+        chat = reply.conversation_id
+    assert "Added 1 × Mysore Masala Dosa from Chaat Hub 1 (₹343 each)" in reply.reply
+
+
 async def test_yes_without_pending_question_does_nothing(app):
     uid = _user()
     r = await GenieAgent(app, mcp_mode="asgi").run_turn(uid, "yes")
@@ -215,3 +245,57 @@ async def test_a_model_that_says_confirm_places_nothing(app):
     r2 = await agent.run_turn(uid, "hmm the weather looks lovely", conversation_id=r1.conversation_id)
     assert r2.usage["llm_calls"] == 1 and _orders(uid) == []
     assert r2.pending == "purchase_confirmation" and "place_order" not in [t["tool"] for t in r2.trace]
+
+
+async def _talk(app, uid: str, *messages: str):
+    agent, chat, replies = GenieAgent(app, mcp_mode="asgi"), None, []
+    for message in messages:
+        replies.append(await agent.run_turn(uid, message, conversation_id=chat))
+        chat = replies[-1].conversation_id
+    return replies
+
+
+@pytest.mark.parametrize("text", [
+    "don't cancel it", "don't cancel my order", "please do not cancel the order", "I might cancel my order", "if it takes too long, cancel my order",
+    "if I cancel my order do I get a refund?", "no need to cancel my order",
+])
+async def test_an_order_stays_when_nobody_asked_to_cancel_it(app, text):
+    """"Don't cancel my order" once cancelled the order, because only the word "cancel" was read."""
+    uid = _user()
+    *_, last = await _talk(app, uid, "a masala dosa", "yes", text)
+    assert [o.cancelled_at for o in _orders(uid)] == [None] and "cancel_order" not in [t["tool"] for t in last.trace], last.reply
+
+
+@pytest.mark.parametrize("text", ["don't clear my cart", "please don't empty the cart", "don't remove the dosa", "I might start over", "don't make it two"])
+async def test_the_cart_stays_when_nobody_asked_to_change_it(app, text):
+    uid = _user()
+    *_, last = await _talk(app, uid, "a masala dosa", text)
+    with session_scope() as session:
+        assert [(i.name.partition(" (")[0], i.quantity) for i in view_cart(session, uid).items] == [("Masala Dosa", 1)]
+    assert "changed nothing" in last.reply and last.pending == "purchase_confirmation"  # the question is still open
+
+
+async def test_a_reminder_of_an_allergy_counts_even_beside_another_wish(app):
+    uid = _user(diet="nonveg")
+    reminder, _, lemon = await _talk(app, uid, "don't forget I'm allergic to nuts", "don't cancel anything", "order a lemon rice")
+    assert "no peanuts or tree nuts" in reminder.reply and "contains peanuts" in lemon.reply
+    beside, lemon = await _talk(app, _user(diet="nonveg"), "don't cancel my order I'm allergic to nuts", "order a lemon rice")
+    assert "no peanuts or tree nuts" in beside.reply and "contains peanuts" in lemon.reply
+
+
+async def test_a_dish_is_swapped_only_for_the_kind_of_food_that_was_asked(app):
+    """"Swap the dosa for something sweet" once put an idli into the cart, because that restaurant has no dessert."""
+    uid = _user(budget=900)
+    _, asked, chosen = await _talk(app, uid, "a masala dosa", "swap the dosa for something sweet", "the first one")
+    options = next(c for c in asked.cards if c["type"] == "options")["options"]
+    assert asked.pending == "choose_option" and "doesn't have desserts" in asked.reply
+    assert options and {o["cuisine"] for o in options} == {"Desserts"} and not any(t["tool"] == "edit_cart" for t in asked.trace)
+    assert options[0]["name"] in chosen.reply and chosen.pending == "purchase_confirmation" and _orders(uid) == []
+
+
+async def test_a_dish_and_something_sweet_are_two_wishes(app):
+    """It used to say that nobody serves a masala dosa, because "sweet" was used as a filter for the dosa."""
+    [reply] = await _talk(app, _user(budget=900), "a masala dosa and something sweet")
+    options = next(c for c in reply.cards if c["type"] == "options")["options"]
+    assert "one restaurant" in reply.reply and "No open restaurant" not in reply.reply
+    assert [o["cuisine"] for o in options] == ["South Indian", "Desserts"] and not any(t["tool"] == "add_to_cart" for t in reply.trace)

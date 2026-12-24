@@ -12,7 +12,7 @@ from typing import Any
 
 from app.agent import policy
 from app.agent.intent import Intent, ItemWish
-from app.agent.ordering import MAX_PER_DISH, OrderingSteps, _different_dishes, _meals_first, _one_dish
+from app.agent.ordering import MAX_PER_DISH, OrderingSteps, _different_dishes, _meals_first, _one_dish, food_words
 from app.agent.parser import ORDINALS
 from app.agent.replies import (
     flatten,
@@ -242,7 +242,9 @@ class CartSteps(OrderingSteps):
             described = _described_lines(cart["items"], name)
             stays += self.lines_matching(cart, name) if described is None else described
         if len(stays) > 1 and keep == ["it"]:  # "remove everything else", and it is not clear else than what
-            self.ask(f"Which one should stay: {join_words([line['name'] for line in stays], 'or')}?")
+            names = [line["name"] for line in stays]
+            self.ask(f"Which one should stay: {join_words(names, 'or')}?", Pending(kind="clarify", data={
+                "slot": "keep", "choices": names, "intent": {"intent": "remove_item"}}))
             return
         kept = [line["dish_id"] for line in stays]
         rest = [line for line in cart["items"] if line["dish_id"] not in kept]
@@ -258,7 +260,10 @@ class CartSteps(OrderingSteps):
 
     async def clear(self, intent: Intent) -> None:
         """"clear my cart", "start over": the cart and this order's wishes end. Facts about the person stay."""
-        dropped = policy.context_view(self.user, self.state)["order"]
+        limit = self.state.order.limit if intent.limit_wish == "keep" else None  # "clear the cart, but keep my limit"
+        stays = policy.labels(None, [], [], limit)
+        dropped = [label for label in policy.context_view(self.user, self.state)["order"] if label not in stays]
+        was_empty = not (self.state.cart or {}).get("items")
         outcome = await self.call("edit_cart", {"action": "clear"})
         if not outcome.ok:
             self.say(friendly_error(outcome, "I couldn't clear the cart"))
@@ -267,6 +272,12 @@ class CartSteps(OrderingSteps):
         self.state.cart = {"items": []}
         self.cards.append({"type": "cart", "cart": outcome.data["cart"]})
         self.say("Your cart is now empty." + (f" I've also dropped what was set for that order: {join_words(dropped)}." if dropped else ""))
+        if limit:
+            self.state.order.limit = limit
+            await self.call("edit_cart", {"action": "set_limit", "max_total": limit})
+            self.say(f"Your limit of {money(limit)} stays.")
+        if was_empty and self.state.last_order_id:  # "cancel everything"
+            self.say('To cancel the order you placed, say "cancel my order".')
         if self.state.chat.allergens or self.state.chat.diet:
             self.say(f"I still keep in mind: {join_words(policy.context_view(self.user, self.state)['chat'])}.")
 
@@ -275,15 +286,15 @@ class CartSteps(OrderingSteps):
     async def swap(self, intent: Intent) -> None:
         waiting = self.proposal(intent)
         if waiting:
-            if intent.dish_query or intent.size:
+            if intent.dish_query or intent.size or _names_a_kind(intent):
                 await self.order(self._as_order(intent, waiting["option"]["name"], waiting.get("quantity")))
             else:
                 await self.improve(waiting["option"], intent, None, None, waiting.get("quantity") or 1)
             return
         cart = await self.read_cart()
         if not cart or not cart.get("items"):
-            if intent.dish_query:
-                await self.order(self._as_order(intent, intent.dish_query, None))
+            if intent.dish_query or _names_a_kind(intent):
+                await self.order(self._as_order(intent, intent.dish_query or "", None))
             elif self.state.focus or self.state.last_options:
                 await self.refine(intent)
             else:
@@ -292,14 +303,14 @@ class CartSteps(OrderingSteps):
         line = self.target_line(cart, intent, "swap")
         if line is None:
             return
-        if intent.dish_query or intent.size:
+        if intent.dish_query or intent.size or _names_a_kind(intent):
             await self.swap_named(cart, line, intent)
         else:
             await self.improve(line_as_option(line, cart), intent, cart, line, line["quantity"], new_dish=True)
 
     @staticmethod
     def _as_order(intent: Intent, current: str, quantity: int | None) -> Intent:
-        same_dish = not intent.dish_query  # "make it large" keeps the dish and changes the size
+        same_dish = not (intent.dish_query or _names_a_kind(intent))  # "make it large" keeps the dish and changes the size
         return intent.model_copy(update={
             "intent": "order_food", "target_reference": None, "quantity": intent.quantity or quantity,
             "dish_query": base_name(current).lower() if same_dish else intent.dish_query,
@@ -314,7 +325,8 @@ class CartSteps(OrderingSteps):
             return
         rest = dict(cart, total=cart["total"] - line["line_total"])  # what stays when this line is replaced
         found = self.match_menu(menu, wish, rest, quantity)
-        fits = [o for o in found.fits if o["dish_id"] != line["dish_id"]]
+        same = base_name(line["name"])  # "another dessert" is not the same one in another size
+        fits = [o for o in found.fits if o["dish_id"] != line["dish_id"] and (wish.dish_query or base_name(o["name"]) != same)]
         if fits:
             fits.sort(key=lambda o: (abs(o["price"] - line["unit_price"]), -o["rating"]))
             await self.replace_line(cart, line, fits[0], quantity)
@@ -324,10 +336,11 @@ class CartSteps(OrderingSteps):
         elif found.blocked:
             await self.refuse_and_offer(wish, found, menu, quantity, True, replace=line["dish_id"])
         else:
-            what = f"{intent.size} {wish.dish_query}" if intent.size else wish.dish_query
+            what = f"{intent.size} {wish.dish_query}" if intent.size else wish.dish_query or food_words(wish.cuisine) or f"{wish.meal_type} dishes"
             self.say(f"{cart['restaurant_name']} doesn't have {what}, so I left your cart as it is.")
             alone = len(cart["items"]) == 1
-            if alone and await self.offer_elsewhere(wish, quantity, True, "Would you like it from one of these instead?", line["dish_id"]):
+            question = "Would you like it from one of these instead?" if wish.dish_query else "Would you like one of these instead?"
+            if alone and await self.offer_elsewhere(wish, quantity, True, question, line["dish_id"]):
                 return
             if not self.keep_waiting():
                 self.offer_from_menu(menu, quantity, True, unlike=line["name"], replace=line["dish_id"])
@@ -421,8 +434,10 @@ class CartSteps(OrderingSteps):
         before = policy.earlier_wishes(order, base, now)
         wishes = before | now
         others = (cart and len(cart["items"]) > 1) or (line is None and (self.state.cart or {}).get("items"))
-        look = _Comparison(base, intent, quantity, name, rest=(cart["total"] - line["line_total"]) if cart and line else 0,
-                           stay=bool(others), new_dish=new_dish or intent.compare == "different")
+        leaves = line["dish_id"] if line else replace
+        rest = sum(ln["quantity"] * ln["unit_price"] for ln in (cart or self.state.cart or {}).get("items", []) if ln["dish_id"] != leaves)
+        look = _Comparison(base, intent, quantity, name, rest=rest, stay=bool(others),
+                           new_dish=new_dish or intent.compare == "different")
         if intent.other_restaurant and others:
             self.say(f"The rest of your cart is from {base['restaurant_name']}, and one order comes from one restaurant. "
                      'To order from another one, say "start over".')
@@ -450,6 +465,9 @@ class CartSteps(OrderingSteps):
             place = f" at {base['restaurant_name']}" if intent.same_restaurant or look.stay else ""
             self.say(f"I couldn't find anything {wanted}{place} that still fits" + (f" ({', '.join(rules)})" if rules else "")
                      + ". Nothing has changed.")
+            if self.previous and self.previous.asks == "limit":  # "something cheaper" is not a choice any more
+                self.previous.question = "Would you like a new limit, or shall I leave the cart as it is?"
+                self.previous.data["choices"] = ["A new limit", "Leave the cart as it is"]
             self.keep_waiting()
             return
         order.compared = {name: value for name, value in wishes.items() if name not in ("spice", "price_upto")}  # those are in the request
@@ -554,8 +572,14 @@ class CartSteps(OrderingSteps):
         if intent.max_eta_minutes:
             order.max_eta = intent.max_eta_minutes
         self.confirm_noted(intent)
-        if intent.clear_limit:
+        if intent.limit_wish == "remove":
             await self.remove_limit()
+            return
+        if intent.limit_wish == "change" and not intent.max_total:
+            self.ask_new_limit()
+            return
+        if intent.limit_wish == "keep" and not (intent.max_total or self.reply_text):
+            await self.keep_limit()
             return
         waiting = self.previous
         proposal = self.proposal(intent)
@@ -625,29 +649,58 @@ class CartSteps(OrderingSteps):
 
         Then Genie continues with what the limit had stopped: a change, a dish, or a longer list.
         """
-        had_limit, self.state.order.limit = self.state.order.limit, None
-        budget = f" I'll still ask before going above your usual budget of {money(self.user.default_budget)}." if self.user.default_budget else ""
-        self.say(f"Okay, no spending limit for this order.{budget}")
-        cart, waiting = await self.cart_in_progress(), self.previous
-        stopped = waiting.data if waiting and waiting.kind == "clarify" and waiting.data.get("slot") == "limit" else {}
-        if cart and had_limit:  # the server keeps the limit too
-            line = cart["items"][0]
-            outcome = await self.call("edit_cart", {"action": "set_quantity", "dish_id": line["dish_id"],
-                                                    "quantity": line["quantity"], "remove_limit": True})
+        cart, waiting = await self.read_cart(), self.previous
+        had_limit = self.state.order.limit
+        if cart and cart["budget"]["spending_limit"]:  # the server keeps the limit too, and it decides
+            outcome = await self.call("edit_cart", {"action": "set_limit", "remove_limit": True})
             if not outcome.ok:
                 self.say(friendly_error(outcome, "I couldn't remove the limit from your cart"))
                 return
-            cart = outcome.data["cart"]
+            had_limit, cart = cart["budget"]["spending_limit"], outcome.data["cart"]
+        self.state.order.limit = None
+        budget = f" I'll still ask before going above your usual budget of {money(self.user.default_budget)}." if self.user.default_budget else ""
+        self.say(f"Okay, no spending limit for this order.{budget}")
+        stopped = waiting.data if waiting and waiting.kind == "clarify" and waiting.data.get("slot") == "limit" else {}
         if stopped.get("args"):
             await self.edit({k: v for k, v in stopped["args"].items() if k != "max_total"}, stopped["done_text"], stopped.get("dish"))
         elif stopped.get("option"):
             await self.add(stopped["option"], stopped["quantity"], preview=stopped.get("preview", True))
         elif had_limit and waiting and waiting.kind == "choose_option" and self.state.order.request:
             await self.search_again(None, buy=False)
-        elif cart and had_limit:
+        elif had_limit and cart and cart["items"]:
             await self.after_change(cart, False, None)
-        elif not self.keep_waiting():
+        elif not self.keep_waiting() and not self.more_to_come:
             self.ask(WHAT_NEXT)
+
+    async def keep_limit(self) -> None:
+        """"Stay within my limit", "no, don't raise it": nothing changes. To a question about more money, it is a no."""
+        waiting, limit, budget = self.previous, self.state.order.limit, self.user.default_budget
+        if waiting and (waiting.asks == "limit" or waiting.kind == "budget_approval"):
+            await self.resolve(waiting, False)
+            self.settled = True
+            return
+        if not limit and not budget:
+            self.ask_new_limit()
+            return
+        self.say(f"Your limit for this order stays at {money(limit)}." if limit else
+                 f"I'll always ask you before I go above your usual budget of {money(budget)}.")
+        if self.keep_waiting() or self.more_to_come:
+            return
+        cart = await self.cart_in_progress()
+        if cart:
+            await self.after_change(cart, False, None)
+        else:
+            self.ask(WHAT_NEXT)
+
+    def ask_new_limit(self) -> None:
+        """"Raise my limit": to what? What the old limit stopped waits for the answer."""
+        waiting = self.previous
+        if waiting and waiting.kind == "budget_approval":  # that question has its own amount
+            self.keep_waiting()
+            return
+        stopped = {k: v for k, v in waiting.data.items() if k != "choices"} if waiting and waiting.asks == "limit" else {"slot": "limit"}
+        now = f" It is {money(self.state.order.limit)} now." if self.state.order.limit else ""
+        self.ask(f"What should the limit for this order be, in rupees?{now}", Pending(kind="clarify", data=stopped))
 
     async def recheck_cart(self, cart: dict[str, Any], intent: Intent) -> None:
         if intent.max_total:
@@ -659,10 +712,8 @@ class CartSteps(OrderingSteps):
         limit = self.state.order.limit
         if not limit or cart["total"] > limit or cart["budget"]["spending_limit"] == limit:
             return cart
-        line = cart["items"][0]
         allowed, self.allowed = self.allowed, CART  # a limit only takes freedom away, so any message may store one
-        outcome = await self.call("edit_cart", {"action": "set_quantity", "dish_id": line["dish_id"], "quantity": line["quantity"],
-                                                "max_total": limit})
+        outcome = await self.call("edit_cart", {"action": "set_limit", "max_total": limit})
         self.allowed = allowed
         return outcome.data["cart"] if outcome.ok and outcome.data["status"] == "applied" else cart
 
@@ -763,7 +814,8 @@ class CartSteps(OrderingSteps):
     def ask_limit_for_edit(self, args: dict[str, Any], done_text: str, dish: dict[str, Any] | None, total: int | None) -> None:
         self.ask(f"That would make your total {money(total)}, above the {money(self.state.order.limit)} limit you set "
                  "for this order, so I left your cart as it is. What would you like to do: keep it, or set a new limit?",
-                 Pending(kind="clarify", data={"slot": "limit", "args": args, "done_text": done_text, "dish": dish}),
+                 Pending(kind="clarify", data={"slot": "limit", "args": args, "done_text": done_text, "dish": dish,
+                                               "choices": ["Keep it", "Set a new limit"]}),
                  again="Your cart is unchanged. Would you like to keep it, or set a new limit?")
 
     def ask_for_other_limit(self, waiting: Pending) -> None:
@@ -787,6 +839,11 @@ class CartSteps(OrderingSteps):
 
 
 # --------------------------------------------------------------------------- helpers
+
+
+def _names_a_kind(intent: Intent) -> bool:
+    """"Swap the dosa for something sweet": no dish is named, but only a dessert will do."""
+    return bool(intent.cuisine) or intent.meal_type in ("dessert", "breakfast", "snack")
 
 
 def _new_quantity(intent: Intent, current: int) -> int | None:

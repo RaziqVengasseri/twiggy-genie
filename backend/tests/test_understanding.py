@@ -298,7 +298,7 @@ def test_follow_ups_and_commands(text, expected):
     ("make the limit 500", {"intent": "set_preferences", "max_total": 500}),
     ("raise it to 600", {"intent": "set_preferences", "max_total": 600}),
     ("increase it to 3", {"intent": "change_quantity", "quantity": 3, "max_total": None}),
-    ("no limit", {"intent": "set_preferences", "clear_limit": True, "max_total": None}),
+    ("no limit", {"intent": "set_preferences", "limit_wish": "remove", "max_total": None}),
     ("keep the total under 1,200", {"max_total": 1200, "limit_scope": "order"}),
     ("snacks under 150 each", {"max_total": 150, "limit_scope": "item"}),
     ("under 30 minutes", {"max_eta_minutes": 30, "max_total": None}),
@@ -320,6 +320,55 @@ def test_restrictions_and_limits(text, expected):
 ])
 def test_compound_commands_are_split(text, parts):
     assert split_commands(text) == parts
+
+
+@pytest.mark.parametrize("text", [
+    "no limit", "no limit please", "actually, no spending limit", "no budget limit for this order", "there's no limit", "without a limit",
+    "remove the limit", "forget the limit", "forget about the limit", "drop my spending limit", "lift the limit", "ignore the 300 limit",
+    "remove the limit of 300", "take off the limit", "take the limit off", "I don't have a limit", "I don't need a limit any more",
+    "money is no object",
+])
+def test_a_limit_can_be_lifted(text):
+    check(text, {"intent": "set_preferences", "limit_wish": "remove", "max_total": None})
+
+
+@pytest.mark.parametrize("text", [
+    "I can't spend more than 500", "I won't pay more than 500", "I cannot go over 500", "I can't afford more than 500", "I only have 500 rupees", "I have only 500",
+    "I've got 500 rupees", "I want to spend around 500", "500 is my limit", "500 is all I have", "limit it to 500", "no, limit it to 500", "no limit to 500",
+    "cap my spending at 500", "my budget for this order is 500", "the total should not exceed 500", "make sure it stays under 500", "keep it to 500",
+    "set it to 500", "forget the 300 limit, make it 500", "remove the limit and set it to 500", "it should not cost more than 500",
+])
+def test_ways_to_name_a_limit(text):
+    check(text, {"intent": "set_preferences", "max_total": 500, "limit_scope": "order", "limit_wish": None, "dish_query": None, "unread": []})
+
+
+@pytest.mark.parametrize("text", [
+    "don't raise the limit to 500", "do not change my limit to 1000", "no need to raise it to 500", "I only have 30 minutes", "we only have 40 guests",
+    "I have 50 guests", "table for 40 people",
+])
+def test_a_number_that_is_no_new_limit(text):
+    assert read(text).max_total is None
+
+
+@pytest.mark.parametrize(("text", "wish"), [
+    ("raise my limit", "change"), ("I want to raise my limit", "change"), ("set a new limit", "change"), ("I need a higher limit", "change"), ("a different limit", "change"),
+    ("you can go over my limit", "change"), ("keep the limit", "keep"), ("I want to keep the limit", "keep"), ("stay in budget", "keep"),
+    ("don't raise the limit to 500", "keep"), ("let's not go over my limit", "keep"),
+])
+def test_a_wish_about_the_limit_without_an_amount(text, wish):
+    check(text, {"intent": "set_preferences", "limit_wish": wish, "max_total": None, "dish_query": None, "unread": []})
+
+
+@pytest.mark.parametrize("text", [
+    "no, keep the limit", "don't remove the limit", "do not drop the limit", "please don't forget my limit", "never ignore my limit",
+    "don't ever lift my limit", "no need to cancel the limit", "no need to change the limit", "no, stay within the limit", "no, stay under my budget",
+    "no more than my limit", "no dishes over my budget", "nothing above my limit", "no, that is over my limit", "no onions, and stay in budget",
+    "without going over the limit", "add a dosa without exceeding my limit", "remove the dosa, it is over my limit", "cancel that, it breaks my budget",
+    "I have no idea what the limit is", "I don't have a big budget", "clear the cart, but keep my limit",
+    "is there no limit?", "can I go without a limit?", "what if there was no limit?", "should I remove the limit?",
+])
+def test_talking_about_a_limit_does_not_lift_it(text):
+    assert read(text).limit_wish != "remove"
 
 
 @pytest.mark.parametrize(("text", "commands", "limit", "allergens"), [
