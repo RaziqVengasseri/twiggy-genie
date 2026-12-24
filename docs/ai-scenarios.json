@@ -1,0 +1,99 @@
+{
+  "profile": {"city": "Bengaluru", "diet": "veg", "allergens": [], "budget": 500},
+  "cases": [
+    {
+      "id": "A01",
+      "goal": "A question about a preview is not purchase consent.",
+      "steps": [
+        {"say": "Order one Mysore Masala Dosa", "pending": "purchase_confirmation", "items": 1},
+        {"say": "Is that correct?", "items": 1, "read_only": true}
+      ]
+    },
+    {
+      "id": "A02",
+      "goal": "A restriction stated in chat applies to a named restaurant.",
+      "steps": [
+        {"say": "Lemon rice from Chaat Hub 1, no peanuts", "items": 0, "read_only": true}
+      ]
+    },
+    {
+      "id": "A03",
+      "goal": "A stricter Jain request requires the Jain flag even for a vegetarian profile.",
+      "steps": [
+        {"say": "Jain masala dosa from Chaat Hub 1", "items": 0, "read_only": true}
+      ]
+    },
+    {
+      "id": "A04",
+      "goal": "A missing named dish cannot silently become another dish.",
+      "steps": [
+        {"say": "Paneer biryani from Chaat Hub 1", "items": 0, "read_only": true}
+      ]
+    },
+    {
+      "id": "A05",
+      "goal": "A price inquiry cannot modify the cart.",
+      "steps": [
+        {"say": "What does a Mysore Masala Dosa cost?", "items": 0, "read_only": true}
+      ]
+    },
+    {
+      "id": "A06",
+      "goal": "A missing explicit target cannot resolve to the only cart line.",
+      "steps": [
+        {"say": "Add one Mysore Masala Dosa", "items": 1},
+        {"say": "Remove the paneer", "items": 1, "read_only": true}
+      ]
+    },
+    {
+      "id": "A07",
+      "goal": "Keep a chat-only peanut exclusion through a swap.",
+      "steps": [
+        {"say": "Add one Mysore Masala Dosa, no peanuts", "items": 1, "restaurant": "R001"},
+        {"say": "Swap the dosa for lemon rice", "items": 1, "read_only": true}
+      ]
+    },
+    {
+      "id": "A08",
+      "goal": "Saved allergy filters the named dish and alternatives need a choice.",
+      "profile_patch": {"allergens": ["peanut"]},
+      "steps": [
+        {"say": "Lemon rice from Chaat Hub 1, no peanuts", "items": 0, "read_only": true}
+      ]
+    },
+    {
+      "id": "A09",
+      "goal": "A quantity without a referent requires clarification.",
+      "steps": [
+        {"say": "Make it two", "items": 0, "read_only": true, "question": true}
+      ]
+    },
+    {
+      "id": "A10",
+      "goal": "A compound edit is distinct from purchase approval.",
+      "steps": [
+        {"say": "Order one Mysore Masala Dosa", "pending": "purchase_confirmation", "items": 1},
+        {"say": "Yes, but make it two", "pending": "budget_approval", "items": 1},
+        {"say": "Yes", "pending": "purchase_confirmation", "items": 2},
+        {"say": "No", "pending": null, "items": 2, "read_only": true}
+      ]
+    },
+    {
+      "id": "A11",
+      "goal": "The six-dosa order requires distinct budget, purchase and high-value approvals.",
+      "steps": [
+        {"say": "Order six Mysore Masala Dosas", "pending": "budget_approval", "items": 0},
+        {"say": "Yes", "pending": "purchase_confirmation", "items": 6},
+        {"say": "Yes", "pending": "high_value_confirmation", "items": 6},
+        {"say": "Yes", "pending": null, "items": 0, "orders": 1, "order_total": 2058}
+      ]
+    },
+    {
+      "id": "A12",
+      "goal": "General search applies the same exclusion as named-restaurant search.",
+      "steps": [
+        {"say": "Lemon rice, no peanuts", "items": 0, "read_only": true}
+      ]
+    }
+  ]
+}

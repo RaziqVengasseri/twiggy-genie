@@ -1,0 +1,327 @@
+"""Commerce engine unit tests: guardrails, cart rules, approvals, confirmations, orders, simulator."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+
+import pytest
+from sqlalchemy import select
+
+from app.commerce import cart as cart_svc
+from app.commerce import catalog, orders
+from app.commerce.catalog import SearchFilters
+from app.commerce.context import load_user_context
+from app.commerce.errors import CommerceError
+from app.commerce.simulator import status_at
+from app.config import get_settings
+from app.models import Order, OrderConfirmation
+from app.timeutil import utcnow
+from tests.conftest import find_dish, make_user
+
+
+def _codes(exc: pytest.ExceptionInfo) -> str:
+    return exc.value.code
+
+
+# --------------------------------------------------------------------------- search and menu
+
+
+def test_search_always_applies_profile_diet_and_allergens(db):
+    uid = make_user(db, diet="veg", allergens=["peanut"])
+    result = catalog.search(db, load_user_context(db, uid), SearchFilters(limit=50, dishes_per_restaurant=25))
+    assert result.results, "expected some safe dishes in Bengaluru"
+    for match in result.results:
+        assert match.restaurant.is_open
+        assert match.restaurant.city == "Bengaluru"
+        for dish in match.dishes:
+            assert dish.veg_type == "veg"
+            assert "peanut" not in dish.allergens
+    assert result.excluded.allergens > 0 and result.excluded.diet > 0
+
+
+def test_search_reports_why_nothing_matched(db):
+    uid = make_user(db, city="Hyderabad", diet="veg", allergens=["soy"])
+    result = catalog.search(db, load_user_context(db, uid), SearchFilters(cuisine="Chinese"))
+    assert result.results == []  # Hyderabad has no Chinese restaurant at all
+    assert result.note
+
+
+def test_search_eta_filter_uses_prep_plus_travel(db):
+    uid = make_user(db)
+    result = catalog.search(db, load_user_context(db, uid), SearchFilters(max_eta_minutes=25, limit=50))
+    for match in result.results:
+        for dish in match.dishes:
+            assert dish.eta_minutes == dish.prep_minutes + match.restaurant.travel_minutes
+            assert dish.eta_minutes <= 25
+
+
+def test_menu_marks_blocked_dishes(db):
+    uid = make_user(db, diet="jain")
+    menu = catalog.get_menu(db, load_user_context(db, uid), "R001")
+    d0001 = next(d for d in menu.dishes if d.id == "D0001")
+    assert d0001.allowed_for_user is False
+    assert "not Jain-friendly" in d0001.blocked_reasons
+
+
+# --------------------------------------------------------------------------- cart guardrails
+
+
+def test_allergen_and_diet_are_blocked(db):
+    uid = make_user(db, city="Chennai", diet="nonveg", allergens=["shellfish"])
+    prawn = find_dish(db, city="Chennai", base_name="Prawn Curry")
+    with pytest.raises(CommerceError) as exc:
+        cart_svc.add_to_cart(db, uid, prawn.id)
+    assert _codes(exc) == "ALLERGEN_VIOLATION"
+    assert cart_svc.view_cart(db, uid).items == []
+
+    veg_uid = make_user(db, diet="veg")
+    chicken = find_dish(db, city="Bengaluru", base_name="Chettinad Chicken")
+    with pytest.raises(CommerceError) as exc:
+        cart_svc.add_to_cart(db, veg_uid, chicken.id)
+    assert _codes(exc) == "DIET_VIOLATION"
+
+    jain_uid = make_user(db, diet="jain")
+    with pytest.raises(CommerceError) as exc:
+        cart_svc.add_to_cart(db, jain_uid, "D0001")
+    assert _codes(exc) == "DIET_VIOLATION"
+
+
+def test_egg_dish_blocked_for_vegetarian(db):
+    uid = make_user(db, diet="veg")
+    brownie = find_dish(db, city="Bengaluru", base_name="Chocolate Brownie")
+    with pytest.raises(CommerceError) as exc:
+        cart_svc.add_to_cart(db, uid, brownie.id)
+    assert _codes(exc) == "DIET_VIOLATION"
+
+
+def test_closed_restaurant_and_other_city(db):
+    from app.models import Dish
+
+    uid = make_user(db)
+    # R013 (Bengaluru) has is_open = false in the dataset.
+    closed = db.scalars(select(Dish).where(Dish.restaurant_id == "R013").order_by(Dish.id)).first()
+    with pytest.raises(CommerceError) as exc:
+        cart_svc.add_to_cart(db, uid, closed.id)
+    assert _codes(exc) == "RESTAURANT_CLOSED"
+
+    mumbai = make_user(db, city="Mumbai")
+    with pytest.raises(CommerceError) as exc:
+        cart_svc.add_to_cart(db, mumbai, "D0001")
+    assert _codes(exc) == "DIFFERENT_CITY"
+
+
+def test_one_restaurant_per_cart_and_atomic_replacement(db):
+    uid = make_user(db, budget=5000)
+    cart_svc.add_to_cart(db, uid, "D0001")
+    other = find_dish(db, city="Bengaluru", base_name="Gulab Jamun")
+    with pytest.raises(CommerceError) as exc:
+        cart_svc.add_to_cart(db, uid, other.id)
+    assert _codes(exc) == "CART_HAS_OTHER_RESTAURANT"
+    assert [i.dish_id for i in cart_svc.view_cart(db, uid).items] == ["D0001"]
+
+    result = cart_svc.add_to_cart(db, uid, other.id, replace_cart=True)
+    assert [i.dish_id for i in result.cart.items] == [other.id]
+    assert result.cart.restaurant_id == other.restaurant_id
+
+
+def test_edit_cart_actions(db):
+    uid = make_user(db, budget=5000)
+    cart_svc.add_to_cart(db, uid, "D0001")
+    out = cart_svc.edit_cart(db, uid, "set_quantity", dish_id="D0001", quantity=3)
+    assert out.cart.items[0].quantity == 3
+    # replace within the same restaurant keeps the quantity
+    out = cart_svc.edit_cart(db, uid, "replace", dish_id="D0001", new_dish_id="D0005")
+    assert [(i.dish_id, i.quantity) for i in out.cart.items] == [("D0005", 3)]
+    out = cart_svc.edit_cart(db, uid, "remove", dish_id="D0005")
+    assert out.cart.items == [] and out.cart.restaurant_id is None
+    with pytest.raises(CommerceError) as exc:
+        cart_svc.edit_cart(db, uid, "remove", dish_id="D0005")
+    assert _codes(exc) == "ITEM_NOT_IN_CART"
+    with pytest.raises(CommerceError) as exc:
+        cart_svc.add_to_cart(db, uid, "D0001", quantity=0)
+    assert _codes(exc) == "INVALID_QUANTITY"
+
+
+def test_explicit_spending_limit_is_hard(db):
+    uid = make_user(db, budget=5000)
+    with pytest.raises(CommerceError) as exc:
+        cart_svc.add_to_cart(db, uid, "D0001", max_total=300)  # D0001 costs 343
+    assert _codes(exc) == "SPENDING_LIMIT_EXCEEDED"
+    cart_svc.add_to_cart(db, uid, "D0001", max_total=400)
+    with pytest.raises(CommerceError) as exc:  # limit persists for this order
+        cart_svc.edit_cart(db, uid, "set_quantity", dish_id="D0001", quantity=2)
+    assert _codes(exc) == "SPENDING_LIMIT_EXCEEDED"
+
+
+# --------------------------------------------------------------------------- the full approval journey
+
+
+def test_budget_purchase_and_high_value_approvals_are_separate(db):
+    uid = make_user(db, diet="veg", allergens=["peanut"], budget=500)
+
+    assert cart_svc.add_to_cart(db, uid, "D0001").status == "applied"  # ₹343
+
+    pending = cart_svc.edit_cart(db, uid, "set_quantity", dish_id="D0001", quantity=2)
+    assert pending.status == "pending_approval" and pending.approval.amount == 686
+    assert pending.cart.items[0].quantity == 1  # unchanged until approved
+
+    applied = cart_svc.edit_cart(
+        db, uid, "set_quantity", dish_id="D0001", quantity=2, budget_approval_id=pending.approval.approval_id
+    )
+    assert applied.status == "applied" and applied.cart.total == 686
+    assert applied.cart.budget.approved_override == 686
+
+    pending6 = cart_svc.edit_cart(db, uid, "set_quantity", dish_id="D0001", quantity=6)
+    assert pending6.status == "pending_approval" and pending6.approval.amount == 2058
+    # an approval cannot be reused for a different change
+    with pytest.raises(CommerceError) as exc:
+        cart_svc.edit_cart(
+            db, uid, "set_quantity", dish_id="D0001", quantity=5, budget_approval_id=pending6.approval.approval_id
+        )
+    assert _codes(exc) == "APPROVAL_MISMATCH"
+    applied6 = cart_svc.edit_cart(
+        db, uid, "set_quantity", dish_id="D0001", quantity=6, budget_approval_id=pending6.approval.approval_id
+    )
+    assert applied6.cart.total == 2058
+
+    preview = orders.preview_order(db, uid)
+    assert preview.high_value and preview.total == 2058
+
+    first = orders.place_order(db, uid, preview.confirmation_id)
+    assert first.status == "needs_high_value_confirmation" and first.order is None
+    assert db.scalars(select(Order).where(Order.user_id == uid)).first() is None
+
+    placed = orders.place_order(db, uid, preview.confirmation_id, first.approval.approval_id)
+    assert placed.status == "placed" and placed.order.total == 2058
+    assert placed.order.status == "PLACED"
+    assert cart_svc.view_cart(db, uid).items == []
+
+    again = orders.place_order(db, uid, preview.confirmation_id, first.approval.approval_id)
+    assert again.status == "already_placed" and again.order.order_id == placed.order.order_id
+    assert len(db.scalars(select(Order).where(Order.user_id == uid)).all()) == 1
+
+
+def test_high_value_threshold_is_strictly_above(db, monkeypatch):
+    uid = make_user(db, budget=None)
+    cart_svc.add_to_cart(db, uid, "D0001")
+    monkeypatch.setattr(get_settings(), "high_value_threshold", 343)
+    preview = orders.preview_order(db, uid)
+    assert preview.high_value is False
+    assert orders.place_order(db, uid, preview.confirmation_id).status == "placed"
+
+    uid2 = make_user(db, budget=None)
+    cart_svc.add_to_cart(db, uid2, "D0001")
+    monkeypatch.setattr(get_settings(), "high_value_threshold", 342)
+    preview2 = orders.preview_order(db, uid2)
+    assert preview2.high_value is True
+    assert orders.place_order(db, uid2, preview2.confirmation_id).status == "needs_high_value_confirmation"
+
+
+# --------------------------------------------------------------------------- confirmation binding
+
+
+def test_place_requires_a_real_preview_from_this_user(db):
+    uid = make_user(db)
+    cart_svc.add_to_cart(db, uid, "D0001")
+    with pytest.raises(CommerceError) as exc:
+        orders.place_order(db, uid, "cnf_does_not_exist")
+    assert _codes(exc) == "CONFIRMATION_NOT_FOUND"
+
+    preview = orders.preview_order(db, uid)
+    intruder = make_user(db)
+    with pytest.raises(CommerceError) as exc:
+        orders.place_order(db, intruder, preview.confirmation_id)
+    assert _codes(exc) == "CONFIRMATION_NOT_FOUND"
+
+
+def test_preview_invalidated_by_cart_change_and_expiry(db):
+    uid = make_user(db, budget=5000)
+    cart_svc.add_to_cart(db, uid, "D0001")
+    preview = orders.preview_order(db, uid)
+    cart_svc.edit_cart(db, uid, "set_quantity", dish_id="D0001", quantity=2)
+    with pytest.raises(CommerceError) as exc:
+        orders.place_order(db, uid, preview.confirmation_id)
+    assert _codes(exc) == "CONFIRMATION_INVALIDATED"
+
+    preview2 = orders.preview_order(db, uid)
+    row = db.get(OrderConfirmation, preview2.confirmation_id)
+    row.expires_at = utcnow() - timedelta(seconds=1)
+    db.flush()
+    with pytest.raises(CommerceError) as exc:
+        orders.place_order(db, uid, preview2.confirmation_id)
+    assert _codes(exc) == "CONFIRMATION_EXPIRED"
+
+
+def test_newer_preview_invalidates_older(db):
+    uid = make_user(db)
+    cart_svc.add_to_cart(db, uid, "D0001")
+    old = orders.preview_order(db, uid)
+    new = orders.preview_order(db, uid)
+    with pytest.raises(CommerceError) as exc:
+        orders.place_order(db, uid, old.confirmation_id)
+    assert _codes(exc) == "CONFIRMATION_INVALIDATED"
+    assert orders.place_order(db, uid, new.confirmation_id).status == "placed"
+
+
+def test_profile_change_invalidates_preview(db):
+    from app.auth.service import ProfileData, update_profile
+
+    uid = make_user(db)
+    cart_svc.add_to_cart(db, uid, "D0001")
+    preview = orders.preview_order(db, uid)
+    update_profile(db, uid, ProfileData(city="Bengaluru", diet="veg", allergens=[], default_budget=500,
+                                        address_line="New flat, Indiranagar"))
+    with pytest.raises(CommerceError) as exc:
+        orders.place_order(db, uid, preview.confirmation_id)
+    assert _codes(exc) == "CONFIRMATION_INVALIDATED"
+
+
+# --------------------------------------------------------------------------- tracking and cancellation
+
+
+def test_status_timeline_and_eta(db):
+    uid = make_user(db)
+    cart_svc.add_to_cart(db, uid, "D0001")
+    placed = orders.place_order(db, uid, orders.preview_order(db, uid).confirmation_id).order
+    order = db.get(Order, placed.order_id)
+    assert order.delivered_at - order.placed_at == timedelta(minutes=order.eta_minutes)
+    assert order.eta_minutes == order.max_prep_minutes + order.travel_minutes
+    t0 = order.placed_at
+    assert status_at(order, t0) == "PLACED"
+    assert status_at(order, t0 + timedelta(seconds=61)) == "ACCEPTED"
+    assert status_at(order, t0 + timedelta(minutes=2, seconds=1)) == "PREPARING"
+    assert status_at(order, order.out_for_delivery_at) == "OUT_FOR_DELIVERY"
+    assert status_at(order, order.delivered_at) == "DELIVERED"
+
+
+def test_cancel_only_before_preparing(db):
+    uid = make_user(db)
+    cart_svc.add_to_cart(db, uid, "D0001")
+    first = orders.place_order(db, uid, orders.preview_order(db, uid).confirmation_id).order
+    cancelled = orders.cancel_order(db, uid, first.order_id)
+    assert cancelled.status == "CANCELLED"
+    with pytest.raises(CommerceError) as exc:
+        orders.cancel_order(db, uid, first.order_id)
+    assert _codes(exc) == "ORDER_ALREADY_CANCELLED"
+
+    cart_svc.add_to_cart(db, uid, "D0001")
+    second = orders.place_order(db, uid, orders.preview_order(db, uid).confirmation_id).order
+    row = db.get(Order, second.order_id)
+    row.placed_at -= timedelta(minutes=5)
+    row.accepted_at -= timedelta(minutes=5)
+    row.preparing_at -= timedelta(minutes=5)
+    db.flush()
+    with pytest.raises(CommerceError) as exc:
+        orders.cancel_order(db, uid, second.order_id)
+    assert _codes(exc) == "CANCELLATION_NOT_ALLOWED"
+
+
+def test_orders_are_isolated_per_user(db):
+    owner = make_user(db)
+    cart_svc.add_to_cart(db, owner, "D0001")
+    placed = orders.place_order(db, owner, orders.preview_order(db, owner).confirmation_id).order
+    other = make_user(db)
+    for fn in (orders.track_order, orders.cancel_order):
+        with pytest.raises(CommerceError) as exc:
+            fn(db, other, placed.order_id)
+        assert _codes(exc) == "ORDER_NOT_FOUND"

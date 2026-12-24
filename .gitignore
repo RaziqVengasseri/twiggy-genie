@@ -1,0 +1,40 @@
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+.coverage
+htmlcov/
+
+# Local databases and Postgres cluster
+*.db
+*.db-journal
+*.sqlite3
+.pgdata/
+pg.log
+
+# Node and frontend build output
+node_modules/
+frontend/dist/
+*.tsbuildinfo
+
+# Evaluation output (keep the committed summary, ignore scratch runs)
+backend/evals/results/scratch/
+
+# Editors and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Vercel
+.vercel/
