@@ -400,9 +400,77 @@ def test_a_wish_next_to_a_reaction_stays_a_wish(text, dish, allergens):
     assert set(allergens) <= set(intent.my_allergens) and dish.split()[0] not in intent.my_allergens
 
 
-@pytest.mark.parametrize("text", ["is milk bad for me?", "will the nuts make me sick?", "peanuts don't give me hives"])
+@pytest.mark.parametrize("text", [
+    "is milk bad for me?", "will the nuts make me sick?", "do peanuts give me hives?", "would soy upset my stomach?",
+    "peanuts don't give me hives",
+])
 def test_a_question_or_a_denial_is_not_an_allergy(text):
     assert read(text).allergens == []
+
+
+@pytest.mark.parametrize("text", [
+    "do you know that peanuts give me hives?", "did I tell you that peanuts make me swell?", "why do peanuts make me sick?",
+])
+def test_a_question_can_also_say_that_there_is_an_allergy(text):
+    intent = read(text)
+    assert intent.my_allergens == ["peanut"] and intent.dish_query is None and intent.is_question
+
+
+@pytest.mark.parametrize(("text", "dish"), [
+    ("I'd love something with cottage cheese", "paneer"), ("shrimp curry", "prawn curry"), ("chana please", "chole"),
+    ("a daal makhani", "dal makhani"),
+])
+def test_other_names_of_a_dish(text, dish):
+    intent = read(text)
+    assert intent.dish_query == dish and intent.intent == "order_food" and not intent.needs_model
+
+
+@pytest.mark.parametrize("text", ["steamed rice cakes", "clay oven chicken", "a paneer pizza", "a chickpea curry"])
+def test_a_dish_that_no_menu_has_is_worth_a_model_call(text):
+    """The model may know its usual name. Before, one known word ("rice") was enough to count the whole name as understood."""
+    assert read(text).needs_model
+
+
+@pytest.mark.parametrize(("text", "word", "dish"), [("no lentils", "lentil", "dal"), ("I'm allergic to chickpeas", "chickpea", "chole")])
+def test_an_ingredient_that_menus_do_not_list_is_never_just_a_dish_name(text, word, dish):
+    """Idli and dosa contain lentils too, so avoiding "dal" is not enough: the user must hear that Genie cannot check it."""
+    intent = read(text)
+    assert intent.unchecked == [word] and intent.avoid_dishes == [dish]
+
+
+@pytest.mark.parametrize(("text", "words"), [
+    ("no broccoli", ["broccoli"]), ("no potatoes please", ["potato"]), ("without olives", ["olive"]), ("no olives please", ["olive"]),
+    ("I don't like broccoli", ["broccoli"]),
+    ("hold the ketchup please", ["ketchup"]), ("no olive oil, please", ["olive oil"]), ("nothing with mint or beans", ["mint", "bean"]),
+])
+def test_an_unknown_food_can_be_avoided_too(text, words):
+    """Without this, "no broccoli" was an order for broccoli."""
+    check(text, {"intent": "set_preferences", "unchecked": words, "dish_query": None, "avoid_dishes": []})
+
+
+@pytest.mark.parametrize("text", [
+    "no problem", "no rush", "no thanks", "no worries", "no idea", "no need", "no limit", "I hate waiting", "I don't like it", "no spicy food please",
+    "no cutlery please", "no allergies", "I don't want dinner", "not today", "no hurry at all", "no way", "no more", "without delay",
+])
+def test_no_is_not_always_about_food(text):
+    assert read(text).unchecked == [] and read(text).avoid_dishes == []
+
+
+def test_a_dish_without_something():
+    intent = read("a paneer tikka salad, no olives")
+    assert intent.intent == "order_food" and intent.dish_query == "paneer tikka salad" and intent.unchecked == ["olive"]
+
+
+@pytest.mark.parametrize(("text", "intent", "wants"), [
+    ("show me a dessert to go with it", "browse", {"meal_type": "dessert"}), ("something to go with my dosa", "recommend", {}),
+    ("add something to go with that", "recommend", {}), ("add a dessert that goes with it", "add_item", {"meal_type": "dessert"}),
+])
+def test_to_go_with_it_is_not_a_choice(text, intent, wants):
+    """Without this, "show me something to go with it" added one more of the same dish."""
+    got = read(text)
+    assert got.intent == intent and got.goes_with_cart and got.dish_query is None and got.target_reference is None
+    assert {name: getattr(got, name) for name in wants} == wants
+    assert read("I'll go with that").target_reference == "it" and not read("I'll go with that").goes_with_cart
 
 
 @pytest.mark.parametrize("text", ["last night was great", "same as last time", "first of all, hello", "on second thought", "like last week"])

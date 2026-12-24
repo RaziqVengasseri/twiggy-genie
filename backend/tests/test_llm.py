@@ -11,7 +11,15 @@ import pytest
 from sqlalchemy import select
 
 from app import provider
-from app.agent.intent import INTENT_SCHEMA, extract_with_llm
+from app.agent.intent import (
+    INTENT_SCHEMA,
+    MOST_DISH_NAMES,
+    SYSTEM_PROMPT,
+    Intent,
+    _keep_grounded,
+    extract_with_llm,
+    system_prompt,
+)
 from app.agent.llm import LlmClient
 from app.config import get_settings
 from app.db import session_scope
@@ -120,3 +128,14 @@ async def test_what_the_user_never_wrote_is_dropped(engine):
     intent, _, _ = await extract_with_llm(llm, "get me something crunchy", {}, user_id=None, conversation_id=None)
     assert intent and intent.intent == "browse"  # an invented dish may be shown, never added
     assert (intent.quantity, intent.max_total, intent.allergens, intent.diet, intent.restaurant_name) == (None, None, [], None, None)
+
+
+def test_the_model_sees_the_names_of_the_dishes_but_not_of_a_huge_catalogue():
+    assert "Dishes: Medu Vada, Pani Puri" in system_prompt(["Pani Puri", "Medu Vada"])
+    assert system_prompt([f"Dish {n}" for n in range(MOST_DISH_NAMES + 1)]) == SYSTEM_PROMPT
+
+
+def test_a_described_dish_is_shown_and_never_added():
+    """The user did not write this name, so it stays a guess."""
+    read = _keep_grounded(Intent(intent="order_food", dish_query="Medu Vada", source="llm"), "a savoury lentil doughnut please")
+    assert read.intent == "browse" and read.dish_query == "Medu Vada"

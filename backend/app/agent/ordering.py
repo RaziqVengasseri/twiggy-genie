@@ -85,7 +85,7 @@ class OrderingSteps(Turn):
             return
         self.mention_unused_words(intent)
         self.remember_limits(intent, cart)
-        self.state.order.ask_for(_request(intent))
+        self.state.order.ask_for(_request(intent, self.limits_each_dish(intent, cart)))
         if intent.other_items:
             await self.order_several(intent, cart, preview)
         elif intent.restaurant_name or intent.same_restaurant:
@@ -170,11 +170,15 @@ class OrderingSteps(Turn):
 
     # ------------------------------------------------------------------------- limits
 
+    @staticmethod
+    def limits_each_dish(intent: Intent, cart: dict | None) -> bool:
+        """"under 300" caps this order. "under 300 each" caps a dish, and so does "a dessert under 150" once the cart has food."""
+        return intent.limit_scope == "item" or (intent.limit_scope is None and bool((cart or {}).get("items")))
+
     def remember_limits(self, intent: Intent, cart: dict | None) -> None:
-        """"under 300" caps this order. "add a dessert under 150" to a started cart caps only the dessert."""
+        """Also while looking around: "show me dosas under 300" and then "order the masala dosa" must stay under 300."""
         order = self.state.order
-        about_item = intent.limit_scope == "item" or (cart is not None and intent.limit_scope is None)
-        if intent.max_total and not about_item:
+        if intent.max_total and not self.limits_each_dish(intent, cart):
             order.limit = intent.max_total
         if intent.max_eta_minutes:
             order.max_eta = intent.max_eta_minutes
@@ -777,13 +781,13 @@ class OrderingSteps(Turn):
 # --------------------------------------------------------------------------- helpers
 
 
-def _request(intent: Intent, *, listing: bool = False) -> dict[str, Any]:
-    """The wish to repeat later. For a list ("desserts under 200") the price is part of it, but it caps no order."""
+def _request(intent: Intent, price_per_dish: bool) -> dict[str, Any]:
+    """The wish to repeat later. A price for each dish is part of it; a limit for the order is stored as a limit."""
     kept = ("dish_query", "exact_dish", "cuisine", "meal_type", "spice", "qualities", "size", "quantity")
     wish = {k: getattr(intent, k) for k in kept if getattr(intent, k)}
     if intent.diet == "nonveg":  # every other diet is a rule and is stored as one
         wish["diet"] = "nonveg"
-    return wish | {"max_total": intent.max_total, "limit_scope": "item"} if listing and wish and intent.max_total else wish
+    return wish | {"max_total": intent.max_total, "limit_scope": "item"} if price_per_dish and wish and intent.max_total else wish
 
 
 def _wish_fits(o: dict[str, Any], intent: Intent) -> bool:

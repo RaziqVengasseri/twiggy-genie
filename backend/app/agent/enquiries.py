@@ -50,7 +50,7 @@ class EnquirySteps(CartSteps):
         if intent.topic == "places":
             await self.list_restaurants(intent)
             return
-        self.state.order.ask_for(_request(intent, listing=True) or self.state.order.request)
+        self.remember_wish(intent)
         if intent.restaurant_name or intent.same_restaurant:
             await self.browse_restaurant(intent)
             return
@@ -79,6 +79,16 @@ class EnquirySteps(CartSteps):
                     f"Would you like {'one of these' if len(shown) > 1 else 'it'}?")
         self.offer(shown, intent.quantity, True, lead)
 
+    def remember_wish(self, intent: Intent) -> None:
+        cart = self.state.cart
+        self.remember_limits(intent, cart)
+        self.state.order.ask_for(_request(intent, self.limits_each_dish(intent, cart)) or self.state.order.request)
+
+    def beside_the_cart(self, intent: Intent, options: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """"something to go with it" is not one more of the same."""
+        there = {base_name(line["name"]) for line in (self.state.cart or {}).get("items", [])} if intent.goes_with_cart else set()
+        return [o for o in options if base_name(o["name"]) not in there]
+
     async def browse_restaurant(self, intent: Intent) -> None:
         menu = await self.restaurant_menu(intent, self.state.cart if intent.same_restaurant else None)
         if menu is None:
@@ -88,7 +98,7 @@ class EnquirySteps(CartSteps):
             self.say(f"{restaurant['name']} is closed right now, so it can't take orders.")
             return
         found = self.match_menu(menu, intent, None, 1)
-        options = _different_dishes(_best(found.fits or found.similar, intent))
+        options = _different_dishes(_best(self.beside_the_cart(intent, found.fits or found.similar), intent))
         if options:
             what = intent.dish_query or "dishes that fit you"
             lead = f"{restaurant['name']} ({restaurant['cuisine']}, rated {restaurant['rating']}) has {what}."
@@ -145,13 +155,12 @@ class EnquirySteps(CartSteps):
 
     async def recommend(self, intent: Intent) -> None:
         """Advice with reasons. The user still has to choose."""
-        self.remember_limits(intent, None)
-        self.state.order.ask_for(_request(intent) or self.state.order.request)
+        self.remember_wish(intent)
         if intent.restaurant_name or intent.same_restaurant:
             menu = await self.restaurant_menu(intent, self.state.cart if intent.same_restaurant else None)
             if menu is None:
                 return
-            options = _best(self.match_menu(menu, intent, None, 1).fits) if menu["orderable"] else []
+            options = _best(self.beside_the_cart(intent, self.match_menu(menu, intent, None, 1).fits)) if menu["orderable"] else []
             data, args = {}, {}
         else:
             found, data, args = await self.search(intent, None, 1)

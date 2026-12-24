@@ -17,6 +17,7 @@ from __future__ import annotations
 import difflib
 import json
 import re
+from collections.abc import Sequence
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
@@ -74,6 +75,7 @@ class Intent(BaseModel):
     restaurant_name: str | None = None
     same_restaurant: bool = False
     other_restaurant: bool = False  # "from another restaurant"
+    goes_with_cart: bool = False  # "a dessert to go with it"
     # Limits for this order
     max_total: int | None = Field(default=None, ge=1, le=100_000)
     limit_scope: Literal["item", "order"] | None = None  # "under 150 each" vs "keep the total under 500"
@@ -222,7 +224,7 @@ Describe only what the message says. Do not decide what is allowed, do not guess
 intent, pick one:
 - order_food: wants food ("get me...", or simply names a dish). add_item: adds to the current order
 - change_quantity, remove_item, swap_item: edits an item in the cart. clear_cart: empties it or starts over
-- refine: wants a different suggestion compared with the current one (cheaper, milder, faster, something else)
+- refine: wants something else than the current dish, or complains about it (too hot, too expensive, too slow)
 - checkout: ready to review and order what is in the cart
 - browse: wants to see what is available. recommend: wants advice on what to pick
 - ask_price: asks what something costs. ask_info: any other question about food, a restaurant or the order
@@ -232,8 +234,9 @@ intent, pick one:
 A question is never an order: "do you have dosas" is browse, "what does it cost" is ask_price.
 
 Fields:
-- dish_query: the name of the wanted dish; for swap_item, the NEW dish. A cuisine, a meal, a taste or the word "food" is
-  not a dish: use their own fields. other_items: further dishes
+- dish_query: the wanted dish in the user's words; for swap_item, the NEW dish. If those words describe one of the dishes
+  listed at the end, give that name instead. A cuisine, a meal, a taste or the word "food" is not a dish: use their own fields
+- other_items: further dishes
 - quantity: portions, only if stated ("for two" is 2). cuisine: one of {", ".join(CUISINES)}
 - spice: mild, medium or spicy; less_spicy or more_spicy when compared with something
 - is_vague: true if nothing says what food is wanted. restaurant_name: exactly as written
@@ -250,15 +253,25 @@ Examples (keys left out here are null, false or []):
 "nuts make me ill" -> {{"intent":"set_preferences","allergens":["peanut","tree_nut"],"my_allergens":["peanut","tree_nut"]}}
 "is the upma hot?" -> {{"intent":"ask_info","dish_query":"upma","topic":"spice"}}
 "two pani puris and a kulfi" -> {{"intent":"order_food","dish_query":"pani puri","quantity":2,"other_items":[{{"dish":"kulfi","quantity":1}}]}}
+"one of those crispy lentil crepes" -> {{"intent":"order_food","dish_query":"Masala Dosa","quantity":1}}
 "I'm hungry" -> {{"intent":"order_food","is_vague":true}}
 """
 
 
+MOST_DISH_NAMES = 100  # a bigger catalogue would make every call slow; then the model works with the user's words alone
+
+
+def system_prompt(dish_names: Sequence[str]) -> str:
+    """The names let the model recognise a dish that is only described: "a savoury lentil doughnut" is a Medu Vada."""
+    listed = ", ".join(sorted(dish_names)) if len(dish_names) <= MOST_DISH_NAMES else ""
+    return f"{SYSTEM_PROMPT}\nDishes: {listed}\n" if listed else SYSTEM_PROMPT
+
+
 async def extract_with_llm(
-    llm: LlmClient, text: str, context: dict, *, user_id: str | None, conversation_id: str | None
+    llm: LlmClient, text: str, context: dict, *, user_id: str | None, conversation_id: str | None, dish_names: Sequence[str] = (),
 ) -> tuple[Intent | None, LlmUsage, str | None]:
     result = await llm.complete_json(
-        SYSTEM_PROMPT,
+        system_prompt(dish_names),
         f"Context (only for words like \"it\"):\n{json.dumps(context, ensure_ascii=False)}\n\nMessage:\n{text}",
         purpose="intent", schema=("intent", INTENT_SCHEMA), user_id=user_id, conversation_id=conversation_id,
     )
@@ -303,7 +316,7 @@ def _mentions(name: str, text: str) -> bool:
 
 def _keep_grounded(intent: Intent, text: str) -> Intent:
     """Drop what the user never wrote: a model can copy it from the context or simply guess."""
-    from app.agent.parser import allergens_named, mentioned_numbers, names_a_dish
+    from app.agent.parser import allergens_named, mentioned_numbers, names_a_dish, normalise
 
     low = text.lower().replace("’", "'")
     numbers = mentioned_numbers(low)
@@ -327,8 +340,8 @@ def _keep_grounded(intent: Intent, text: str) -> Intent:
         intent.restaurant_name = None
     if intent.dish_query and not names_a_dish(intent.dish_query):
         intent.dish_query = None  # "chinese food": a search for a dish with this name would find nothing
-    if intent.dish_query and not _mentions(intent.dish_query, low):
-        # "something with cottage cheese" -> paneer is a fair reading, but it is a guess: show dishes, add nothing.
+    if intent.dish_query and not _mentions(intent.dish_query, normalise(text)):
+        # "those steamed rice cakes" -> idli is a fair reading, but it is a guess: show dishes, add nothing.
         if intent.intent in ("order_food", "add_item"):
             intent.intent = "browse"
         elif intent.intent == "swap_item":
@@ -367,7 +380,7 @@ def merge_intents(llm_intent: Intent | None, rules_intent: Intent) -> Intent:
 
     # 2. Details. Only the rules fill these in; the model is not asked for them.
     for name in ("limit_scope", "clear_limit", "unchecked", "avoid_dishes", "relax", "special_requests", "size",
-                 "quantity_change", "too_many", "pick", "other_restaurant", "asked_allergens", "asked_diet",
+                 "quantity_change", "too_many", "pick", "other_restaurant", "goes_with_cart", "asked_allergens", "asked_diet",
                  "recommendation_requested", "unread"):
         setattr(merged, name, getattr(rules, name))
     # Both read these. After a clear command the rules' value wins, otherwise it only fills gaps.

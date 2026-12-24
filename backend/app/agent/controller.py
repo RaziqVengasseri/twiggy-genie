@@ -206,7 +206,8 @@ class Conversationalist(EnquirySteps):
         self.model_read = True
         await self.emit({"type": "status", "text": "Understanding your request"})
         read, usage, error = await extract_with_llm(
-            self.agent.llm, text, self.model_context(), user_id=self.user.user_id, conversation_id=self.conversation_id)
+            self.agent.llm, text, self.model_context(), user_id=self.user.user_id, conversation_id=self.conversation_id,
+            dish_names=vocabulary.dish_names())
         self.llm_usage.add(usage)
         if error:
             await self.emit({"type": "status", "text": "Model unavailable, using the built-in parser"})
@@ -282,6 +283,8 @@ class Conversationalist(EnquirySteps):
         self.remember_tastes(intent)
         if intent.diet == "nonveg" and self.refuse_non_veg():
             return
+        if intent.goes_with_cart and intent.intent in ("browse", "recommend") and (self.state.cart or {}).get("items"):
+            intent = intent.model_copy(update={"same_restaurant": True})  # one cart holds one restaurant
         steps_before = len(self.trace)
         await getattr(self, workflow.step)(intent)
         if workflow.keeps_question:

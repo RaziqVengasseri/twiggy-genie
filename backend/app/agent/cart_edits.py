@@ -477,6 +477,9 @@ class CartSteps(OrderingSteps):
         if intent.max_eta_minutes:
             order.max_eta = intent.max_eta_minutes
         self.confirm_noted(intent)
+        if intent.clear_limit:
+            await self.remove_limit()
+            return
         waiting = self.previous
         proposal = self.proposal(intent)
         if proposal:
@@ -494,9 +497,6 @@ class CartSteps(OrderingSteps):
                            waiting.data.get("replace"))
             else:
                 await self.search_again("None of those fit any more.", buy=False)
-            return
-        if intent.clear_limit:
-            await self.remove_limit(cart)
             return
         if cart:
             await self.recheck_cart(cart, intent)
@@ -543,12 +543,16 @@ class CartSteps(OrderingSteps):
         else:
             await self.browse(Intent(intent="browse", **wish))
 
-    async def remove_limit(self, cart: dict[str, Any] | None) -> None:
-        """"Actually, no limit": the user takes their own limit back. The usual budget still needs approval."""
+    async def remove_limit(self) -> None:
+        """"Actually, no limit": the user takes their own limit back. The usual budget still needs approval.
+
+        Then Genie continues with what the limit had stopped: a change, a dish, or a longer list.
+        """
         had_limit, self.state.order.limit = self.state.order.limit, None
         budget = f" I'll still ask before going above your usual budget of {money(self.user.default_budget)}." if self.user.default_budget else ""
         self.say(f"Okay, no spending limit for this order.{budget}")
-        blocked = self.previous.data if self.previous and self.previous.kind == "clarify" and self.previous.data["slot"] == "limit" else {}
+        cart, waiting = await self.cart_in_progress(), self.previous
+        stopped = waiting.data if waiting and waiting.kind == "clarify" and waiting.data.get("slot") == "limit" else {}
         if cart and had_limit:  # the server keeps the limit too
             line = cart["items"][0]
             outcome = await self.call("edit_cart", {"action": "set_quantity", "dish_id": line["dish_id"],
@@ -556,10 +560,15 @@ class CartSteps(OrderingSteps):
             if not outcome.ok:
                 self.say(friendly_error(outcome, "I couldn't remove the limit from your cart"))
                 return
-            if blocked.get("args"):  # the change that the limit had stopped
-                await self.edit({k: v for k, v in blocked["args"].items() if k != "max_total"}, blocked["done_text"], blocked.get("dish"))
-            else:
-                await self.after_change(outcome.data["cart"], False, None)
+            cart = outcome.data["cart"]
+        if stopped.get("args"):
+            await self.edit({k: v for k, v in stopped["args"].items() if k != "max_total"}, stopped["done_text"], stopped.get("dish"))
+        elif stopped.get("option"):
+            await self.add(stopped["option"], stopped["quantity"], preview=stopped.get("preview", True))
+        elif had_limit and waiting and waiting.kind == "choose_option" and self.state.order.request:
+            await self.search_again(None, buy=False)
+        elif cart and had_limit:
+            await self.after_change(cart, False, None)
         elif not self.keep_waiting():
             self.ask(WHAT_NEXT)
 
