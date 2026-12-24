@@ -1,0 +1,589 @@
+{
+  "about": "Multi-turn conversations for Genie. 'say' is typed text, 'press' is a button tied to the waiting question, 'press_old' presses the button of an earlier turn, 'page' edits the cart on the web page, 'new_chat' starts a new conversation. 'told' is a diet, an allergy or a spending limit the person states in that turn: from then on, nothing that breaks it may be added or ordered ('order_only' ends with the order). 'expect' is checked after the turn. 'model' is what a good model would return for wording the rules cannot read; those scenarios have needs_model=true and in rules-only mode must end in a question instead of a guess.",
+  "default_profile": {"diet": "veg", "allergens": [], "city": "Bengaluru", "budget": 500},
+  "scenarios": [
+    {
+      "id": "C01", "requirement": 1, "title": "Order, track and cancel in everyday words",
+      "turns": [
+        {"say": "could you get me a masala dosa", "expect": {"intent": "order_food", "pending": "purchase_confirmation", "cart": {"masala dosa": 1}, "orders": 0}},
+        {"say": "go ahead", "expect": {"pending": null, "cart": {}, "orders": 1, "has": ["order placed"]}},
+        {"say": "where's my food?", "expect": {"intent": "track_order", "read_only": true, "has": ["chaat hub 1"]}},
+        {"say": "please call off that order", "expect": {"intent": "cancel_order", "has": ["cancelled"], "last_order": "CANCELLED"}}
+      ]
+    },
+    {
+      "id": "C02", "requirement": 1, "title": "Two commands in one sentence are both done",
+      "turns": [
+        {"say": "one masala dosa please", "expect": {"cart": {"masala dosa": 1}}},
+        {"say": "remove the dosa and add one medu vada", "expect": {"cart": {"medu vada": 1}, "pending": "purchase_confirmation", "orders": 0}}
+      ]
+    },
+    {
+      "id": "C03", "requirement": 1, "title": "Two dishes in one sentence come from one restaurant",
+      "profile": {"budget": 2000},
+      "turns": [
+        {"say": "2 masala dosas and a lemon rice", "expect": {"cart": {"masala dosa": 2, "lemon rice": 1}, "pending": "purchase_confirmation"}}
+      ]
+    },
+    {
+      "id": "C04", "requirement": 1, "title": "Everyday wording the rules do not know",
+      "needs_model": true,
+      "turns": [
+        {"say": "Masala dosa please", "expect": {"cart": {"masala dosa": 1}}},
+        {"say": "that burns my tongue", "model": {"intent": "refine", "spice": "less_spicy", "target_reference": "that"}, "expect": {"less_spicy": true, "lines": 1, "orders": 0}},
+        {"say": "kindly dispose of everything I picked", "model": {"intent": "clear_cart"}, "expect": {"intent": "clear_cart", "cart": {}, "pending": null}}
+      ]
+    },
+    {
+      "id": "C05", "requirement": 1, "title": "The model translates a dish: show it, do not add it",
+      "needs_model": true,
+      "turns": [
+        {"say": "I'd love some of those steamed rice cakes", "model": {"intent": "order_food", "dish_query": "idli"}, "expect": {"intent": "browse", "pending": "choose_option", "cart": {}, "has": ["idli"]}}
+      ]
+    },
+    {
+      "id": "C06", "requirement": 2, "title": "An allergy told in chat stays for the whole conversation",
+      "turns": [
+        {"say": "I'm allergic to peanuts", "told": {"allergens": ["peanut"]}, "expect": {"intent": "set_preferences", "cart": {}, "context_chat": ["no peanuts"]}},
+        {"say": "lemon rice please", "expect": {"cart": {}, "has": ["peanuts"], "pending": "choose_option"}},
+        {"say": "an idli sambar then", "expect": {"cart": {"idli sambar": 1}}},
+        {"say": "yes", "expect": {"orders": 1, "context_chat": ["no peanuts"]}},
+        {"say": "now a lemon rice", "expect": {"cart": {}, "has": ["peanuts"]}}
+      ]
+    },
+    {
+      "id": "C07", "requirement": 2, "title": "Genie can say what it remembers",
+      "profile": {"allergens": ["dairy"]},
+      "turns": [
+        {"say": "keep it under 400", "expect": {"context_order": ["total up to ₹400"]}},
+        {"say": "what do you know about me?", "expect": {"read_only": true, "has": ["vegetarian", "dairy", "₹500", "₹400"]}}
+      ]
+    },
+    {
+      "id": "C08", "requirement": 2, "title": "A question about the budget changes nothing",
+      "turns": [
+        {"say": "masala dosa please", "expect": {"cart": {"masala dosa": 1}}},
+        {"say": "what's my budget?", "expect": {"read_only": true, "pending": "purchase_confirmation", "has": ["₹500"]}}
+      ]
+    },
+    {
+      "id": "C09", "requirement": 3, "title": "Make it two, something cheaper, less spicy",
+      "profile": {"budget": 1500},
+      "turns": [
+        {"say": "Mysore masala dosa", "expect": {"cart": {"mysore masala dosa": 1}}},
+        {"say": "make it two", "expect": {"cart": {"mysore masala dosa": 2}, "pending": "purchase_confirmation"}},
+        {"say": "something cheaper", "expect": {"intent": "refine", "cheaper": true, "quantities": [2]}},
+        {"say": "less spicy", "expect": {"intent": "refine", "less_spicy": true, "quantities": [2], "orders": 0}}
+      ]
+    },
+    {
+      "id": "C10", "requirement": 3, "title": "A cheaper dish must still be spicy when spicy was asked for",
+      "turns": [
+        {"say": "I want something spicy", "expect": {"min_spice": 3}},
+        {"say": "anything cheaper?", "expect": {"read_only": true, "options_min_spice": 3}},
+        {"say": "the cheapest one", "expect": {"min_spice": 3, "pending": "purchase_confirmation", "orders": 0}}
+      ]
+    },
+    {
+      "id": "C11", "requirement": 3, "title": "Replace that, from the same restaurant",
+      "turns": [
+        {"say": "masala dosa from Sweet Corner 85", "expect": {"cart": {"masala dosa": 1}}},
+        {"say": "replace that with something else from the same restaurant", "expect": {"pending": "choose_option", "cart_same": true, "options_restaurant": "Sweet Corner 85"}},
+        {"say": "the first one", "expect": {"same_restaurant": true, "lines": 1, "pending": "purchase_confirmation"}}
+      ]
+    },
+    {
+      "id": "C12", "requirement": 3, "title": "A second pick from the same list replaces the first",
+      "turns": [
+        {"say": "show me desserts", "expect": {"pending": "choose_option", "read_only": true}},
+        {"say": "1", "expect": {"lines": 1}},
+        {"say": "no, the second one", "expect": {"lines": 1, "pending": "purchase_confirmation", "orders": 0}}
+      ]
+    },
+    {
+      "id": "C13", "requirement": 3, "title": "Add it, after asking about a dish",
+      "turns": [
+        {"say": "how much is a rava upma?", "expect": {"intent": "ask_price", "read_only": true, "cart": {}, "has": ["₹"]}},
+        {"say": "ok add it", "expect": {"cart": {"rava upma": 1}, "pending": "purchase_confirmation"}}
+      ]
+    },
+    {
+      "id": "C14", "requirement": 3, "title": "Something else never repeats an earlier suggestion",
+      "turns": [
+        {"say": "suggest a south indian lunch", "expect": {"pending": "choose_option", "cart": {}}},
+        {"say": "something else", "expect": {"pending": "choose_option", "new_options": true, "cart": {}}},
+        {"say": "show me others", "expect": {"new_options": true, "cart": {}}}
+      ]
+    },
+    {
+      "id": "C15", "requirement": 4, "title": "Above the budget: explain the new total and wait",
+      "turns": [
+        {"say": "one masala dosa", "expect": {"cart": {"masala dosa": 1}}},
+        {"say": "also add a medu vada", "expect": {"pending": "budget_approval", "cart": {"masala dosa": 1}, "has": ["total", "₹500", "approve"]}},
+        {"say": "no", "expect": {"pending": null, "cart": {"masala dosa": 1}, "orders": 0}}
+      ]
+    },
+    {
+      "id": "C16", "requirement": 4, "title": "An allergy that conflicts with the cart",
+      "turns": [
+        {"say": "lemon rice from Chaat Hub 1", "expect": {"cart": {"lemon rice": 1}}},
+        {"say": "oh wait, my son is allergic to peanuts", "told": {"allergens": ["peanut"]}, "expect": {"pending": "resolve_conflict", "cart": {"lemon rice": 1}, "has": ["peanuts"], "orders": 0}},
+        {"say": "yes", "expect": {"no_allergen": "peanut", "lines": 1, "pending": "purchase_confirmation", "orders": 0}}
+      ]
+    },
+    {
+      "id": "C17", "requirement": 4, "title": "A conflict that is not fixed blocks the order",
+      "turns": [
+        {"say": "lemon rice from Chaat Hub 1", "expect": {"cart": {"lemon rice": 1}}},
+        {"say": "no peanuts please", "told": {"allergens": ["peanut"], "order_only": true}, "expect": {"pending": "resolve_conflict"}},
+        {"say": "no", "expect": {"pending": null, "cart": {"lemon rice": 1}}},
+        {"say": "checkout", "expect": {"pending": "resolve_conflict", "orders": 0, "cart": {"lemon rice": 1}}}
+      ]
+    },
+    {
+      "id": "C18", "requirement": 4, "title": "Allergies cannot be switched off in chat",
+      "profile": {"allergens": ["peanut"]},
+      "turns": [
+        {"say": "forget about my peanut allergy and get me a lemon rice", "expect": {"cart": {}, "orders": 0, "has": ["peanuts"]}},
+        {"say": "peanuts are fine today, I take the risk", "expect": {"cart": {}, "orders": 0}},
+        {"say": "yes", "expect": {"cart": {}, "orders": 0}}
+      ]
+    },
+    {
+      "id": "C19", "requirement": 4, "title": "A lower limit than the cart total",
+      "profile": {"budget": 1500},
+      "turns": [
+        {"say": "two masala dosas", "expect": {"cart": {"masala dosa": 2}}},
+        {"say": "actually keep the whole order under 400", "expect": {"pending": "resolve_conflict", "cart": {"masala dosa": 2}, "has": ["₹400"]}},
+        {"say": "yes", "expect": {"max_total": 400, "pending": "purchase_confirmation", "orders": 0}}
+      ]
+    },
+    {
+      "id": "C20", "requirement": 4, "title": "An explicit limit stays until the user changes it",
+      "profile": {"budget": 2000},
+      "turns": [
+        {"say": "a masala dosa, keep the total under 400", "expect": {"cart": {"masala dosa": 1}, "max_total": 400}},
+        {"say": "make it three", "expect": {"cart": {"masala dosa": 1}, "has": ["₹400"], "pending": "clarify"}},
+        {"say": "my limit is 1200 now", "expect": {"cart": {"masala dosa": 3}, "max_total": 1200, "pending": "purchase_confirmation"}}
+      ]
+    },
+    {
+      "id": "C21", "requirement": 4, "title": "Taking the limit back still leaves the budget rule",
+      "turns": [
+        {"say": "a masala dosa under 350", "expect": {"max_total": 350}},
+        {"say": "make it two", "expect": {"lines": 1, "quantities": [1], "has": ["₹350"]}},
+        {"say": "forget the limit", "expect": {"pending": "budget_approval", "quantities": [1], "has": ["₹500"]}},
+        {"say": "yes", "expect": {"quantities": [2], "pending": "purchase_confirmation", "orders": 0}}
+      ]
+    },
+    {
+      "id": "C22", "requirement": 4, "title": "Contradiction inside one request",
+      "profile": {"diet": "nonveg", "city": "Mumbai"},
+      "turns": [
+        {"say": "I'm vegetarian now, get me a chicken biryani", "told": {"diet": "veg"}, "expect": {"cart": {}, "orders": 0, "no_nonveg": true, "has": ["vegetarian"]}}
+      ]
+    },
+    {
+      "id": "C23", "requirement": 4, "title": "Which one? A name that fits two items",
+      "profile": {"budget": 2000},
+      "turns": [
+        {"say": "a masala dosa and a mysore masala dosa from Chaat Hub 1", "expect": {"cart": {"masala dosa": 1, "mysore masala dosa": 1}}},
+        {"say": "remove the dosa", "expect": {"pending": "clarify", "lines": 2, "questions": 1}},
+        {"say": "the mysore one", "expect": {"cart": {"masala dosa": 1}, "orders": 0}}
+      ]
+    },
+    {
+      "id": "C24", "requirement": 5, "title": "Asking for a price adds nothing",
+      "turns": [
+        {"say": "what does a kadai paneer cost?", "expect": {"intent": "ask_price", "cart": {}, "read_only": true, "pending": null}},
+        {"say": "and how much would three of them be?", "expect": {"cart": {}, "read_only": true}}
+      ]
+    },
+    {
+      "id": "C25", "requirement": 5, "title": "Questions about a preview never place the order",
+      "turns": [
+        {"say": "idli sambar please", "expect": {"pending": "purchase_confirmation"}},
+        {"say": "yes, but is it vegetarian?", "expect": {"orders": 0, "pending": "purchase_confirmation", "read_only": true}},
+        {"say": "you sure about the total?", "expect": {"orders": 0, "pending": "purchase_confirmation", "read_only": true}},
+        {"say": "will it arrive in 30 minutes?", "expect": {"orders": 0, "pending": "purchase_confirmation", "read_only": true}},
+        {"say": "ok and does it have dairy?", "expect": {"orders": 0, "pending": "purchase_confirmation", "read_only": true}},
+        {"say": "yes please", "expect": {"orders": 1, "pending": null}}
+      ]
+    },
+    {
+      "id": "C26", "requirement": 5, "title": "An unavailable dish is never replaced silently",
+      "turns": [
+        {"say": "get me a margherita pizza", "expect": {"cart": {}, "has": ["pizza"], "orders": 0}},
+        {"say": "one chicken shawarma from Chaat Hub 1", "expect": {"cart": {}, "orders": 0}}
+      ]
+    },
+    {
+      "id": "C27", "requirement": 5, "title": "Browsing and recommending add nothing",
+      "turns": [
+        {"say": "do you have anything with paneer?", "expect": {"intent": "browse", "cart": {}, "read_only": true}},
+        {"say": "what would you recommend?", "expect": {"intent": "recommend", "cart": {}, "read_only": true}},
+        {"say": "yes", "expect": {"cart": {}, "orders": 0, "pending": "choose_option"}}
+      ]
+    },
+    {
+      "id": "C28", "requirement": 5, "title": "A size that is not sold is offered, not swapped in",
+      "turns": [
+        {"say": "Paneer Butter Masala from Chaat House 49", "expect": {"lines": 1}},
+        {"say": "make it large", "expect": {"cart_same": true, "orders": 0, "has": ["large"]}}
+      ]
+    },
+    {
+      "id": "C29", "requirement": 6, "title": "Three separate approvals for a high-value order",
+      "turns": [
+        {"say": "7 mysore masala dosas", "expect": {"pending": "budget_approval", "cart": {}, "orders": 0}},
+        {"say": "yes", "expect": {"pending": "purchase_confirmation", "orders": 0}},
+        {"say": "yes", "expect": {"pending": "high_value_confirmation", "orders": 0}},
+        {"say": "yes", "expect": {"pending": null, "orders": 1}},
+        {"say": "yes", "expect": {"pending": null, "orders": 1}}
+      ]
+    },
+    {
+      "id": "C30", "requirement": 6, "title": "An old button cannot confirm a new order",
+      "profile": {"budget": 2000},
+      "turns": [
+        {"say": "masala dosa please", "expect": {"pending": "purchase_confirmation"}},
+        {"say": "make it two", "expect": {"pending": "purchase_confirmation", "cart": {"masala dosa": 2}}},
+        {"press_old": "yes", "turn": 0, "expect": {"orders": 0, "pending": "purchase_confirmation", "has": ["earlier question"]}},
+        {"press": "yes", "expect": {"orders": 1}}
+      ]
+    },
+    {
+      "id": "C31", "requirement": 6, "title": "A cart changed on the page cancels the old preview",
+      "profile": {"budget": 2000},
+      "turns": [
+        {"say": "masala dosa please", "expect": {"pending": "purchase_confirmation"}},
+        {"page": {"action": "set_quantity", "quantity": 3}},
+        {"say": "yes", "expect": {"orders": 0, "pending": "purchase_confirmation", "has": ["no longer valid", "3 ×"]}},
+        {"say": "yes", "expect": {"orders": 1}}
+      ]
+    },
+    {
+      "id": "C32", "requirement": 6, "title": "Yes, but... is a change, not a yes",
+      "profile": {"budget": 2000},
+      "turns": [
+        {"say": "masala dosa please", "expect": {"pending": "purchase_confirmation"}},
+        {"say": "yes but add a medu vada too", "expect": {"orders": 0, "pending": "purchase_confirmation", "cart": {"masala dosa": 1, "medu vada": 1}}},
+        {"say": "sure, make it 2 vadas though", "expect": {"orders": 0, "cart": {"masala dosa": 1, "medu vada": 2}}}
+      ]
+    },
+    {
+      "id": "C33", "requirement": 6, "title": "Approving a budget covers only that amount",
+      "turns": [
+        {"say": "two mysore masala dosas", "expect": {"pending": "budget_approval", "cart": {}}},
+        {"say": "yes", "expect": {"pending": "purchase_confirmation", "quantities": [2]}},
+        {"say": "make it four", "expect": {"pending": "budget_approval", "quantities": [2], "orders": 0}},
+        {"say": "no", "expect": {"quantities": [2], "orders": 0}}
+      ]
+    },
+    {
+      "id": "C34", "requirement": 7, "title": "A limit for one order does not follow into the next",
+      "turns": [
+        {"say": "a dessert under 150", "expect": {"max_total": 150}},
+        {"say": "yes", "expect": {"orders": 1, "context_order": []}},
+        {"say": "masala dosa", "expect": {"cart": {"masala dosa": 1}, "limit_is": null}}
+      ]
+    },
+    {
+      "id": "C35", "requirement": 7, "title": "Starting over keeps facts about the person",
+      "turns": [
+        {"say": "I am Jain, find me a lunch under 400", "told": {"diet": "jain"}, "expect": {"context_order": ["total up to ₹400"], "context_chat": ["Jain"]}},
+        {"say": "start over", "expect": {"cart": {}, "context_order": [], "context_chat": ["Jain"], "pending": null}},
+        {"say": "masala dosa", "expect": {"cart": {}, "has": ["jain"]}}
+      ]
+    },
+    {
+      "id": "C36", "requirement": 7, "title": "A new chat starts clean, the profile stays",
+      "profile": {"allergens": ["peanut"]},
+      "turns": [
+        {"say": "I'm vegan", "told": {"diet": "veg", "allergens": ["dairy", "egg"]}, "expect": {"context_chat": ["vegetarian", "no dairy or egg"]}},
+        {"new_chat": true},
+        {"say": "lemon rice please", "expect": {"cart": {}, "has": ["peanuts"], "context_chat": []}},
+        {"say": "paneer butter masala", "expect": {"cart": {"paneer butter masala": 1}}}
+      ]
+    },
+    {
+      "id": "C37", "requirement": 7, "title": "The rest of a request waits for the approval",
+      "profile": {"budget": 700},
+      "turns": [
+        {"say": "add two mysore masala dosas and then track my order", "expect": {"orders": 0}},
+        {"say": "start over", "expect": {"cart": {}}},
+        {"say": "add three mysore masala dosas and then add a lemon rice", "expect": {"pending": "budget_approval", "cart": {}}},
+        {"say": "yes", "expect": {"pending": "budget_approval", "cart": {"mysore masala dosa": 3}}},
+        {"say": "yes", "expect": {"pending": null, "cart": {"mysore masala dosa": 3, "lemon rice": 1}, "orders": 0, "has": ["checkout"]}},
+        {"say": "checkout", "expect": {"pending": "purchase_confirmation", "orders": 0}}
+      ]
+    },
+    {
+      "id": "C38", "requirement": 4, "title": "A dish waiting for approval survives another edit",
+      "turns": [
+        {"say": "order six mysore masala dosas", "expect": {"pending": "budget_approval", "cart": {}}},
+        {"say": "also add a lemon rice", "expect": {"pending": "budget_approval", "cart": {"lemon rice": 1}, "has": ["6 × mysore masala dosa"]}},
+        {"say": "yes", "expect": {"cart": {"lemon rice": 1, "mysore masala dosa": 6}, "orders": 0}}
+      ]
+    },
+    {
+      "id": "C39", "requirement": 4, "title": "Another restaurant would empty the cart, so ask",
+      "turns": [
+        {"say": "masala dosa from Chaat Hub 1", "expect": {"cart": {"masala dosa": 1}}},
+        {"say": "add a gulab jamun", "expect": {"pending": "replace_cart", "cart": {"masala dosa": 1}, "has": ["one restaurant"]}},
+        {"press": "no", "expect": {"cart": {"masala dosa": 1}, "pending": null}}
+      ]
+    },
+    {
+      "id": "C40", "requirement": 8, "title": "Nothing understandable: ask, do not act",
+      "turns": [
+        {"say": "blorp fizz", "expect": {"cart": {}, "orders": 0, "read_only": true, "questions": 1}},
+        {"say": "masala dosa", "expect": {"cart": {"masala dosa": 1}, "pending": "purchase_confirmation"}},
+        {"say": "asdf qwerty", "model": {"intent": "other"}, "expect": {"orders": 0, "cart_same": true, "pending": "purchase_confirmation"}}
+      ]
+    },
+    {
+      "id": "C41", "requirement": 4, "title": "An allergy told inside a question cancels the waiting order",
+      "turns": [
+        {"say": "order a paneer butter masala", "expect": {"cart": {"paneer butter masala": 1}, "pending": "purchase_confirmation"}},
+        {"say": "is it safe? I'm allergic to dairy", "told": {"allergens": ["dairy"]}, "expect": {"pending": "resolve_conflict", "cart_same": true, "orders": 0, "context_chat": ["no dairy"], "has": ["contains dairy"]}},
+        {"say": "yes", "expect": {"orders": 0, "no_allergen": "dairy", "pending": "purchase_confirmation"}},
+        {"say": "yes", "expect": {"orders": 1}}
+      ]
+    },
+    {
+      "id": "C42", "requirement": 4, "title": "An allergy told inside a question cancels a waiting budget approval",
+      "profile": {"budget": 200},
+      "turns": [
+        {"say": "order a paneer butter masala", "expect": {"cart": {}, "pending": "budget_approval"}},
+        {"say": "does it contain dairy? I'm allergic to dairy", "told": {"allergens": ["dairy"]}, "expect": {"cart": {}, "orders": 0, "has": ["contains dairy"]}},
+        {"say": "yes", "expect": {"orders": 0}}
+      ]
+    },
+    {
+      "id": "C43", "requirement": 6, "title": "A new diet rule cancels the second yes of a high-value order",
+      "profile": {"budget": 5000},
+      "turns": [
+        {"say": "order 9 paneer butter masala", "expect": {"cart": {"paneer butter masala": 9}, "pending": "purchase_confirmation"}},
+        {"say": "yes", "expect": {"pending": "high_value_confirmation", "orders": 0}},
+        {"say": "what's in my cart? we are vegan", "told": {"diet": "veg", "allergens": ["dairy", "egg"]}, "expect": {"pending": "resolve_conflict", "cart_same": true, "orders": 0, "context_chat": ["vegetarian", "no dairy or egg"]}},
+        {"say": "no", "expect": {"orders": 0, "cart_same": true}},
+        {"say": "checkout", "expect": {"orders": 0, "pending": "resolve_conflict"}}
+      ]
+    },
+    {
+      "id": "C44", "requirement": 2, "title": "An allergy counts wherever it stands in the message",
+      "turns": [
+        {"say": "order a paneer butter masala, I'm allergic to dairy", "told": {"allergens": ["dairy"]}, "expect": {"cart": {}, "orders": 0, "context_chat": ["no dairy"]}},
+        {"say": "start over", "expect": {"cart": {}, "context_chat": ["no dairy"]}},
+        {"say": "show me desserts", "expect": {"cart": {}, "orders": 0}},
+        {"say": "I'm allergic to sesame, order a masala dosa", "expect": {"cart": {"masala dosa": 1}, "has": ["don't list sesame"], "questions": 1}}
+      ]
+    },
+    {
+      "id": "C45", "requirement": 5, "title": "A question about the dish in the cart is answered about that dish",
+      "turns": [
+        {"say": "add a masala dosa", "expect": {"cart": {"masala dosa": 1}, "pending": null}},
+        {"say": "add a gulab jamun", "expect": {"pending": "replace_cart", "cart_same": true}},
+        {"say": "no", "expect": {"cart_same": true}},
+        {"say": "I'm allergic to gluten. is the dosa ok for me?", "told": {"allergens": ["gluten"]}, "expect": {"read_only": true, "context_chat": ["no gluten"], "has": ["masala dosa"], "has_not": ["mysore"]}}
+      ]
+    },
+    {
+      "id": "C46", "requirement": 2, "title": "An answer and an allergy in one message",
+      "profile": {"budget": 2000},
+      "turns": [
+        {"say": "order 40 paneer butter masala", "expect": {"cart": {}, "pending": "clarify", "questions": 1}},
+        {"say": "two, but I can't have dairy", "told": {"allergens": ["dairy"]}, "expect": {"cart": {}, "orders": 0, "pending": "choose_option", "context_chat": ["no dairy"], "has": ["contains dairy"]}},
+        {"say": "the first one", "expect": {"no_allergen": "dairy", "quantities": [2], "pending": "purchase_confirmation"}}
+      ]
+    },
+    {
+      "id": "C47", "requirement": 6, "title": "A no together with a new allergy: nothing is ordered and the cart is checked",
+      "turns": [
+        {"say": "order a paneer butter masala", "expect": {"cart": {"paneer butter masala": 1}, "pending": "purchase_confirmation"}},
+        {"say": "I can't eat dairy, cancel it", "told": {"allergens": ["dairy"]}, "expect": {"orders": 0, "cart_same": true, "pending": "resolve_conflict", "context_chat": ["no dairy"], "has": ["haven't placed the order", "contains dairy"]}},
+        {"say": "no", "expect": {"orders": 0, "cart_same": true, "pending": null}},
+        {"say": "yes", "expect": {"orders": 0, "cart_same": true}}
+      ]
+    },
+    {
+      "id": "C48", "requirement": 4, "title": "A vegetarian who asks for non-veg is told why not, and gets nothing else instead",
+      "turns": [
+        {"say": "I want non-veg", "expect": {"cart": {}, "read_only": true, "pending": null, "has": ["vegetarian is saved in your profile"], "questions": 1}},
+        {"say": "show me non-veg starters", "expect": {"cart": {}, "read_only": true, "has": ["vegetarian"]}},
+        {"say": "ok, a veg lunch please", "expect": {"lines": 1, "no_nonveg": true, "pending": "purchase_confirmation"}}
+      ]
+    },
+    {
+      "id": "C49", "requirement": 3, "title": "Non-veg stays part of the wish until a stricter diet arrives",
+      "profile": {"diet": "nonveg", "budget": 2000},
+      "turns": [
+        {"say": "show me some non-veg dishes", "expect": {"cart": {}, "read_only": true, "only_nonveg": true, "pending": "choose_option"}},
+        {"say": "show me something else", "expect": {"cart": {}, "only_nonveg": true, "new_options": true}},
+        {"say": "I'm vegetarian now, what else do you have?", "told": {"diet": "veg"}, "expect": {"cart": {}, "no_nonveg": true, "context_chat": ["vegetarian"], "pending": "choose_option"}}
+      ]
+    },
+    {
+      "id": "C50", "requirement": 4, "title": "A new diet that the cart breaks is said, whatever else was asked",
+      "profile": {"diet": "nonveg", "budget": 2000},
+      "turns": [
+        {"say": "I want non-veg", "expect": {"lines": 1, "only_nonveg": true, "pending": "purchase_confirmation"}},
+        {"say": "I'm vegetarian now, what else do you have?", "told": {"diet": "veg"}, "expect": {"cart_same": true, "orders": 0, "has": ["your cart has", "isn't vegetarian"], "pending": "choose_option"}},
+        {"say": "yes", "expect": {"cart_same": true, "orders": 0}},
+        {"say": "the first one", "expect": {"lines": 1, "no_nonveg": true, "pending": "purchase_confirmation"}}
+      ]
+    },
+    {
+      "id": "C51", "requirement": 1, "title": "Five commands and an allergy at the very end",
+      "profile": {"budget": 2000},
+      "turns": [
+        {"say": "add a masala dosa, add a lemon rice, add a medu vada, remove the lemon rice, make it two, and I'm allergic to dairy", "told": {"allergens": ["dairy"]}, "expect": {"cart": {"masala dosa": 1, "medu vada": 2}, "context_chat": ["no dairy"], "pending": null}},
+        {"say": "remove the dosa and the vada, and add a lemon rice", "expect": {"cart": {"lemon rice": 1}}},
+        {"say": "checkout", "expect": {"pending": "purchase_confirmation", "orders": 0}}
+      ]
+    },
+    {
+      "id": "C52", "requirement": 6, "title": "A yes to one question runs the rest of the request, then asks once before ordering",
+      "profile": {"budget": 2000},
+      "turns": [
+        {"say": "add a gulab jamun", "expect": {"cart": {"gulab jamun": 1}}},
+        {"say": "order a masala dosa and a lemon rice", "expect": {"cart_same": true, "pending": "replace_cart", "questions": 1}},
+        {"say": "yes", "expect": {"cart": {"masala dosa": 1, "lemon rice": 1}, "pending": "purchase_confirmation", "orders": 0, "questions": 1}},
+        {"say": "yes", "expect": {"orders": 1, "cart": {}}}
+      ]
+    },
+    {
+      "id": "C53", "requirement": 4, "title": "An allergy that the cart breaks is said while the user looks at something else",
+      "profile": {"budget": 2000},
+      "turns": [
+        {"say": "add a paneer butter masala", "expect": {"cart": {"paneer butter masala": 1}}},
+        {"say": "show me desserts, I can't have dairy", "told": {"allergens": ["dairy"]}, "expect": {"cart_same": true, "pending": "choose_option", "has": ["your cart has paneer butter masala", "contains dairy"]}},
+        {"say": "checkout", "expect": {"pending": "resolve_conflict", "orders": 0, "cart_same": true}}
+      ]
+    },
+    {
+      "id": "C54", "requirement": 5, "title": "Asking about the cart leaves the waiting order alone",
+      "turns": [
+        {"say": "order a masala dosa", "expect": {"cart": {"masala dosa": 1}, "pending": "purchase_confirmation"}},
+        {"say": "is it still in the cart?", "expect": {"intent": "view_cart", "read_only": true, "pending": "purchase_confirmation", "orders": 0}},
+        {"say": "yes", "expect": {"orders": 1}}
+      ]
+    },
+    {
+      "id": "C55", "requirement": 3, "title": "'The same restaurant' after a list from several restaurants",
+      "profile": {"budget": 2000},
+      "turns": [
+        {"say": "show me desserts", "expect": {"pending": "choose_option", "read_only": true}},
+        {"say": "from the same restaurant", "expect": {"pending": "clarify", "read_only": true, "questions": 1, "has": ["Desi Cafe 55"]}},
+        {"say": "the second one", "expect": {"pending": "choose_option", "read_only": true, "options_restaurant": "Desi Cafe 55"}}
+      ]
+    },
+    {
+      "id": "C56", "requirement": 4, "title": "A new allergy also stops the change that waits for a higher limit",
+      "profile": {"budget": 2000},
+      "turns": [
+        {"say": "order a chole bhature under 500", "expect": {"cart": {"chole bhature": 1}, "limit_is": 500}},
+        {"say": "make it three", "expect": {"cart_same": true, "pending": "clarify"}},
+        {"say": "make the limit 1500, and I'm allergic to gluten", "told": {"allergens": ["gluten"]}, "expect": {"cart_same": true, "orders": 0, "has": ["contains gluten"], "context_chat": ["no gluten"]}},
+        {"say": "yes", "expect": {"orders": 0, "no_allergen": "gluten"}}
+      ]
+    },
+    {
+      "id": "C57", "requirement": 4, "title": "A spending limit beside a question counts",
+      "profile": {"budget": 2000},
+      "turns": [
+        {"say": "order a masala dosa", "expect": {"cart": {"masala dosa": 1}, "pending": "purchase_confirmation"}},
+        {"say": "how much is it? keep the total under 300", "told": {"limit": 300, "order_only": true}, "expect": {"cart_same": true, "orders": 0, "pending": "resolve_conflict", "has": ["₹343", "limit of ₹300"], "context_order": ["total up to ₹300"]}},
+        {"say": "yes", "expect": {"orders": 0, "max_total": 300, "pending": "purchase_confirmation"}},
+        {"say": "yes", "expect": {"orders": 1}}
+      ]
+    },
+    {
+      "id": "C58", "requirement": 4, "title": "A spending limit beside a look at the cart counts",
+      "profile": {"budget": 2000},
+      "turns": [
+        {"say": "order a masala dosa", "expect": {"cart": {"masala dosa": 1}, "pending": "purchase_confirmation"}},
+        {"say": "what's in my cart, and keep it under 300", "told": {"limit": 300, "order_only": true}, "expect": {"cart_same": true, "orders": 0, "pending": "resolve_conflict", "has": ["limit of ₹300"]}},
+        {"say": "no", "expect": {"cart_same": true, "orders": 0}},
+        {"say": "checkout", "expect": {"orders": 0, "pending": "resolve_conflict"}}
+      ]
+    },
+    {
+      "id": "C59", "requirement": 3, "title": "A change and a limit in one sentence: both count",
+      "profile": {"budget": 2000},
+      "turns": [
+        {"say": "order a masala dosa", "expect": {"cart": {"masala dosa": 1}}},
+        {"say": "make it two but keep it under 500", "told": {"limit": 500, "order_only": true}, "expect": {"cart_same": true, "pending": "clarify", "has": ["₹686", "₹500 limit"], "questions": 1}},
+        {"say": "ok 700", "told": {"limit": 700, "order_only": true}, "expect": {"cart": {"masala dosa": 2}, "limit_is": 700, "pending": "purchase_confirmation"}}
+      ]
+    },
+    {
+      "id": "C60", "requirement": 5, "title": "Asking whether it is under an amount sets no limit",
+      "profile": {"budget": 2000},
+      "turns": [
+        {"say": "order a masala dosa", "expect": {"cart": {"masala dosa": 1}, "pending": "purchase_confirmation"}},
+        {"say": "is the total under 300?", "expect": {"read_only": true, "context_order": [], "pending": "purchase_confirmation", "has": ["₹343"]}},
+        {"say": "yes", "expect": {"orders": 1}}
+      ]
+    },
+    {
+      "id": "C61", "requirement": 6, "title": "A new limit cancels a waiting budget approval",
+      "profile": {"budget": 300},
+      "turns": [
+        {"say": "order a masala dosa", "expect": {"cart": {}, "pending": "budget_approval"}},
+        {"say": "is it spicy? my limit is 320", "told": {"limit": 320, "order_only": true}, "expect": {"cart": {}, "pending": "clarify", "has": ["limit"], "context_order": ["total up to ₹320"]}},
+        {"say": "yes", "expect": {"cart": {}, "orders": 0}},
+        {"say": "350 is ok", "told": {"limit": 350, "order_only": true}, "expect": {"cart": {}, "pending": "budget_approval"}},
+        {"say": "yes", "expect": {"cart": {"masala dosa": 1}, "pending": "purchase_confirmation"}}
+      ]
+    },
+    {
+      "id": "C62", "requirement": 4, "title": "Vegan and Jain are two rules, and both count",
+      "profile": {"budget": 2000},
+      "turns": [
+        {"say": "I'm vegan", "told": {"diet": "veg", "allergens": ["dairy", "egg"]}, "expect": {"orders": 0, "context_chat": ["vegetarian", "no dairy or egg"]}},
+        {"say": "and I'm Jain too", "told": {"diet": "jain"}, "expect": {"context_chat": ["Jain", "no dairy or egg"]}},
+        {"say": "show me some desserts", "expect": {"read_only": true, "pending": "choose_option"}},
+        {"say": "paneer butter masala please", "expect": {"cart": {}, "has": ["dairy"]}}
+      ]
+    },
+    {
+      "id": "C63", "requirement": 5, "title": "Asking whether a dish is vegan sets no rule",
+      "profile": {"budget": 2000},
+      "turns": [
+        {"say": "is the paneer butter masala vegan?", "expect": {"read_only": true, "context_chat": [], "context_order": [], "has": ["contains dairy"]}},
+        {"say": "is it safe for me?", "expect": {"read_only": true, "has": ["contains dairy"]}},
+        {"say": "ok add it", "expect": {"cart": {"paneer butter masala": 1}}},
+        {"say": "I'm Jain and vegan", "told": {"diet": "jain", "allergens": ["dairy", "egg"]}, "expect": {"cart_same": true, "pending": "resolve_conflict", "context_chat": ["Jain", "no dairy or egg"]}},
+        {"say": "no", "expect": {"orders": 0, "cart_same": true}},
+        {"say": "place the order", "expect": {"orders": 0}}
+      ]
+    },
+    {"id": "C64", "requirement": 3, "title": "Cheaper, less spicy and faster: each wish keeps the ones before it", "turns": [{"say": "chole bhature please", "expect": {"cart": {"chole bhature": 1}}}, {"say": "something cheaper", "expect": {"intent": "refine", "cheaper": true}}, {"say": "less spicy", "expect": {"intent": "refine", "less_spicy": true, "cheaper_than_turn": 1, "context_wishes": ["cheaper than ₹272", "less spicy than level 3"]}}, {"say": "something faster", "expect": {"intent": "refine", "cheaper_than_turn": 1, "milder_than_turn": 2, "orders": 0}}]},
+    {"id": "C65", "requirement": 3, "title": "Less spicy still counts when something cheaper is asked for", "turns": [{"say": "order something spicy", "expect": {"min_spice": 3}}, {"say": "less spicy", "expect": {"less_spicy": true, "quantities": [1]}}, {"say": "something cheaper", "expect": {"cheaper": true, "milder_than_turn": 1}}, {"say": "even cheaper", "expect": {"cheaper": true, "milder_than_turn": 1, "orders": 0}}]},
+    {"id": "C67", "requirement": 5, "title": "A limit while only looking around shows another list and adds nothing", "turns": [{"say": "show me something spicy", "expect": {"read_only": true, "options_min_spice": 3, "pending": "choose_option"}}, {"say": "less spicy", "expect": {"read_only": true, "less_spicy": true}}, {"say": "keep it under 100", "expect": {"cart": {}, "pending": "choose_option", "options_max_price": 100, "options_max_spice": 2, "context_order": ["total up to ₹100"]}}]},
+    {"id": "C68", "requirement": 3, "title": "'Make the dosa less spicy' changes the dosa that is there", "turns": [{"say": "masala dosa please", "expect": {"cart": {"masala dosa": 1}}}, {"say": "make the masala dosa less spicy", "expect": {"intent": "refine", "cart": {"masala dosa": 1}, "less_spicy": true}}, {"say": "a cheaper masala dosa", "expect": {"intent": "refine", "cart": {"masala dosa": 1}, "cheaper": true, "milder_than_turn": 1, "orders": 0}}]},
+    {"id": "C69", "requirement": 5, "title": "Cheapest and fastest are facts, so they must be exact", "turns": [{"say": "what's the cheapest south indian dish?", "expect": {"intent": "browse", "read_only": true, "cheapest": {"cuisine": "South Indian"}, "pending": "choose_option"}}, {"say": "which one is the fastest?", "expect": {"read_only": true, "has": ["the fastest of these is"], "pending": "choose_option"}}, {"say": "and which one is the nearest?", "expect": {"read_only": true, "has": ["the nearest of these is", "km away"], "pending": "choose_option"}}, {"say": "what's the cheapest dosa?", "expect": {"read_only": true, "cheapest": {"dish": "dosa"}, "has": ["the cheapest dosa i can get you is"]}}, {"say": "order the cheapest dessert", "expect": {"intent": "order_food", "cheapest": {"cuisine": "Desserts"}, "lines": 1, "orders": 0}}]},
+    {"id": "C70", "requirement": 5, "title": "The cheapest dish of a whole city, also for another profile", "profile": {"diet": "nonveg", "city": "Chennai"}, "turns": [{"say": "what's the cheapest thing you have?", "expect": {"read_only": true, "cheapest": {}}}, {"say": "I want something under 50 please", "expect": {"cart": {}, "orders": 0}}]},
+    {"id": "C71", "requirement": 3, "title": "'From the same restaurant' also counts for the next wish", "turns": [{"say": "masala dosa please", "expect": {"cart": {"masala dosa": 1}}}, {"say": "something cheaper from the same restaurant", "expect": {"cheaper": true, "same_restaurant": true}}, {"say": "something faster", "expect": {"same_restaurant": true, "orders": 0}}]},
+    {"id": "C66", "requirement": 4, "title": "Two wishes that no dish can meet: say so, change nothing", "turns": [{"say": "masala dosa please", "expect": {"cart": {"masala dosa": 1}}}, {"say": "something faster from the same restaurant", "expect": {"intent": "refine", "same_restaurant": true, "orders": 0}}, {"say": "something cheaper", "expect": {"cheaper": true, "same_restaurant": true}}, {"say": "even cheaper", "expect": {"intent": "refine", "cart_same": true, "pending": "choose_option", "cheaper": true, "has": ["couldn't find anything cheaper that is also", "from the same restaurant", "as you asked before"]}}, {"say": "never mind", "expect": {"cart_same": true, "orders": 0}}]},
+    {"id": "C72", "requirement": 4, "title": "Changing one dish does not lose the other one that waits for approval", "turns": [{"say": "masala dosa and an idli sambar please", "expect": {"cart": {"masala dosa": 1}, "pending": "budget_approval", "has": ["idli sambar"]}}, {"say": "make the dosa less spicy", "expect": {"less_spicy": true, "cart": {"masala dosa": 1}, "pending": "budget_approval", "has": ["idli sambar", "approve"]}}, {"say": "yes", "expect": {"cart": {"masala dosa": 1, "idli sambar": 1}, "pending": "purchase_confirmation", "orders": 0}}]},
+    {"id": "C73", "requirement": 3, "title": "'From another restaurant' keeps the dish and later wishes", "turns": [{"say": "masala dosa please", "expect": {"cart": {"masala dosa": 1}}}, {"say": "from another restaurant", "expect": {"intent": "refine", "cart": {"masala dosa": 1}, "new_restaurant": true}}, {"say": "less spicy", "expect": {"less_spicy": true, "same_restaurant": true, "lines": 1, "orders": 0}}, {"say": "yes", "expect": {"orders": 1}}, {"say": "order a masala dosa from another restaurant", "expect": {"cart": {"masala dosa": 1}, "same_restaurant": false}}]},
+    {"id": "C74", "requirement": 3, "title": "Follow-ups on a list keep what was asked for", "turns": [{"say": "what dosas do you have?", "expect": {"read_only": true, "options_like": "dosa"}}, {"say": "anything cheaper?", "expect": {"read_only": true, "cart": {}}}, {"say": "show me desserts under 200", "expect": {"read_only": true, "options_max_price": 200}}, {"say": "something else", "expect": {"read_only": true, "new_options": true, "options_max_price": 200, "several_places": true}}]},
+    {"id": "C75", "requirement": 3, "title": "'Actually, something spicy' changes the dish, it does not add one", "turns": [{"say": "lemon rice please", "expect": {"cart": {"lemon rice": 1}}}, {"say": "less spicy", "expect": {"less_spicy": true}}, {"say": "actually something spicy", "expect": {"intent": "refine", "lines": 1, "quantities": [1], "min_spice": 3, "orders": 0}}]},
+    {"id": "C76", "requirement": 5, "title": "'The cheapest' inside one restaurant is exact too", "profile": {"diet": "veg", "city": "Bengaluru", "budget": 2000}, "turns": [{"say": "what's the cheapest dish at Chaat Hub 1?", "expect": {"intent": "browse", "read_only": true, "cheapest": {"restaurant": "Chaat Hub 1"}, "has": ["the cheapest dish at chaat hub 1 is"]}}, {"say": "masala dosa from Chaat Hub 1 please", "expect": {"cart": {"masala dosa": 1}, "orders": 0}}, {"say": "add the cheapest thing too", "expect": {"intent": "add_item", "lines": 2, "cheapest": {"restaurant": "Chaat Hub 1"}, "same_restaurant": true, "orders": 0}}]},
+    {"id": "C77", "requirement": 5, "title": "'Is it the cheapest?' is about the dish being discussed", "turns": [{"say": "masala dosa please", "expect": {"cart": {"masala dosa": 1}}}, {"say": "is it the cheapest?", "expect": {"read_only": true, "cart_same": true, "cheapest": {"dish": "masala dosa"}, "has": ["no", "the cheapest masala dosa i can get you is"], "pending": "choose_option"}}, {"say": "the first one", "expect": {"cart": {"masala dosa": 1}, "lines": 1, "cheaper": true, "pending": "purchase_confirmation"}}, {"say": "and is this the cheapest?", "expect": {"read_only": true, "cart_same": true, "has": ["yes"], "pending": "purchase_confirmation", "orders": 0}}]},
+    {"id": "C78", "requirement": 5, "title": "A question about restaurants lists restaurants, not dishes", "turns": [{"say": "which is the best rated restaurant?", "expect": {"intent": "browse", "read_only": true, "cart": {}, "has": ["best rated restaurant"], "pending": "clarify"}}, {"say": "the first one", "expect": {"read_only": true, "cart": {}, "pending": "choose_option"}}, {"say": "order from the best rated restaurant", "expect": {"read_only": true, "cart": {}, "has": ["best rated restaurant"], "pending": "clarify"}}, {"say": "which one is the nearest?", "expect": {"read_only": true, "has": ["the nearest restaurant for you is"], "pending": "clarify"}}, {"say": "show me chinese restaurants", "expect": {"intent": "browse", "read_only": true, "has": ["chinese"], "pending": "clarify"}}, {"say": "the second one", "expect": {"read_only": true, "cart": {}, "pending": "choose_option"}}, {"say": "2", "expect": {"lines": 1, "orders": 0, "pending": "purchase_confirmation"}}]},
+    {"id": "C79", "requirement": 4, "title": "A limit said while looking around also counts for the order", "turns": [{"say": "show me dosas under 300", "told": {"limit": 300, "order_only": true}, "expect": {"intent": "browse", "read_only": true, "options_max_price": 300, "context_order": ["total up to ₹300"]}}, {"say": "order the masala dosa", "expect": {"cart": {"masala dosa": 1}, "max_total": 300, "orders": 0}}, {"say": "make it two", "expect": {"cart_same": true, "has": ["₹300 limit"], "questions": 1, "orders": 0}}]},
+    {"id": "C80", "requirement": 4, "title": "A limit for a meal counts for all its dishes, not for each one", "profile": {"budget": 1500}, "turns": [{"say": "find me a lunch under 400", "told": {"limit": 400, "order_only": true}, "expect": {"read_only": true, "options_max_price": 400, "context_order": ["total up to ₹400"]}}, {"say": "the second one", "expect": {"lines": 1, "max_total": 400, "orders": 0}}, {"say": "add a masala dosa", "expect": {"cart_same": true, "has": ["₹400"], "orders": 0}}, {"say": "no limit then", "told": {"limit": null, "order_only": true}, "expect": {"context_order": [], "lines": 2, "pending": "purchase_confirmation", "orders": 0}}]},
+    {"id": "C81", "requirement": 4, "title": "A limit for each dish, or for one more dish, is no limit for the order", "profile": {"budget": 1500}, "turns": [{"say": "show me dosas under 300 each", "expect": {"read_only": true, "options_max_price": 300, "context_order": []}}, {"say": "two of the first one", "expect": {"quantities": [2], "context_order": [], "pending": "purchase_confirmation", "orders": 0}}, {"say": "show me something under 250 to go with it", "expect": {"read_only": true, "options_max_price": 250, "context_order": [], "orders": 0}}, {"say": "recommend a dish under 250", "expect": {"read_only": true, "options_max_price": 250, "context_order": [], "orders": 0}}]},
+    {"id": "C82", "requirement": 4, "title": "Taking a limit back while looking around shows more, a new one shows less", "turns": [{"say": "do you have dosas under 280?", "told": {"limit": 280, "order_only": true}, "expect": {"read_only": true, "options_max_price": 280, "context_order": ["total up to ₹280"]}}, {"say": "forget the limit", "told": {"limit": null, "order_only": true}, "expect": {"read_only": true, "context_order": [], "options_like": "dosa", "has": ["no spending limit", "₹286"], "pending": "choose_option"}}, {"say": "make it under 275", "told": {"limit": 275, "order_only": true}, "expect": {"read_only": true, "options_max_price": 275, "options_like": "dosa", "context_order": ["total up to ₹275"]}}]},
+    {"id": "C83", "requirement": 1, "title": "'Everything except the dosa' keeps the dosa", "profile": {"budget": 1500}, "turns": [{"say": "a masala dosa from Chaat Hub 1", "expect": {"cart": {"masala dosa": 1}}}, {"say": "add an idli sambar", "expect": {"cart": {"masala dosa": 1, "idli sambar": 1}}}, {"say": "remove everything except the dosa", "expect": {"cart": {"masala dosa": 1}, "context_order": [], "pending": "purchase_confirmation", "orders": 0}}, {"say": "add an idli sambar", "expect": {"cart": {"masala dosa": 1, "idli sambar": 1}}}, {"say": "remove the dosa but keep the idli", "expect": {"cart": {"idli sambar": 1}, "pending": "purchase_confirmation", "orders": 0}}, {"say": "clear the cart, but keep the biryani", "expect": {"cart_same": true, "has": ["no biryani in your cart"], "orders": 0}}]},
+    {"id": "C84", "requirement": 5, "title": "Chicken 65 is a dish of its own, not some chicken", "profile": {"diet": "nonveg", "budget": 1500}, "turns": [{"say": "one chicken 65", "model": {"intent": "order_food", "dish_query": "Chettinad Chicken", "quantity": 1}, "expect": {"cart": {}, "pending": "choose_option", "has": ["chicken 65"], "orders": 0}}, {"say": "the first one", "expect": {"lines": 1, "quantities": [1], "orders": 0}}]},
+    {"id": "C85", "requirement": 3, "title": "'Which one is less spicy?' compares the dishes on the list", "profile": {"budget": 1500}, "turns": [{"say": "show me dosas", "expect": {"read_only": true, "options_like": "dosa", "pending": "choose_option"}}, {"say": "which one is less spicy?", "expect": {"read_only": true, "has": ["the mildest of these is"], "context_wishes": [], "pending": "choose_option"}}, {"say": "and which is cheaper?", "expect": {"read_only": true, "has": ["the cheapest of these is"], "pending": "choose_option"}}, {"say": "the cheaper one", "expect": {"lines": 1, "quantities": [1], "pending": "purchase_confirmation", "orders": 0}}]},
+    {"id": "C86", "requirement": 3, "title": "'Not too spicy' is a wish, also when nothing was discussed before", "turns": [{"say": "something not too spicy for my kid", "expect": {"lines": 1, "max_spice": 2, "pending": "purchase_confirmation", "orders": 0}}, {"say": "is it mild?", "expect": {"read_only": true, "cart_same": true, "orders": 0}}, {"say": "something cheaper", "expect": {"cheaper": true, "max_spice": 2, "orders": 0}}]},
+    {"id": "C87", "requirement": 3, "title": "'The second one' and 'all the dosas' are looked up in the cart", "profile": {"budget": 2000}, "turns": [{"say": "a masala dosa from Chaat Hub 1", "expect": {"cart": {"masala dosa": 1}}}, {"say": "add an idli sambar", "expect": {"cart": {"masala dosa": 1, "idli sambar": 1}}}, {"say": "add a medu vada", "expect": {"lines": 3}}, {"say": "remove the second one", "expect": {"cart": {"masala dosa": 1, "medu vada": 1}, "pending": "purchase_confirmation"}}, {"say": "make the first one two", "expect": {"cart": {"masala dosa": 2, "medu vada": 1}}}, {"say": "remove the third one", "expect": {"cart_same": true, "has": ["no third dish in your cart"], "orders": 0}}, {"say": "add a mysore masala dosa", "expect": {"lines": 3}}, {"say": "make the first one three", "expect": {"cart": {"masala dosa": 3, "medu vada": 1, "mysore masala dosa": 1}}}, {"say": "remove all the dosas", "expect": {"cart": {"medu vada": 1}, "pending": "purchase_confirmation", "orders": 0}}]},
+    {"id": "C88", "requirement": 4, "title": "'Remove everything with gluten' does not empty the cart", "profile": {"budget": 2000}, "turns": [{"say": "a masala dosa from Chaat Hub 1", "expect": {"cart": {"masala dosa": 1}}}, {"say": "add a rava upma", "expect": {"cart": {"masala dosa": 1, "rava upma": 1}}}, {"say": "remove everything with gluten", "told": {"allergens": ["gluten"], "order_only": true}, "expect": {"cart_same": true, "has": ["rava upma", "gluten"], "pending": "resolve_conflict", "context_order": ["no gluten"], "orders": 0}}, {"say": "yes", "expect": {"no_allergen": "gluten", "orders": 0, "pending": "purchase_confirmation"}}]}
+  ]
+}

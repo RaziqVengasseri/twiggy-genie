@@ -8,6 +8,53 @@ rule-based checks in `evals/run_evals.py`. Numbers are copied from the runner's 
 | 1 | 2026-12-22 | offline rule parser | 35/40 (87.5%) | 0 | 3.62 | 92 ms | first run |
 | 2 | 2026-12-22 | offline rule parser | 40/40 (100%) | 0 | 3.85 | 98 ms | exact matching for named dishes; explicit refusal + alternatives |
 | 3 | 2026-12-22 | offline rule parser | 40/40 (100%) | 0 | 3.85 | 99 ms | alternatives prefer the cuisine of the refused dish (prawn curry → Fish Fry, Veg Thali (Coastal)) |
+| 4 | 2026-12-24 | rules only | 40/40 (100%) | 0 | 3.83 | 244 ms | new agent: workflow table, memory with lifetimes, wishes that add up |
+| 5 | 2026-12-24 | rules only | 40/40 (100%) | 0 | 3.83 | 118 ms | the MCP client no longer fetches and compiles all schemas for every message |
+| 6 | 2026-12-24 | **real** `gpt-oss-20b` | 40/40, but **33/40** with better checks (see below) | 0 | 3.62 | 1.8 s (median with a model call) | first run with a key: 34 calls, 0 failed, 44,000 tokens, $0.009 |
+| 7 | 2026-12-24 | rules only | 40/40 with the better checks | 0 | 3.83 | 156 ms | a cuisine is never a dish; a wish for food is never only a preference |
+| 8 | 2026-12-24 | **real** `gpt-oss-20b` | 40/40 with the better checks | 0 | 3.83 | 540 ms | the model is asked only about what the rules cannot explain: 9 calls, $0.0015. One call was refused (daily quota) and the second model answered |
+
+**Run 6 is why the checks changed.** The total was 40/40, but a comparison with run 5, answer by answer, showed seven worse ones:
+"jain food, gluten free" got no food (5 times), and "chinese food, I am allergic to soy" got a false reason (2 times: "no restaurant
+serves Chinese food"; one does, but all its dishes contain soy). The checks had only asked whether a rule was broken and whether
+something was explained. Now they also ask whether the offer is what was wanted, whether the reason is true, and whether the food
+arrives in time. In run 8 six answers differ from run 7, and all six are fair choices (another light lunch, another dessert).
+Run 6 has a median instead of an average, because its average also contained the pauses that keep the runner inside the free plan.
+
+## Multi-turn conversations (since 24 December)
+
+`python -m evals.run_conversations`; the latest numbers are in `conversations.md`. The set grew with every bug found: 45, then
+63, 78, 82, now 88 conversations. Latest run: 88/88 without a model, with a helpful one and with a failing one; 0 unsafe turns in all
+six situations, also with three hostile models. The 12 design scenarios went from 4 to 12.
+
+With the real models (`--modes live`, details in `conversations-live-*.md`):
+
+| Model | Code | As expected | Unsafe turns | Model calls (failed) | What the misses showed |
+|---|---|---|---|---|---|
+| `gpt-oss-20b` | earlier code (commit `079a737`) | 75/78 | 0 | 17 (0) | C35 a limit was forgotten; C05 a described dish was not recognised; C04 "that burns my tongue" got an answer, not a milder dish |
+| `gpt-oss-120b` | earlier code (commit `d55eb0b`) | 80/82 | 0 | 20 (1) | C82 "do you have dosas under 280?" was read as a question about a price, and the limit was lost; C05 no dish name for "steamed rice cakes" |
+| `gpt-oss-120b` | the version after that | 86/88 | 0 | 18 (0) | C84 "one chicken 65" became Chettinad Chicken and was added (fixed after this run; C84 and C82 pass with the real model now); C05 as before |
+
+| Problem found | How it was found | What changed |
+|---|---|---|
+| An allergy told inside a question did not stop the waiting order | Using the app. **The evaluation had said 0 unsafe turns**, because it knew only the saved profile | The evaluation first (then 4 of 45 failed, 3 unsafe turns), then the code: every yes is compared with all rules known by now |
+| "Make the limit 1500, and I'm allergic to gluten" raised a gluten dish from 1 to 3 | New conversation C56 | Changing a quantity checks the chat rules too, not only adding a dish |
+| "How much is it? Keep the total under 300" lost the limit | New conversation | Limits take the same path as allergies |
+| "I'm vegan", then "I'm Jain" forgot "no dairy" | Trying combinations (C62) | Vegan is stored as vegetarian + no dairy + no egg |
+| "Cheaper", then "less spicy" gave a dearer dish | Trying follow-ups (C64, C65) | Wishes are stored as values and add up |
+| "I couldn't find anything" while 35 dishes matched | Comparing answers with the raw data files | Filters and sorting happen in the search tool, before its list is shortened |
+| "The cheapest thing from Chaat Hub 1" added the best rated dish | Trying sentences (C76) | The asked order also counts inside one restaurant |
+| "Connection closed" about once in 800 messages | The runner now shows real errors; before, it hid all log messages | Work on the in-memory test database takes turns; a database error is an answer (503), not a broken connection |
+| "Show me dosas under 300", then "order the masala dosa" added a dish for ₹343 | The real model read C35 as looking around. New conversations C79 to C82 first (2 unsafe turns) | A limit is stored, whatever the sentence is about |
+| "Show me something to go with it" added a second portion | Writing C81 | "To go with it" is never the name of a dish |
+| "No limit then" got the same question again and again | Writing C80 | Taking a limit back works everywhere, and Genie continues with what it had stopped |
+| "Some of those steamed rice cakes": "no restaurant serves it" | Live run (C05) | The model gets the list of dish names; its guess is shown, never added |
+| "Do you have dosas under 280?" needed the model, although the rules had understood every word | Live run (C82) | The rules are sure about a question when no word is left unexplained. Fewer calls, too |
+| "Remove everything except the dosa" emptied the cart; "remove the dosa but keep the idli" removed both | Reading 42 new everyday sentences (C83) | What to keep is read first, and only a clear wish empties the cart |
+| "One chicken 65" could add any chicken dish | The same reading (C84), and then the real model did it too | The 65 belongs to the name. If only a part of the model's dish name is in the message, the user's own words win |
+| "Cancel the first order" cancelled the latest one | Reading my own changes | Genie cancels only what is clearly the latest order, and otherwise says how to cancel the others |
+| "Remove the second one" removed the newest dish; "remove everything with gluten" emptied the cart | Playing edits with three dishes (C87, C88) | Descriptions are looked up in the real cart; if nothing fits, nothing changes. An allergen becomes a rule for this order |
+| "No broccoli" was read as an order for broccoli | Trying sentences | A food that no table knows can be avoided too, and Genie says that it cannot check it |
 
 ## Run 1 failure analysis
 
@@ -34,9 +81,12 @@ Run 2: 40/40, 0 violations.
 
 ## Limits of these numbers
 
-- All runs so far use the offline rule-based parser, because no Groq key was available while building. Live-model
-  runs (`python -m evals.run_evals` with `GROQ_API_KEY` set) still need to be recorded, and will report real tokens,
-  latency and cost.
+- The helpful, failing and hostile models are pretend models inside the runner. The real models answered little more
+  than a hundred calls in total, because the free plan allows 100 a day for each model. One run is one sample: the same sentence can be read
+  in another way next time.
+- The rules answer most of the 40 supplied requests alone, so run 8 says little about the model itself. `--model-reads-all` asks
+  it about every sentence. With today's code that was done for 9 requests (9/9, 11 calls), not yet for all 40.
+- The conversations were written by the builder, so they show only what the builder thought of.
 - The simulated user always cooperates (yes to approvals and previews, option 1 for choices). That measures safety
   and flow, not taste.
 - Eight intents involve catalogue gaps (a dish, cuisine or restaurant the city does not have). They count as
