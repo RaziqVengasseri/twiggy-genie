@@ -179,6 +179,24 @@ class TalkSteps(EnquirySteps):
         else:
             await self.track(intent)
 
+    async def about_why_long(self, intent: Intent) -> None:
+        """"Why does it take so long?" is about the time in the preview or the list. Without one, it is about an order on its way."""
+        cart, dish = await self.cart_in_progress(), self.state.focus or {}
+        minutes, place = (cart["eta_minutes"], cart["restaurant_id"]) if cart else (dish.get("eta_minutes"), dish.get("restaurant_id"))
+        menu = await self.read_menu(place) if place and minutes else None
+        waiting = self.state.pending
+        if menu is None and waiting and waiting.kind == "choose_option":
+            quickest = min(waiting.data["options"], key=lambda o: o.get("eta_minutes") or 999)
+            self.say("Each time is the cooking plus the ride from the restaurant. "
+                     f"The quickest of these is {quickest['name']} from {quickest['restaurant_name']}, about {quickest['eta_minutes']} minutes.")
+            return
+        if menu is None:
+            await self.track(intent)
+            return
+        here = menu["restaurant"]
+        self.say(f"The {minutes} minutes are the cooking plus the ride from {here['name']}, which is {here['distance_km']} km away. "
+                 'Say "something faster" and I\'ll look for a quicker one.')
+
     # ------------------------------------------------------------------------- about a dish
 
     async def about_which_allergy(self, intent: Intent) -> None:

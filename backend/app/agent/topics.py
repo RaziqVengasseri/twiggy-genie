@@ -141,6 +141,8 @@ TOPICS: dict[str, Topic] = {
         r"\b(?:change|edit|modify|update|add|remove)\b[^.?!]*\b(?:my|the|an?) (?:placed |current |last |existing )?order\b", with_food=True),
     "rider": Topic(
         r"\bwho(?:'s| is| will)? (?:is )?(?:deliver\w*|bring\w*)\b|\bwhere(?:'s| is| are) (?:the|my) (?:driver|rider|delivery \w+)\b|\b(?:driver|rider)(?:'s)? (?:name|number|location|position)\b"),
+    "why_long": Topic(
+        r"^(?!.*\b(?:my order|the order|rider|driver)\b).*\bwhy\b[^.?!]*\b(?:(?:so|that|this) (?:long|slow)|so much time|so many minutes)\b"),
     "status": Topic(
         rf"^\W*(?:order )?status{_ENDS}|\b(?:is|are) {_MY_ORDER} (?:\w+ )?(?:ready|done|here|coming|on (?:the|its) way|cooked|delivered|out|prepared)\b|\bhas (?:it|the (?:rider|driver|food)|my (?:food|order)) (?:left|arrived|started|come)\b|"
         r"\bwhy\b[^.?!]*\b(?:so long|so late|late|delayed|so slow)\b|\b(?:order|food|delivery|it|rider|driver)(?:'s| is) (?:very |so |too |really |running )*(?:late|delayed|slow)\b|"

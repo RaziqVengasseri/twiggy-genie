@@ -981,6 +981,8 @@ def _question_kind(body: str, rest: str, data: dict[str, Any], dish: bool, asked
         return "ask_info", "time"
     if data.get("spice") or re.search(r"\bspic|\bhot\b", body):
         return "ask_info", "spice"
+    if data.get("diet") and not dish and re.search(r"^\W*(?:(?:and|so|ok|okay) )?what(?:'s| is| are| else is) (?:all |the |here )*(?:pure )?(?:veg|jain|egg)", body):
+        return "browse", None  # "what's vegetarian?"
     if data.get("diet") or re.search(r"\bveg\b", body):
         return "ask_info", "diet"
     if _ADDRESS.search(body):

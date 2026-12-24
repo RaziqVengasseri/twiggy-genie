@@ -411,7 +411,13 @@
       ["what do you recommend with it?", {"cart_same": true, "pending": "choose_option", "has": ["My pick is"], "options_restaurant": "Dosa Junction 7"}],
       ["any dosas?", {"cart_same": true, "pending": "choose_option", "has": ["nothing more like that", "One cart holds dishes from one restaurant"], "options_like": "dosa"}],
       ["wait a second", {"cart_same": true, "pending": "purchase_confirmation", "has": ["Take your time"]}],
-      ["no gulab jamun please", {"cart": {}, "has": ["Removed Gulab Jamun"]}]
+      ["no gulab jamun please", {"cart": {}, "has": ["Removed Gulab Jamun"]}],
+      ["why does it take so long?", {"cart_same": true, "pending": "purchase_confirmation", "has": ["the cooking plus the ride from Dosa Junction 7", "km away"]}]
+    ]},
+    {"id": "Q60", "title": "Why so long, and what is vegetarian", "profile": {"diet": "nonveg"}, "setup": ["do you have dosas?"], "each": [
+      ["why does it take that long?", {"cart": {}, "pending": "choose_option", "has": ["cooking plus the ride", "The quickest of these is Masala Dosa (Large) from Sweet Corner 85, about 19 minutes"]}],
+      ["what's vegetarian?", {"cart": {}, "pending": "choose_option", "no_nonveg": true, "has": ["dishes that fit"]}],
+      ["what is Jain here?", {"cart": {}, "pending": "choose_option", "no_nonveg": true, "has": ["dishes that fit"]}]
     ]}
   ]
 }
