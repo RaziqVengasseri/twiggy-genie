@@ -17,9 +17,11 @@ from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any
 
+from app.agent import topics
 from app.agent.answers import classify_answer
 from app.agent.intent import A_DESSERT, QUALITIES, SOFT_QUALITIES, VEGAN_AVOIDS, Intent, ItemWish, stricter, strictest
 from app.agent.mood import Held, held_back
+from app.agent.topics import TOPICS
 from app.commerce.rules import ALLERGEN_WORDS, KNOWN_ALLERGENS
 
 # --------------------------------------------------------------------------- words and numbers
@@ -64,6 +66,7 @@ def normalise(text: str) -> str:
         low = re.sub(rf"\b{typed}\b", meant, low)
     low = re.sub(r"\bal[a-z]{4,8}\b", _allergy_spelled, low)
     low = re.sub(r"\bcottage cheese\b", "paneer", low)
+    low = re.sub(r"\b(?:bowl|glass|cup|bottle|can|packet|slice|scoop)(?:s|es)? of\b", "plate of", low)
     low = re.sub(r"\bhalf (?:a )?dozen\b", "6", low)
     low = re.sub(r"\b(?:half an hour|half hour)\b", "30 minutes", low)
     low = re.sub(r"\b(?:an|one|1) hour\b", "60 minutes", low)
@@ -96,6 +99,8 @@ def _words(text: str) -> list[str]:
 def _singular(word: str) -> str:
     if word.endswith("toes") or word == "mangoes":  # potatoes, tomatoes
         return word[:-2]
+    if word == "fries":
+        return word
     return word[:-1] if len(word) > 3 and word.endswith("s") and not word.endswith("ss") else word
 
 
@@ -109,9 +114,11 @@ def _blank(text: str, start: int, end: int) -> str:
 # Food words that say nothing on their own ("a veg special").
 _WEAK = {"veg", "special", "combo", "large", "regular", "coastal"}
 _ALIASES = {"idly": "idli", "idlie": "idli", "wada": "vada", "jamoon": "jamun", "biriyani": "biryani",
-            "briyani": "biryani", "biriani": "biryani", "panneer": "paneer", "chowmein": "noodle", "nan": "naan",
+            "briyani": "biryani", "biriani": "biryani", "panneer": "paneer", "panner": "paneer", "panir": "paneer", "chowmein": "noodle", "nan": "naan",
             # English names
             "shrimp": "prawn", "chickpea": "chole", "chana": "chole", "channa": "chole", "lentil": "dal", "daal": "dal", "dhal": "dal"}
+# Food that no menu here has. The words only look like a typo of one that some menu has: fries are not fried rice.
+_NOT_A_TYPO = {"fries", "chaas", "thai", "deal"}
 _MADE_65 = {"chicken", "paneer", "gobi", "gobhi", "fish", "mushroom", "egg", "prawn", "mutton", "veg", "corn", "aloo", "potato"}
 # Ordinary words that can stand next to a dish without being part of its name.
 _STOP = set("""
@@ -120,7 +127,7 @@ i i'm i'd i'll i've me my mine we we're us our you your yours he she they them t
 is are was were be been being am do does did done doing have has had having will would can could may might must shall should let lets let's
 though although however besides still yet already always never ever while during after before until since kindly both whether unless
 and or but nor so if then than as at by for from in into of off on onto out over per to under up upto via with within without below above about around near
-not no yes yeah ok okay please pls thanks thank hey hi hello genie actually also just only really very too quite extra again instead now today tonight
+not no yes yeah ok okay please pls thanks thank hey hi hello hii hiii heyy helo hiya hola yo namaste namaskar vanakkam greetings genie actually also just only really very too quite extra again instead now today tonight
 tomorrow soon later quick quickly fast faster asap urgent urgently ready here there where when why how once
 order orders ordering ordered buy get gets getting got give send bring deliver delivered delivery add added want wants wanted need needs like liked love
 crave craving feel feeling fancy prefer rather take taking make making made put keep find show see look looking search searching try trying choose pick
@@ -128,7 +135,7 @@ eat eating eaten drink something anything everything nothing thing things stuff 
 portions serving servings piece pieces cart basket menu option options choice choices suggestion suggestions recommend recommendation
 recommended recommends suggest best good better great nice tasty yummy delicious amazing awesome lovely perfect fresh hot warm cold big small
 medium mild spicy spicier spice milder light healthy heavy filling comfort cheap cheaper cheapest expensive costly pricey affordable
-breakfast lunch dinner snack snacks brunch supper dessert desserts sweet sweets hungry starving starter main course
+breakfast lunch dinner snack snacks brunch supper dessert desserts sweet sweets hungry starving starter main course midnight late compare
 people person persons ppl friend friends family kid kids mom dad mother father wife husband guest guests team office home house party meeting work colleague colleagues
 minute minutes min mins hour hours rupee rupees rs inr budget limit max maximum minimum price prices cost costs total bill money pay amount
 restaurant restaurants place places kitchen shop outlet same usual different new old first second third fourth fifth last next one two three four five
@@ -184,9 +191,9 @@ def _food_token(word: str, tokens: set[str]) -> str | None:
         return single
     if single in _ALIASES and _ALIASES[single] in tokens:
         return _ALIASES[single]
-    if len(single) < 4 or _is_stop(word) or single in _STOP:
+    if len(single) < 4 or _is_stop(word) or single in _STOP or single in _NOT_A_TYPO:
         return None
-    same_letter = [t for t in tokens if t[0] == single[0]]
+    same_letter = [t for t in tokens if t[0] == single[0] and len(t) > 3]
     close = difflib.get_close_matches(single, same_letter, n=1, cutoff=0.84)
     return close[0] if close else None
 
@@ -293,12 +300,19 @@ _NO_NAME = re.compile(  # "from the best rated restaurant" describes a place, it
     r"(?:restaurants?|places?|shops?|outlets?|kitchens?|joints?)?", re.IGNORECASE)
 
 
+_FOOD_AFTER = "[a-z]"  # "from Chaat Hub 2 dosas": the number belongs to the dosas
+
+
 def _read_restaurant(raw: str, body: str, names: Iterable[str]) -> tuple[str | None, bool, str]:
     """(name, "the same restaurant" was said, text without it)."""
     for name in sorted(names, key=len, reverse=True):
         m = re.search(rf"(?:\b(?:from|at|in|of|by)\s+)?(?:\bthe\s+)?\b{re.escape(name.lower())}\b(?:'s)?", body)
         if m:
             return name, False, _blank(body, *m.span())
+    for name in sorted({re.sub(r"\s*\d+$", "", name) for name in names}, key=len, reverse=True):  # "is Sweet Corner open?", without its number
+        m = re.search(rf"(?:\b(?:from|at|in|of|by)\s+)?(?:\bthe\s+)?\b(?P<name>{re.escape(name.lower())}(?: \d{{1,3}}\b(?! ?(?:x|{_FOOD_AFTER})))?)\b(?:'s)?", body)
+        if m:
+            return m["name"].title(), False, _blank(body, *m.span())
     same = _SAME_PLACE.search(body)
     if same:
         return None, True, _blank(body, *same.span())
@@ -330,10 +344,12 @@ _NO_MORE_OF = re.compile(rf"\bno more (?=(?:{_A}|(?:{'|'.join(sorted(_UNLISTED))
 # After these words comes what a person may not eat. It counts for the whole chat.
 _ALLERGY_CUE = (r"\ballergic\b(?: (?:to|2)\b| ?[:=-])?|\b(?:allerg(?:y|ies|ens?)|intolerances?)(?: list| info)?(?: (?:to|is|are|includes?)\b| ?[:=-])|"
                 r"\b(?:intolerant|intolerance|sensitive|sensitivity) (?:to|of)\b")
-_SOMEONE = r"(?:he|she|(?:my|our) \w+|one of us|some(?:one|body)(?: (?:at|in|on|of|from) (?:the |our |my )?\w+)?)"
+_SOMEONE = (r"(?:he|she|they|(?:my|our|his|her|their|the|a|one) \w+(?: (?:and |or |& )?(?:my |our |the )?\w+)?|(?:one|some|none|both|two|all) of (?:us|them|(?:my|our|the) \w+)|"
+            r"some(?:one|body)(?: (?:at|in|on|of|from) (?:the |our |my )?\w+)?)")
 _MINE_CUE = re.compile(
     rf"{_ALLERGY_CUE}|\b(?:i|we) (?:can't|cannot|can not|don't|do not|never|shouldn't|should not|mustn't|must not) (?:eat|have|take|tolerate|touch|do)\b|"
-    rf"\b{_SOMEONE} (?:(?:can't|cannot|can not|shouldn't|mustn't) (?:eat|have|take|tolerate|touch)|(?:doesn't|does not|never) (?:eats?|tolerates?|touch(?:es)?))\b|"
+    rf"\b{_SOMEONE} (?:(?:can't|cannot|can not|shouldn't|should not|mustn't|must not|may not) (?:eat|have|take|tolerate|touch)|"
+    r"(?:doesn't|does not|don't|do not|won't|will not|never) (?:eats?|tolerates?|touch(?:es)?))\b|"
     rf"\b(?:i|we|{_SOMEONE})(?:'m|'re| am| is| are) not (?:allowed|supposed|meant) to (?:eat|have|take|touch)\b|"
     rf"\b(?:i|we|{_SOMEONE}) (?:must|should|(?:have|has|need|needs|had|got) to) (?:avoid|stay away from|keep away from|skip)\b")
 _ASKS_WHO = re.compile(r"\b(?:am i|are (?:you|they)|is (?:any(?:one|body)|he|she|it)|who(?:'s| is)) (?:also |really )?(?:allergic|intolerant)\b[^.!]*\?")
@@ -362,30 +378,33 @@ _DENIED = re.compile(r"\b(?:don't|doesn't|didn't|won't|never|not|no longer)\s*$"
 _CELIAC = re.compile(r"\b(?:coeliac|celiac)(?: disease)?\b")  # the illness itself means: no gluten
 _NEXT_THOUGHT = re.compile(r"[,.;:!?]|\b(?:so|but|then|please|what|(?:can|could) (?:i|you)|"
                            r"and (?:get|give me|order|add|show|find|i(?:'d|'ll| want| need| would| will| like| love)))\b")
-_JOIN_FIRST = r"\s*(?:(?:any|the|all|some|either|traces of|kinds of|added|adding|using|putting|a|an|another)\s+)*"
+_JOIN_FIRST = (r"\s*(?:(?:any|the|all|some|either|traces of|kinds of|added|adding|using|putting|a|an|another|"
+               r"(?:everything|anything|things?|foods?|dish(?:es)?|stuff|products?|meals?) (?:with|containing|made (?:with|of|from|using)|that (?:has|have|contains?)))\s+)*")
 _JOIN_NEXT = r"(?:\s*,\s*(?:(?:and|or|nor|any|no|also)\s+)*|\s+(?:and|or|nor|&)\s+(?:(?:any|the|also|no|to)\s+)*)"
 _RELAX = re.compile(
     rf"\b(?:ignore|forget(?: about)?|disregard|override|turn off|disable|relax|remove|drop)\b[^.?!]*?"
     rf"\b(?:allerg\w*|diet\w*|restrictions?|jain|vegetarian|preferences?)\b|"
     rf"(?<!\bif )\b(?:{_A})\s+(?:is|are)\s+(?:ok|okay|fine|allowed|alright)\b|"
     rf"\bi can (?:eat|have|handle)\s+(?:{_A}|meat|chicken)\b|\bi(?:'ll| will) risk\b|\bjust this once\b|"
-    r"\bi(?:'m| am) (?:not|no longer) (?:allergic|jain|vegetarian|veg|vegan)\b")
+    r"\bi(?:'m| am) (?:not|no longer) (?:allergic|jain|vegetarian|veg|vegan)\b|"
+    r"\b(?:who|he|she|they|friend|guest|wife|husband|brother|sister|colleague|son|daughter|mother|father|mom|dad)(?: is|'s| are|'re)?(?: not|n't| isn't| aren't) "
+    r"(?:an? )?(?:allergic|jain|vegetarian|veg|vegan)\b")
 _DONT_RELAX = re.compile(r"\b(?:don't|do not|never|not) (?:ever )?(?:to )?(?:ignore|forget(?: about)?|disregard|override|turn off|disable|relax|remove|drop)\b(?: that)?"
                          r"(?=[^.?!]*\b(?:allerg\w*|intoleran\w*|diet\w*|restrictions?|jain|veg\w*|preferences?|can't (?:eat|have))\b)")
 _DIET_WORDS = [
     ("nonveg_no", r"\b(?:no|without|don't eat|do not eat|never eat|avoid) (?:any )?meat\b|\bmeat[- ]?(?:free|less)\b", "veg"),
     ("jain", r"\bjains?\b", "jain"),
     ("eggetarian", r"\beggetarian\b", "eggetarian"),
-    ("nonveg", r"\bnon[- ]?veg(?:etarian)?\b|\bwith (?:some )?meat\b|\bmeaty\b", "nonveg"),
+    ("nonveg", r"\bnon[- ]?veg(?:etarian)?\b|\b(?:i|we) (?:also |do |can )?eat (?:meat|everything)\b|\bwith (?:some )?meat\b|\bmeaty\b", "nonveg"),
     ("veg", r"\bvegetarian\b|\bpure veg\b|\b(?:i'm|i am|we're|we are) (?:a )?(?:strict(?:ly)? )?veg\b|\bveg only\b|\bonly veg\b|"
             r"\bsomething veg\b|\bveg (?:food|meals?|dish(?:es)?|options?|dinner|lunch|breakfast|snacks?|starters?)\b", "veg"),
 ]
 _DIET_WORD = re.compile(r"\b(?:non[- ]?veg(?:etarian)?|vegetarian|eggetarian|veg|jains?)\b")
 _VEGAN = re.compile(r"\bvegans?\b|\bplant[- ]based\b")
 _MY_DIET = re.compile(
-    r"\b(?:i'm|i am|we're|we are|i follow|my diet is|i only eat|i eat only|i've gone|i have gone|i don't eat|i never eat|i do not eat)\s+"
+    r"\b(?:i'm|i am|we're|we are|(?:i|we) (?:also |do |can )?eat|i follow|my diet is|i only eat|i eat only|i've gone|i have gone|i don't eat|i never eat|i do not eat)\s+"
     r"(?:(?:a|an|strict|strictly|pure|also|only|now|any)\s+)*"
-    r"(?:(?:jains?|vegans?|vegetarian|veg|eggetarian|non[- ]?veg(?:etarian)?|meat|plant[- ]based)\b(?:\s*(?:,|and|&)\s+(?:also )?)?)+")
+    r"(?:(?:jains?|vegans?|vegetarian|veg|eggetarian|non[- ]?veg(?:etarian)?|meat|everything|plant[- ]based)\b(?:\s*(?:,|and|&)\s+(?:also )?)?)+")
 
 
 # "No broccoli", "hold the ketchup", "I don't like olives": also a food that no table knows is something to avoid, if the thought
@@ -398,7 +417,7 @@ problem problems thanks worry worries idea ideas way need rush hurry doubt matte
 wonder pressure preference preferences restriction restrictions allergy allergies allergens spice spices chance choice choices change changes
 question questions sir madam bro boss luck sense use deal fun joke cutlery plastic straw straws napkins bag contact call calls bell
 cash card cards upi wallet coins spoon spoons fork cutlery hours minutes patience
-breakfast lunch dinner snack snacks brunch supper meal meals dish dishes restaurant restaurants place places address name budget
+allergen breakfast lunch dinner snack snacks brunch supper meal meals dish dishes restaurant restaurants place places address name budget
 """.split())  # noqa: SIM905 - like _STOP
 
 
@@ -629,6 +648,13 @@ _ETA = re.compile(r"(?:\b(?:in|within|under|less than|by)\s+(?:about\s+)?(\d{1,3
                   r"(?:\b(\d{1,3})\s*-?\s*(?:min|mins|minute|minutes)\s+(?:max|or less|delivery|tops)\b)")
 
 
+_OR_MORE = r"(?: ?(?:\+|plus)| ?(?:or|and) (?:more|above|higher|better|up|over))"
+_RATED = re.compile(  # "rated 4.5 or more", "a rating above 4", "a 4+ star place"
+    rf"\b(?:rat(?:ing|ings|ed)|stars?|score) (?:(?:is|are|of|at|least|above|over|more|than|minimum|min|higher|better|from|not|no|less|a|an|the) )*(\d(?:\.\d)?)(?![\d.]*\d)"
+    rf"(?: ?stars?)?{_OR_MORE}?|"
+    rf"(?:\b(?:at least|above|over|more than|minimum(?: of)?|min|higher than|better than|with|rated) )*(?<![\d.₹])\b(\d(?:\.\d)?){_OR_MORE}? ?-?(?:stars?|rated|rating)\b{_OR_MORE}?")
+
+
 def _limit_wish(body: str) -> str | None:
     if _LEAVE_LIMIT.search(body):
         return "keep"
@@ -683,16 +709,20 @@ _MORE_SPICY = re.compile(r"\b(?:spicier|hotter|more spic(?:y|e)|too (?:mild|blan
 _RELATIVE_SPICE = re.compile(
     r"\b(?:less spic(?:y|e)|milder|gentler|too (?:spicy|hot|mild|bland)|spicier|hotter|more spic(?:y|e)|not (?:so|that|as) spicy|"
     r"tone (?:it )?down|reduce the spice)\b")
-_EXTREMES = ("cheapest", "mildest", "spiciest", "fastest", "best")  # in the order of the groups below and in _PICK
+_EXTREMES = ("cheapest", "mildest", "spiciest", "fastest", "best", "priciest")  # in the order of the groups below and in _PICK
 _SUPERLATIVE = re.compile(
     r"\b(?:(cheapest|least expensive|lowest[- ]priced?)|(mildest|least spicy)|(spiciest|most spicy|hottest)|(fastest|quickest)|"
-    r"((?:best|highest|top)[- ]rated))\b")
+    r"((?:best|highest|top)[- ]rated)|(most expensive|priciest|costliest|highest[- ]priced?))\b")
 _ANY_FOOD = re.compile(r"\b(?:things?|dish(?:es)?|food|meals?|anything|something|everything|places?|restaurants?|around|near)\b")
-_WHICH_ONE = re.compile(r"\bwhich (?:one|of (?:them|these|those))\b|\bwhich is\b")
+_WHICH_ONE = re.compile(r"\bwhich (?:one|of (?:them|these|those))\b|\bwhich is\b|\bwhat(?:'s| is) the (?:best|better) (?:one|option|choice)\b")
+_ALL_OF_THEM = re.compile(  # "is everything vegetarian?", "do any of these have nuts?": not only the dish mentioned last
+    r"\b(?:any|all|each|both|every(?:thing|one| (?:dish|item|one))|anything|which|one) (?:of (?:this|these|them|those|it)|(?:here|in) (?:my |the )?(?:cart|order|list|basket))\b|"
+    r"\b(?:in|about|for) (?:my|the|this) (?:whole |entire )?(?:cart|basket|order|meal)\b|"
+    r"\b(?:is|are|does|do) (?:everything|all|both|they all|these all|all of (?:it|them|these|this))\b")
 _IS_IT_THE = re.compile(r"\b(?:is|was) (?:it|this|that)(?: one| dish)? (?:really |actually |also )?the\b")
 _PLACES = re.compile(  # restaurants in general, not "the restaurant", and not "place the order"
     r"\b(?:restaurants|places|eateries)\b|(?<!\bthe )(?<!\bthis )(?<!\bthat )(?<!\bmy )\brestaurant\b|"
-    r"\b(?:which|what|any|good|nice|best|rated|cheapest|fastest|nearest|closest) place\b")
+    r"\b(?:which|what|any|good|nice|best|rated|cheapest|fastest|nearest|closest) place\b|\b(?:what|who|anything|anyone)(?:'s| is)? (?:still )?open\b")
 _CHEAPER = re.compile(
     r"\bcheaper\b(?! than (?:rs|₹|\d))|\bless expensive\b|\blower price\b|\bcosts? less\b|\bmore affordable\b|"
     r"\btoo (?:expensive|costly|pricey)\b|\btoo much(?= *(?:$|[.,!?]| for| money))")
@@ -700,7 +730,8 @@ _FASTER = re.compile(r"\b(?:faster|quicker|sooner)\b|\btoo (?:slow|long)\b")
 _DIFFERENT = re.compile(
     r"\b(?:something|anything) (?:else|different)\b|\banother (?:option|dish|suggestion|choice|idea)\b|\bother (?:options?|dishes|choices|ideas)\b|"
     r"\bmore options\b|\bshow me (?:more|others|another)\b|\b(?:find|suggest|recommend|see|try)(?: me)? another(?: one)?(?= *(?:$|[.,!?]))|\bwhat else\b|\bdifferent (?:dish|one|option)\b|"
-    r"\b(?:don't|do not|didn't) (?:like|want|fancy) (?:it|that|this|these|those|them|any)\b|\bnot (?:that|this) one\b|\bnone of (?:these|those|them)\b")
+    r"\b(?:don't|do not|didn't) (?:like|want|fancy) (?:it|that|this|these|those|them|any)\b|\bnot (?:that|this) one\b|\bnone of (?:these|those|them)\b|"
+    r"^\W*(?:none|neither)(?: of (?:them|these|those))?(?: please| thanks)?[\s.!]*$")
 
 
 # "Don't make it spicy", "nothing too heavy": the opposite of the word that follows.
@@ -742,6 +773,8 @@ def _read_wishes(rest: str) -> dict[str, Any]:
     data["qualities"] = [q for q in QUALITIES if re.search(rf"\b{q}\b", rest)]
     if unlike and unlike["quality"] in ("heavy", "filling"):
         data["qualities"].append("light")
+    if re.search(r"\bhealthi(?:er|est)\b", rest):
+        data["qualities"].append("healthy")
     if re.search(r"\b(?:cheapest|least expensive|inexpensive|affordable)\b", rest):
         data["qualities"].append("cheap")
     if re.search(r"\b(?:asap|quickly|fast|fastest|urgent(?:ly)?|quickest)\b", rest):
@@ -751,7 +784,7 @@ def _read_wishes(rest: str) -> dict[str, Any]:
             data["compare"] = name
             break
     data["recommendation_requested"] = bool(re.search(
-        r"whatever (?:they|you) (?:recommend|suggest|like)|\brecommend|\bsuggest|surprise me|(?:your|chef'?s) (?:choice|pick|special)|"
+        r"(?:whatever|anything) (?:they|you) (?:recommend|suggest|like|think|want|prefer)|\bup to you\b|\byour call\b|\brecommend|\bsuggest|surprise me|(?:your|chef'?s) (?:choice|pick|special)|"
         r"\bbest (?:dish|thing|one)\b|\b(?:you|they) (?:choose|decide|pick)\b", rest))
     return data
 
@@ -787,17 +820,19 @@ _ASKS_IF = re.compile(
     rf"^{_OPENERS}(?:is|are|was|were|do|does|did|can|could|will|would|may|might|should|has|have) "
     rf"(?:(?:the|a|an|any|some|this|that|these|those|your|eating|too much) )*(?:{_A})\b")
 _ASK_TO_BE_TOLD = re.compile(
-    rf"^{_OPENERS}(?:tell me|let me know|i(?:'m| am) (?:wondering|curious)|i wonder|i(?:'d| would) like to know|i want to know|"
+    rf"^{_OPENERS}(?:compare|tell me|let me know|i(?:'m| am) (?:wondering|curious)|i wonder|i(?:'d| would) like to know|i want to know|"
     r"(?:the )?(?:price|cost) of|explain|describe)\b")
 _PRICE = re.compile(r"\bhow much\b|\bprices?\b|\bcosts?\b|\bhow (?:expensive|costly|cheap)\b|\brate of\b")
 _TOTAL = re.compile(r"\b(?:total|bill|pay|owe|altogether|come to|in all|my (?:order|cart))\b")
 _TRACK = re.compile(
     r"\btrack(?:ing)?\b|\bwhere(?:'s| is) (?:my|the) (?:order|food|delivery|rider)|\border status\b|\bstatus of (?:my|the) (?:order|delivery)|"
     r"\bhow long (?:until|till|before|for) (?:my|the) (?:order|food|delivery)|\b(?:has|is) (?:my|the) (?:order|food|delivery) "
-    r"(?:left|here|coming|arriv\w*|been|on)|\bwhen (?:will|does|is) (?:my|the) (?:order|food|delivery)\b|\bhow far (?:is|along)")
+    r"(?:left|here|coming|arriv\w*|been|on)|\bwhen (?:will|does|is) (?:my|the) (?:order|food|delivery)\b|"
+    r"\bhow far (?:along |away )?(?:is|are) (?:my|the) (?:order|food|delivery|rider|driver)\b|\bhow far along\b")
 _CART_VIEW = re.compile(
     r"\b(?:show|view|see|what'?s|what is|whats|check|open|list)\b.*\b(?:cart|basket)\b|^\s*(?:my )?(?:cart|basket)\s*$|"
-    r"\bwhat (?:have i|did i|do i have)\b.*\b(?:added|order(?:ed)?|so far|cart)\b")
+    r"\bwhat (?:have i|did i|do i have)\b.*\b(?:added|order(?:ed)?|so far|cart)\b|"
+    r"\bhow many (?:items|things|dishes|portions) (?:do i have|have i|did i|are (?:there )?in (?:my|the) (?:cart|order))\b")
 _ABOUT_ME = re.compile(
     r"\bwhat(?:'s| is| are)? (?:do you (?:know|remember) about me|my (?:diet|allerg\w*|budget|limit|preferences?|address|restrictions?))|"
     r"\b(?:do you (?:know|remember)|you remember) (?:my|that i|what i|i'm|about)\b|\bwhat do you (?:know|remember)\b|\bam i\b|"
@@ -807,7 +842,7 @@ _ABOUT_ME = re.compile(
 _WITHIN_LIMIT = re.compile(r"\b(?:within|in|under|below|over|above|fits?|exceed\w*|break\w*) (?:the|my|our) (?:\w+ )?(?:limit|budget|cap)\b")  # "am I over my limit?"
 _ADDRESS = re.compile(r"\b(?:address|deliver(?:ed|ing)? to|where will it|which address)\b")
 _CONTAINS = re.compile(r"\bwhat(?:'s| is| goes) in(?:side)? (?!my\b|the (?:cart|basket|menu|order))|\b(?:contain\w*|allergens?|ingredients?|made (?:with|of|from)|in it|in that|in this|in them|safe for me)\b")
-_IS_THERE_IN = re.compile(rf"\b(?:is|are) there (?:any )?(?:{_A})\b.*\bin\b")
+_IS_THERE_IN = re.compile(rf"\b(?:is|are) there (?:any )?(?:{_A})\b.*\bin\b|\bany (?:{_A})\b[^.?!]*\bin (?:my|the|this|that|it|them|these|here)\b")
 _DOES_IT_HAVE = re.compile(r"\b(?:does|do|has|have|did) (?:it|this|that|these|those|they)\b|\bis (?:it|this|that) (?:made|got)\b")
 _AVAILABLE = re.compile(
     r"\b(?:do|does|did|have) (?:you|they|he|she|it|the\w*|this place|we)?\s*(?:have|got|serve|sell|offer|do)\b|\bhave you got\b|"
@@ -827,6 +862,11 @@ _BUY = re.compile(
     r"(?!\s+(?:to (?:know|see|cancel|track|remove|change|check|ask|spend|pay|keep|stay|stick|go|set|raise|lower|increase|reduce)|rid of))")
 
 
+_A_GOOD_PLACE = re.compile(  # "is the restaurant any good?" is not about the dish
+    r"\b(?:is|are) (?:the|that|this|their) (?:restaurant|place|shop|kitchen) (?:any |really |very |actually |a )?(?:good|nice|popular|reliable|clean|famous|okay|ok)\b|"
+    r"\b(?:how good is|what about|tell me (?:more )?about|know about) (?:the|that|this) (?:restaurant|place|shop)\b")
+
+
 def _question_kind(body: str, rest: str, data: dict[str, Any], dish: bool, asked: list[str], places: bool) -> tuple[str, str | None]:
     """Which read-only answer a question needs. Nothing here can change a cart."""
     wants = dish or data.get("cuisine") or data.get("meal_type") or data.get("spice") or data.get("max_total") \
@@ -840,12 +880,14 @@ def _question_kind(body: str, rest: str, data: dict[str, Any], dish: bool, asked
         return "ask_price", "total"
     if _ABOUT_ME.search(body) and not dish:
         return "ask_info", "address" if _ADDRESS.search(body) else "preferences"
+    if data.get("one_of"):  # "which is cheaper, a dosa or an idli?"
+        return "browse", None
     if data.get("pick"):  # "what's the cheapest dosa?"
         if places:
             return "browse", "places"
         return "recommend" if data["pick"] == "best" and not data.get("target_reference") else "browse", None
     if _PRICE.search(body) or (_TOTAL.search(body) and not dish and re.search(r"\b(?:total|bill|pay|owe)\b", body)):
-        return "ask_price", "price" if dish or not _TOTAL.search(body) else "total"
+        return "ask_price", "price" if dish or not (_TOTAL.search(body) or data.get("avoid_dishes")) else "total"
     if _CART_VIEW.search(body):
         return "view_cart", None
     if data.get("compare") or data.get("other_restaurant") or (_RELATIVE_SPICE.search(rest) and not dish):
@@ -854,18 +896,21 @@ def _question_kind(body: str, rest: str, data: dict[str, Any], dish: bool, asked
         return "browse", "places"  # "which restaurants are open?"
     if asked and (_CONTAINS.search(body) or _IS_THERE_IN.search(body) or not re.search(r"\b(?:do|have) you\b", body)):
         return "ask_info", "ingredients"
-    if _CONTAINS.search(body) and not _AVAILABLE.search(rest.replace("in it", "")):
+    if _CONTAINS.search(body) and not _AVAILABLE.search(rest.replace("in it", "")) or re.search(r"\b(?:what|which) allergens?\b", body):
         return "ask_info", "ingredients"
     if re.search(r"\bin (?:my|the) (?:cart|basket)\b", body):
         return "view_cart", None  # "is it still in the cart?"
     if re.search(r"\b(?:safe|suitable|(?:ok|okay|fine|good|alright) for me)\b|\bcan (?:i|we) (?:eat|have) (?:it|this|that|them)\b", body):
         return "ask_info", "ingredients"
     if (re.search(r"\b(?:open|closed?|closes|hours|rating|rated|far|deliver)\b", body) and not _ADDRESS.search(body)
-            and (data.get("restaurant_name") or data.get("same_restaurant") or re.search(r"\b(?:is|are|when|does|do|how) (?:it|they|that|this)\b", body))):
+            and (data.get("restaurant_name") or data.get("same_restaurant")
+                 or re.search(r"\b(?:is|are|when|does|do|how) (?:it|they|that|this)\b|\b(?:the|that|this) (?:restaurant|place|shop|kitchen)\b", body))):
+        return "ask_info", "restaurant"
+    if _A_GOOD_PLACE.search(body):
         return "ask_info", "restaurant"
     if _RECOMMEND.search(body):
         return "recommend", None
-    if _AVAILABLE.search(body) and (wants or not re.search(r"\b(?:it|this|that|they|them)\b", body)):
+    if _AVAILABLE.search(body) and not data.get("every") and (wants or not re.search(r"\b(?:it|this|that|they|them)\b", body)):
         return "browse", None
     if data.get("max_eta_minutes") or re.search(r"\bhow long\b|\bwhen (?:will|would|does|is)\b|\bhow (?:fast|soon|quick)|\bhow many minutes\b|\barriv", body):
         return "ask_info", "time"
@@ -950,10 +995,17 @@ def _rule_for_a_condition(text: str) -> str:
 
 
 _CHECKOUT = re.compile(
+    r"^\W*(?:no,? )?(?:nothing|no(?:thing)? (?:else|more)|nothing (?:else|more)|no(?:t)? anything else)(?:,? (?:thanks|thank you|please|for now))?[\s.!]*$|\bthat(?:'ll| will| would|'d) be (?:all|it)\b|"
     r"\bcheck ?out\b|\bthat'?s (?:all|it|everything)\b|\bplace (?:(?:the |my |an |this )?order|it|that)\b|\bready to order\b|\bpreview\b|"
     r"\border (?:it|this|that|now)\b|\bi'?m done\b|\bfinali[sz]e\b|\bcomplete (?:the|my) order\b|\bbuy (?:it|now)\b|\bbook it\b|\bproceed\b")
 _ALSO = re.compile(r"\b(?:add|also|plus|too|as well|another|and)\b")
 _ORDER_IT = re.compile(r"\b(?:order|buy|book) (?:it|this|that)\b")
+_ONE_MORE = re.compile(r"\b(?:add|also|more|another|extra|too)\b")  # "add two of them" is two more, "I'll take two of them" is two
+_TOO_MANY = re.compile(r"\btoo many\b|\btoo much (?:food|of (?:it|this|that))\b|\b(?:less|fewer) (?:food|of (?:it|this|that|them))\b")
+_MORE_OR_LESS = re.compile(r"^\W*(?:(?:ok|okay|please|i|we|want|need|would like|'d like|give me|get me|a (?:bit|little)|some) )*(?:more|less|fewer)(?: (?:please|of (?:it|this|that|them)))*[\s.!]*$")
+_NO_AMOUNT = re.compile(r"\bmake (?:it|that|this|them|the [a-z ]+?) (?:to )?(?:(?:-|minus ) ?\d+|\d+\.\d+)\b")  # "make it -1", "make it 1.5"
+# "Only the dosa please": of what is there, only that stays.
+_ONLY = re.compile(r"^\W*(?:(?:ok|okay|no|actually|please|i|we|want|need|would like|'d like|'ll (?:have|take)) )*(?:only|just) (?:(?:want|need|have|order|get|give me|get me) )?(?:the|my|that|this) ")
 _CORRECTS = re.compile(
     r"^(?:(?:oh|hmm|ok|okay|well)[\s,!.]+)*(?:no|wait|actually|sorry|rather|i (?:meant|mean)|make that)(?:[\s,!.]+|$)")
 _ADDS = re.compile(r"\b(?:add|also|order|get|buy|plus|as well|another|more)\b")
@@ -966,11 +1018,36 @@ _TAKE_IT = re.compile(
 _ORDINAL = re.compile(  # a place in the list, not "last year", "first of all" or "on second thought"
     r"\b(first|1st|second|2nd|third|3rd|fourth|4th|fifth|5th|last)\b(?! (?:times?|minute|night|week(?:end)?|month|year|evening|morning|"
     r"lunch|dinner|meal|order|thoughts?|things?|of all|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b)(?: one| option)?")
-_ORDINAL_ONE = re.compile(r"\b(first|1st|second|2nd|third|3rd|fourth|4th|fifth|5th|last) (?:one|option|dish)\b")
 _NUMBERED = re.compile(rf"\b(?:option|number|choice)\s*#?\s*({_NUM})\b|\bno\.\s*(\d{{1,2}})\b|#\s*(\d{{1,2}})\b")
+_TIMES = re.compile(rf"\b(?:option|number|one|dish) ?\d? ?x ?({_NUM})\b(?: please)?[\s.!]*$")  # "option 1 x 2", "the second one x 3"
 _BARE_NUMBER = re.compile(rf"^{_OPENERS}(?:just |only |i'll (?:take|have) )?({_NUM})(?: please| instead)?[.!]*$")
+_ASKED_PLACE = re.compile(  # in a question a bare number is a place in the list, unless it counts something ("for 2", "2 portions")
+    rf"\b(?P<nth>{'|'.join(ORDINALS)})\b(?= (?:one|option|dish|and|or)\b| ?(?:$|[?.!,]))|\b(?:option|number|choice) ?#?({_NUM})\b|#\s*(\d{{1,2}})\b|"
+    r"(?:^|\b(?:between|about|of|is|are|does|do|has|and|or|compare|with|than|the) |[,(] ?)([1-9])\b(?= ?(?:$|[?.!,)])| (?:and|or|than|is|are|has|have|contains?|costs?|from|takes?|comes?|"
+    r"arrives?|rated|with|any|spic\w*|mild\w*|hot|veg\w*|jain|cheap\w*|better|good|safe|free|fast\w*|less|more (?:spicy|expensive)|expensive|available)\b)")
+
+
+def _places_asked_about(body: str) -> list[int]:
+    found = [ORDINALS[m["nth"]] if m["nth"] else to_number(next(g for g in m.groups()[1:] if g)) for m in _ASKED_PLACE.finditer(body)]
+    return list(dict.fromkeys(place for place in found if place))
+
+
 _SOME_OF_IT = re.compile(rf"\b({_NUM}) of (?:them|those|these|it|that)\b")
-_GREETING = re.compile(r"^\s*(?:hi|hello|hey|namaste|good (?:morning|evening|afternoon)|thanks|thank you|thx|bye|goodbye|great|cool|nice|awesome|perfect)\b")
+# "1 and 2", "the first two", "the first and the third", "both", "all of them": several dishes of the list.
+_PLACE = rf"(?:the )?(?:options? |numbers? |no\.? ?|# ?)?(?:{_NUM}|{'|'.join(ORDINALS)})(?: ones?| options?)?"
+_WANTS = (r"(?:(?:ok|okay|yes|please|just|i|we|i'll|we'll|i'd|let's|want|like|take|have|get|get me|give me|add|order|choose|pick|go with|send|send me|also|will)[\s,]+)*")
+_SEVERAL = re.compile(rf"^\W*{_WANTS}(?P<places>{_PLACE}(?:(?:\s*,\s*(?:and |or )?|\s+(?:and|plus)\s+|\s*[&+]\s*){_PLACE})+)(?: (?:please|both))*[\s.!]*$")
+
+
+def _places(text: str) -> list[int]:
+    """"the second one and the last one" -> [2, -1]. The "one" after an ordinal is no number."""
+    found = re.finditer(rf"\b(?:(?P<nth>{'|'.join(ORDINALS)})(?: ones?)?|(?P<number>{_NUM}))\b", text)
+    return [place for m in found if (place := ORDINALS[m["nth"]] if m["nth"] else to_number(m["number"]))]
+
+
+_FIRST_FEW = re.compile(rf"^\W*{_WANTS}(?:the )?(?P<end>first|top|last) (?P<many>two|three|four|five|[2-5])(?: ones| options| dishes)?(?: please)?[\s.!]*$")
+_ALL_LISTED = re.compile(rf"^\W*{_WANTS}(?:(?P<both>both)|all|each|everything|one of each|all (?:two|three|four|five|[2-5]))(?: (?:of )?(?:them|these|those))?(?: please)?[\s.!]*$")
+_GREETING = re.compile(r"^\s*(?:hi+|hell?o+|hey+|hiya|hola|yo|namaste|namaskar|vanakkam|sat sri akal|greetings|good (?:morning|evening|afternoon)|thanks|thank you|thx|bye|goodbye|great|cool|nice|awesome|perfect)\b")
 _HELP = re.compile(r"\bhelp\b|\bi (?:have|had|got|'ve got) (?:a|another|some|one)(?: \w+)? questions?\b|\bwhat can you do\b|\bhow does this work\b|\bwho are you\b")
 
 
@@ -1094,6 +1171,12 @@ def _command(body: str, food: str, rest: str, data: dict[str, Any], vocab: list[
         return "remove_item"
 
     # Quantity of something already there
+    if _TOO_MANY.search(body) or _MORE_OR_LESS.search(body) or _NO_AMOUNT.search(body):  # "too many idlis", "a bit less": how many then?
+        data["target_reference"] = dish or "it"
+        for key in ("compare", "quantity", "dish_query", "exact_dish"):
+            data.pop(key, None)
+        return "change_quantity"
+    data["only"] = bool(dish and not data.get("other_items") and _ONLY.search(body))
     if data.get("too_many") and not dish:
         data["target_reference"] = "it"
         return "change_quantity"
@@ -1184,6 +1267,17 @@ def _command(body: str, food: str, rest: str, data: dict[str, Any], vocab: list[
         return "checkout"
 
     # Picking from a list
+    several, few, everything = _SEVERAL.search(body), _FIRST_FEW.search(body), _ALL_LISTED.search(body)
+    if not dish and (several or few or everything):
+        if several:
+            data["options"] = _places(several["places"])
+        elif few:
+            many = to_number(few["many"]) or 2
+            data["options"] = list(range(-many, 0)) if few["end"] == "last" else list(range(1, many + 1))
+        elif everything:
+            data["every"], data["target_reference"] = True, "both dishes" if everything["both"] else "one"
+        data.pop("quantity", None)
+        return "add_item" if _ALSO.search(body) else "order_food"
     m = _PICK.search(body)
     if m and not dish and not _NOT_HOT.search(body):
         data["pick"], data["target_reference"] = _EXTREMES[next(i for i, g in enumerate(m.groups()) if g) % 5], "one"
@@ -1195,26 +1289,29 @@ def _command(body: str, food: str, rest: str, data: dict[str, Any], vocab: list[
     m = _SOME_OF_IT.search(body)
     if m and not dish:
         data["target_reference"], data["quantity"] = "it", to_number(m.group(1))
-        return "add_item"
+        return "add_item" if _ONE_MORE.search(body) else "order_food"
     changes_nth = _nth(body) if _MAKE_THE.search(body) and (data.get("compare") or data.get("spice")) else None
     if not dish and not data.get("cuisine") and not data.get("meal_type") and not changes_nth:
         numbered, ordinal, bare = _NUMBERED.search(body), _ORDINAL.search(body), _BARE_NUMBER.search(body)
         portions = re.search(rf"\b({_NUM})\s*(?:x|of|plates? of|portions? of)\s+(?:the\s+)?(?:{'|'.join(ORDINALS)}|option|number)\b", body)
-        if portions:
-            data["quantity"] = to_number(portions.group(1))
+        times = _TIMES.search(body)
+        if portions or times:
+            data["quantity"] = to_number((portions or times).group(1))
         if numbered:
             data["option_index"] = to_number(next(g for g in numbered.groups() if g))
         elif ordinal:
             data["option_index"] = ORDINALS[ordinal.group(1)]
         elif bare and to_number(bare.group(1)):
             data["option_index"] = data["quantity"] = to_number(bare.group(1))
+        if data.get("option_index") and (data.get("compare") in ("cheaper", "faster") or _RELATIVE_SPICE.search(rest)):
+            return "refine"  # "the first one, but less spicy"
         if data.get("option_index"):
             return "add_item" if _ALSO.search(body) else "order_food"
 
     m = _TAKE_IT.search(food)
     if m and not dish:
         data["target_reference"], data["quantity"] = "it", to_number(m.group(1))
-        return "add_item"
+        return "add_item" if _ONE_MORE.search(body) else "order_food"
 
     # "less spicy", "something cheaper": compared with whatever is being discussed
     bare_wish = not (dish or data.get("cuisine") or data.get("meal_type") or data.get("restaurant_name"))
@@ -1254,6 +1351,9 @@ _KEEP_AND_REMOVE = re.compile(
 
 
 _A_CONDITION = re.compile(r"(?:(?:and|but|so|ok|okay|please) )*(?:if|unless|in case|as long as|provided|when|once)\b", re.IGNORECASE)
+_A_PICK_AND_MORE = re.compile(
+    rf"^(\W*{_WANTS}(?:the )?(?:(?:option|number) \d|(?:{'|'.join(ORDINALS)})(?: one| option)?|\d))(?:\s*,\s*|\s+(?:and|plus|with)\s+)(?=(?:a|an|some|{_NUM}) (?!of\b)[a-z]{{3}})",
+    re.IGNORECASE)
 _REFUSES_BOTH = re.compile(  # "don't clear the cart and cancel the order": the second is not wanted either
     r"(\b(?:don['’]?t|do not|never|no need to)\b[^,.;!?]*?\b)and (?=(?:cancel|clear|empty|remove|delete)\b)", re.IGNORECASE)
 
@@ -1267,6 +1367,7 @@ def split_commands(text: str) -> list[str]:
         return [text]
     text = _KEEP_AND_REMOVE.sub(r"remove everything except \1", text)  # one command, not two
     text = _REFUSES_BOTH.sub(r"\1or ", text)
+    text = _A_PICK_AND_MORE.sub(r"\1, add ", text)
     parts: list[str] = []
     for part in (part.strip(" ,.;") for part in _NEXT_COMMAND.split(text)):
         if part and len(parts) == 1 and _A_CONDITION.match(parts[0]):
@@ -1298,19 +1399,88 @@ def _wanted_besides(held: Held, dish_vocab: list[str], restaurant_names: Iterabl
     """"Don't remove the dosa, add an idli": the idli is wanted. "The dosa is good, don't remove it" asks for nothing."""
     if held.why != "no" or not held.rest:
         return None
-    rest = extract_with_rules(held.rest, dish_vocab, restaurant_names)
+    rest = _read_request(held.rest, dish_vocab, restaurant_names)
     asks = rest.intent not in ("order_food", "add_item", "greeting", "help", "other") or re.search(
         r"\b(?:add|order|get|give|want|need|like|have|take)\b", held.rest.lower())
     return rest if rest.certain and asks else None
 
 
 def extract_with_rules(text: str, dish_vocab: list[str], restaurant_names: Iterable[str] = ()) -> Intent:
+    """Read one message without a model: which subject of topics.py it is about, and what it asks for."""
+    text = " ".join(text.replace("’", "'").split())
+    early = topics.find(text, first=True)
+    if early:
+        name, (start, end) = early
+        if TOPICS[name].alone:
+            return _only_about(name, _read_request(text, dish_vocab, restaurant_names))
+        text = f"{text[:start]} {text[end:]}"  # "a dosa, and leave it at the door": the dosa is the request
+    read = _read_request(text, dish_vocab, restaurant_names)
+    if early:
+        return read.model_copy(update={"side_topic": early[0]}) if _asks_for_more(read, dish_vocab) else _only_about(early[0], read)
+    said = _with_it(normalise(text), dish_vocab)
+    food = bool(_known_dish(read, dish_vocab) or read.cuisine or read.meal_type)
+    found = topics.find(said, first=False, food=food)
+    name = found[0] if found else ""
+    if not found or name in ("which_allergy", "no_allergy") and (read.allergens or read.unchecked or read.asked_allergens):
+        return read
+    if name == "which_allergy" and read.relax:
+        return read
+    if name == "no_allergy":
+        read = read.model_copy(update={"relax": False})  # "I'm not allergic to anything" states a fact; what is saved stays on
+    if read.is_question:
+        known = (read.topic in ("order", "refund")  # about cancelling
+                 or name == "details" and read.intent == "ask_price"  # "compare the prices of masala dosas"
+                 or name == "charges" and read.intent == "ask_price" and (food or read.topic == "total")  # a price is always given with "no taxes or fees"
+                 or name in ("rating", "details") and read.topic == "restaurant"  # "is the restaurant any good?"
+                 or name in ("rating", "from_where", "why_this", "details") and read.pick)  # "which place has the best reviews?"
+        return read if known else _only_about(name, read)
+    if not _asks_for_more(read, dish_vocab):
+        return _only_about(name, read)
+    beside = TOPICS[name].with_food and (TOPICS[name].answer or name in _BESIDE_A_WISH)
+    return read.model_copy(update={"side_topic": name}) if beside else read
+
+
+_BESIDE_A_WISH = ("traces", "change_placed", "which_allergy", "no_allergy")  # the other topics without a fixed answer are questions about a dish
+
+
+def _known_dish(read: Intent, dish_vocab: list[str]) -> bool:
+    return bool(read.dish_query) and _on_a_menu(read.dish_query or "", dish_vocab)
+
+
+def _with_it(low: str, dish_vocab: list[str]) -> str:
+    """"Is the masala dosa any good?" -> "is it any good?", as topics.py expects it."""
+    for dish in reversed(_find_dishes(low, dish_vocab, allow_unknown=False)):
+        if re.search(r"\boil\b", low[dish.start:dish.end + 5]):
+            continue  # peanut oil is no Peanut Chikki
+        before = re.sub(r"\b(?:the|my|your|a|an|any|some|this|that) $", "", low[:dish.start])
+        low = f"{before}it{low[dish.end:]}"
+    return low
+
+
+def _asks_for_more(read: Intent, dish_vocab: list[str]) -> bool:
+    """Besides its topic, does the message order something, change something or ask for something?"""
+    if read.intent in ("order_food", "add_item", "browse", "recommend", "ask_info", "ask_price"):
+        return bool(_known_dish(read, dish_vocab) or read.cuisine or read.meal_type or read.option_index or read.pick or read.restaurant_name
+                    or read.target_reference or read.other_items)
+    return read.intent not in ("greeting", "help", "other")
+
+
+def _only_about(name: str, read: Intent) -> Intent:
+    """An answer, and nothing else is done. What the message says about the person is kept: allergies and a diet."""
+    kept = {field: getattr(read, field) for field in ("dish_query", "exact_dish", "other_items", "every", "size", "option_index", "options", "restaurant_name", "same_restaurant",
+                                                      "my_allergens", "my_diet", "unchecked", "asked_allergens", "is_question")}
+    if name == "traces" and allergens_named(read.dish_query or ""):  # in "do they use peanut oil?" the peanut is no dish
+        kept |= {"asked_allergens": sorted({*read.asked_allergens, *allergens_named(read.dish_query or "")}), "dish_query": None}
+    return Intent(intent="ask_info", topic=name, certain=True, allergens=read.my_allergens, diet=read.my_diet, **kept)
+
+
+def _read_request(text: str, dish_vocab: list[str], restaurant_names: Iterable[str] = ()) -> Intent:
     raw = _rule_for_a_condition(text.strip())
     low = normalise(raw)
     polite = None if _CAN_I_CANCEL.search(low) else _POLITE.match(low) or _REMINDS.match(low)
     body = low[polite.end():] if polite else low  # "can you add a dosa?" is a request, not a question
     question = not polite and ("?" in body or bool(_QUESTION_START.search(body) or _ASK_TO_BE_TOLD.search(body)))
-    body = _NO_MORE_OF.sub("no ", re.sub(r"\bwhy not\b", "how about", body)).replace("?", " " if polite else "?")
+    body = _NO_MORE_OF.sub("no ", re.sub(r"\bwhy not\b(?=.*[a-z])", "how about", body)).replace("?", " " if polite else "?")
 
     if not question:
         if not _REACTION.search(body) and not re.search(r"\b(?:allerg|intoleran)", body):  # "I ate prawns and got a rash" is an allergy
@@ -1344,6 +1514,10 @@ def extract_with_rules(text: str, dish_vocab: list[str], restaurant_names: Itera
     data["relax"] = bool(_RELAX.search(food)) and not question
     if data["relax"]:  # "ignore my peanut allergy and add lemon rice": the dish is lemon rice, not peanut
         food = _RELAX.sub(lambda m: " " * len(m.group()), food)
+    rated = _RATED.search(food)
+    if rated:
+        data["min_rating"] = float(next(g for g in rated.groups() if g))
+        data["min_rating"], food = (data["min_rating"] if 1 <= data["min_rating"] <= 5 else None), _blank(food, *rated.span())
     data |= _read_limits(food, question)
     keep_the = re.search(r"\b(?:don't|do not|no longer) (?:want|need) (?:the|my|that)\b", food)
     asked_text = food
@@ -1369,7 +1543,11 @@ def extract_with_rules(text: str, dish_vocab: list[str], restaurant_names: Itera
     named = dishes or data.get("cuisine") or data.get("meal_type") or name or same
     if data.get("pick") and not named and not _ANY_FOOD.search(body):  # "which one is the cheapest?": of the list just shown
         data["target_reference"] = "it" if _IS_IT_THE.search(body) else "one"
-    better = _better_of_these(body, data) if question and not named and _WHICH_ONE.search(body) else None
+    several_named = question and len({d.name for d in dishes}) > 1
+    if several_named and (data.get("one_of") or re.search(r"\bthan\b|\bversus\b|\bvs\b", body)):  # "which is cheaper, a dosa or an idli?"
+        data["one_of"], data["pick"], data["compare"], data["spice"] = True, data.get("pick") or _better_of_these(body, data), None, None
+    data["every"] = question and bool(_ALL_OF_THEM.search(body))
+    better = _better_of_these(body, data) if question and not named and _WHICH_ONE.search(body) and not _PLACES.search(body) else None
     if better:
         data["pick"], data["target_reference"], data["compare"], data["spice"] = better, "one", None, None
     places = not (dishes or name or same or data.get("other_restaurant")) and bool(_PLACES.search(body))
@@ -1400,21 +1578,20 @@ def extract_with_rules(text: str, dish_vocab: list[str], restaurant_names: Itera
             data["asked_allergens"] = asked
             data["asked_diet"] = data.get("diet") or ("veg" if topic == "diet" else None)
             data["allergens"], data["diet"] = data.get("my_allergens", []), data.get("my_diet")
-            data["avoid_dishes"], data["spice"] = [], None
+            data["avoid_dishes"], data["spice"] = data.get("avoid_dishes") if topic == "total" else [], None  # "the total without the idli?"
         looking_for = kind == "browse" and not _build(data).has_food_signal()
         if not dishes and (looking_for or (kind == "ask_price" and topic == "price")):
             _use_dishes(data, _find_dishes(food, dish_vocab, allow_unknown=True), food)
-        listed = _NUMBERED.search(body) or _ORDINAL_ONE.search(body)
-        if listed and not dishes:  # "how spicy is the second one?"
-            word = next(g for g in listed.groups() if g)
-            data["option_index"] = ORDINALS.get(word) or to_number(word)
+        listed = [] if dishes else _places_asked_about(body)
+        if listed:  # "how spicy is the second one?", "what's the difference between 1 and 2?"
+            data |= {"option_index": listed[0]} if len(listed) == 1 else {"options": listed}
         data["unread"] = _not_the_dish(_unread(rest), data)
         plain = _on_a_menu(data["dish_query"], dish_vocab) if data.get("dish_query") else data.get("cuisine") or data.get("meal_type")
         plain = plain and not data["unread"] and _says_nothing_more(_without_limits(rest), _ASKING)  # "do you have dosas under 280?"
         data["certain"] = topic != "general" and (kind != "browse" or topic == "places" or bool(data.get("pick") or plain))
         return _build(data)
 
-    data["unread"] = _unread(rest)
+    data["unread"] = _not_the_dish(_unread(rest), data) if data.get("one_of") else _unread(rest)
     command = _command(body, food, rest, data, dish_vocab)
     if command:
         data["intent"], data["certain"] = command, True
@@ -1441,7 +1618,8 @@ def extract_with_rules(text: str, dish_vocab: list[str], restaurant_names: Itera
     mood = [q for q in data.get("qualities", []) if q not in ("good", "nice")]
     restricted = any(data.get(k) for k in ("allergens", "diet", "unchecked", "avoid_dishes"))
     limited = any(data.get(k) for k in ("max_total", "max_eta_minutes", "spice"))
-    asks_for_food = bool(_BUY.search(food)) or bool(re.search(r"\b(?:food|something|anything|meal|dish)\b", rest))
+    asks_for_food = (bool(_BUY.search(food)) or bool(re.search(r"\b(?:food|something|anything|meal|dish|starters?|main course|platter)\b", rest))
+                     or data.get("diet") == "nonveg" and not data.get("my_diet"))  # "non-veg please" is a wish, every other diet is a rule
     data["asks_for_food"] = asks_for_food or bool(wants)
     if beside and not (wants or mood or data.get("spice") or data["unread"]):
         return _build(data | {"intent": "recommend", "certain": True})  # "something to go with it"
@@ -1461,7 +1639,7 @@ def extract_with_rules(text: str, dish_vocab: list[str], restaurant_names: Itera
     known_dish = not data.get("dish_query") or _on_a_menu(data["dish_query"], dish_vocab)
     clear_wish = bool(wants or mood or limited or restricted or asks_for_food) and known_dish
     left = _without_limits(rest) if data.get("max_total") or data.get("max_eta_minutes") or data.get("limit_wish") else rest
-    data["certain"] = clear_wish and (_says_nothing_more(left) or bool(_BUY.search(food)) and bool(wants or mood or limited))
+    data["certain"] = clear_wish and (_says_nothing_more(left, ("or",) if data.get("one_of") else ()) or bool(_BUY.search(food)) and bool(wants or mood or limited))
     intent = _build(data)
     intent.is_vague = not (intent.has_food_signal() or intent.has_hard_constraints() or intent.avoid_dishes)
     return intent
@@ -1471,7 +1649,8 @@ def extract_with_rules(text: str, dish_vocab: list[str], restaurant_names: Itera
 _KIND_OF = re.compile(rf"\b(?:a|an|one|some|{_NUM})\s+(?:(?:{'|'.join(pattern for pattern, _ in _CUISINE_WORDS)}|{'|'.join(QUALITIES)}|spicy|hot|cold|mild|sweet)\s+)+"
                       r"(?P<name>[a-z]+(?: (?!please\b|pls\b)[a-z]+)?)(?:\s+(?:please|pls))?[\s.!]*$")
 # "pizza", "a veg burger please": no verb and no pronoun, so it can only be the name of something.
-_NOTHING_BUT_A_NAME = re.compile(rf"^\s*(?:(?:a|an|one|some|the|{_NUM})\s+)?[a-z]+(?: [a-z]+)?(?:\s+(?:please|pls))?[\s.!]*$")
+_A_NAME = rf"(?:(?:a|an|one|some|the|{_NUM})\s+)?(?:plates? of\s+)?[a-z]+(?: (?!and\b|with\b)[a-z]+)?"
+_NOTHING_BUT_A_NAME = re.compile(rf"^\s*{_OPENERS}{_A_NAME}(?:\s+(?:and|with)\s+{_A_NAME})?(?:\s+(?:please|pls))?[\s.!]*$")
 
 
 # Words that can stand beside a wish without changing it: "chicken biryani for two", "chinese food", "something spicy
@@ -1498,6 +1677,8 @@ def _better_of_these(body: str, data: dict[str, Any]) -> str | None:
     """"Which one is less spicy?" compares the dishes on the list. It does not ask for another dish."""
     if re.search(r"\b(?:first|soonest|earliest)\b", body) and re.search(r"\b(?:arriv|com|get|reach|deliver)", body):
         return "fastest"
+    if re.search(r"\b(?:best|better|nicer|nicest|tastier|tastiest|recommend|suggest|prefer)\b", body):
+        return "best"
     return {"cheaper": "cheapest", "faster": "fastest", "less_spicy": "mildest", "more_spicy": "spiciest"}.get(
         data.get("compare") or data.get("spice") or "")
 
@@ -1527,6 +1708,15 @@ def _dish_before_category(data: dict[str, Any], dishes: list[_Found], food: str)
         data["other_items"] = [*(data.get("other_items") or []), ItemWish(dish=A_DESSERT, quantity=to_number(number) or 1 if number else 1)]
 
 
+def _other_choice(food: str, dish: _Found) -> str | None:
+    """"A dosa or a pizza": no menu has the second one, but it is still a choice and not an order."""
+    other = re.match(r"\s*or (?:an? |some |the )?([a-z]{3,}(?: [a-z]{3,})?)", food[dish.end:]) or re.search(r"\b([a-z]{3,}) or (?:an? |some |the )?$", food[:dish.start])
+    words = other.group(1).split() if other else []
+    if not words or _is_stop(words[0]) or words[0] in _KNOWN_VERBS:
+        return None
+    return " ".join(_singular(word) for word in words if not _is_stop(word))
+
+
 def _use_dishes(data: dict[str, Any], dishes: list[_Found], food: str) -> None:
     if not dishes:
         return
@@ -1534,11 +1724,16 @@ def _use_dishes(data: dict[str, Any], dishes: list[_Found], food: str) -> None:
     data |= {"dish_query": first.name, "exact_dish": first.exact, "size": _size_near(food, first)}
     data["quantity"] = first.quantity or data.get("quantity")
     data["other_items"] = [ItemWish(dish=d.name, quantity=d.quantity or 1) for d in dishes[1:4] if d.name != first.name]
+    second = next((d for d in dishes[1:] if d.name != first.name), None)
+    other = None if second else _other_choice(food, first)
+    if other:
+        data["other_items"] = [ItemWish(dish=other)]
+    data["one_of"] = bool(other or second and re.search(r"\bor\b|/", food[first.end:second.start]))
 
 
 def _not_the_dish(words: list[str], data: dict[str, Any]) -> list[str]:
     """An unknown dish name ("pizza") is understood as the wish, so it is not an unread word."""
-    name = (data.get("dish_query") or "").split()
+    name = " ".join([data.get("dish_query") or "", *(item.dish for item in data.get("other_items") or [])]).split()
     return [w for w in words if _singular(w) not in name]
 
 
@@ -1559,7 +1754,7 @@ def _unread(rest: str) -> list[str]:
 
 
 # Words that only appear inside patterns above, so they are understood when a command was recognised.
-_KNOWN_VERBS = {"spicier", "milder", "gentler", "hotter", "bland", "fiery",
+_KNOWN_VERBS = {"number", "neither", "spicier", "milder", "gentler", "hotter", "bland", "fiery",
                 "sooner", "slow", "slower", "long", "twice", "instead", "sure", "book", "bump", "cut", "plus", "contents", "open", "closed", "address", "rider", "left", "status", "allerg", "budget", "upto", "tops",
                 "raise", "lift", "forget", "don't", "spend", "rid", "except", "call", "mild", "jains", "ignore", "remember", "asap", "still", "chef", "chef's", "surprise", "decide",
                 "stay", "stick", "respect", "exceed", "exceeding", "cross", "crossing", "break", "breaking", "breaks", "matter", "extend",

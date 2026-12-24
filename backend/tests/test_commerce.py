@@ -37,6 +37,14 @@ def test_search_always_applies_profile_diet_and_allergens(db):
             assert dish.veg_type == "veg"
             assert "peanut" not in dish.allergens
     assert result.excluded.allergens > 0 and result.excluded.diet > 0
+    assert result.excluded.allergen_names == ["peanut"]
+
+
+def test_search_names_only_the_allergens_that_removed_a_dish(db):
+    uid = make_user(db, allergens=["peanut", "dairy", "soy"])
+    result = catalog.search(db, load_user_context(db, uid), SearchFilters(query="paneer butter masala", match_all=True))
+    assert not result.results
+    assert result.excluded.allergen_names == ["dairy"]  # there are no peanuts and no soy in it
 
 
 def test_search_reports_why_nothing_matched(db):
@@ -56,7 +64,7 @@ def test_search_eta_filter_uses_prep_plus_travel(db):
 
 
 @pytest.mark.parametrize(("sort_by", "value"), [
-    ("price", lambda d: d.price), ("eta", lambda d: d.eta_minutes),
+    ("price", lambda d: d.price), ("priciest", lambda d: -d.price), ("eta", lambda d: d.eta_minutes),
     ("mildest", lambda d: d.spice_level), ("spiciest", lambda d: -d.spice_level),
 ])
 def test_sorting_happens_before_the_list_is_shortened(db, sort_by, value):

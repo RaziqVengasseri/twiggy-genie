@@ -30,9 +30,13 @@ def items_text(items: list[dict[str, Any]]) -> str:
     return ", ".join(f"{i['quantity']} × {i['name']}" for i in items)
 
 
+def _portions(o: dict[str, Any]) -> str:
+    return f"{o['quantity']} × " if (o.get("quantity") or 1) > 1 else ""
+
+
 def option_lines(options: list[dict[str, Any]]) -> str:
     return "\n".join(
-        f"{i}. {o['name']} from {o['restaurant_name']}: {money(o['price'])}"
+        f"{i}. {_portions(o)}{o['name']} from {o['restaurant_name']}: {money(o['price'])}{' each' if _portions(o) else ''}"
         + (f", about {o['eta_minutes']} min" if o.get("eta_minutes") else "")
         for i, o in enumerate(options, 1)
     )

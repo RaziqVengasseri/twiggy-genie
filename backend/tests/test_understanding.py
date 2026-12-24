@@ -244,7 +244,7 @@ def test_two_dishes_in_one_message_are_both_kept():
     ("the cheaper one", {"intent": "order_food", "pick": "cheapest", "compare": None}),
     ("two of the first one", {"intent": "order_food", "option_index": 1, "quantity": 2}),
     ("add it to my cart", {"intent": "add_item", "target_reference": "it", "dish_query": None}),
-    ("I'll take two of those", {"intent": "add_item", "target_reference": "it", "quantity": 2}),
+    ("I'll take two of those", {"intent": "order_food", "target_reference": "it", "quantity": 2}),
     ("make it spicy", {"intent": "refine", "spice": "spicy"}),
     ("make it zero", {"intent": "remove_item", "target_reference": "it"}),
     ("make it 50", {"intent": "change_quantity", "too_many": 50, "quantity": None}),
@@ -402,7 +402,7 @@ def test_the_model_is_asked_only_when_the_rules_need_help():
     assert not read("track my order").needs_model
     assert not read("what does a masala dosa cost?").needs_model
     assert not read("2 masala dosas and a lemon rice please").needs_model  # only names: nothing left to explain
-    assert read("the masala dosa was great").needs_model  # the same dish name, but not an order
+    assert read("the masala dosa reminds me of home").needs_model  # the same dish name, but not an order
     assert read("add something crunchy and zesty").needs_model
     assert read("is that correct?").needs_model
 
@@ -647,8 +647,8 @@ def test_never_means_avoid():
 
 def test_small_talk_and_help():
     check("hi", {"intent": "greeting"})
-    check("thanks!", {"intent": "greeting"})
-    check("what can you do", {"intent": "ask_info"})
+    check("thanks!", {"intent": "ask_info", "topic": "thanks"})
+    check("what can you do", {"intent": "ask_info", "topic": "abilities"})
     check("help", {"intent": "help"})
 
 
@@ -675,7 +675,7 @@ def test_clear_command_beats_the_model():
 def test_model_understands_what_the_rules_do_not():
     rules = read("bung in a couple of those crispy south indian crepes")
     merged = merge_intents(Intent(intent="add_item", dish_query="masala dosa", quantity=2, source="llm"), rules)
-    assert (merged.intent, merged.dish_query, merged.quantity) == ("add_item", "masala dosa", 2)
+    assert (merged.intent, merged.dish_query, merged.quantity) == ("order_food", "masala dosa", 2)
 
 
 def by_model(text: str, **fields) -> Intent:

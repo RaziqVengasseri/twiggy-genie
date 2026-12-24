@@ -55,6 +55,7 @@ class Turn:
         self.reason_given = False  # already said why a dish was refused
         self.asked = False  # this turn already ends with a question
         self.settled = False  # the waiting question was dropped on purpose
+        self.no_rush = False  # "let me think": the question waits, but it is not repeated
         self.new_rules = False  # this message brought a diet or allergy that was not known before
         self.noted: list[str] = []  # new rules this reply has already confirmed
         self.noted_at = 0  # where the reply stands after confirming them

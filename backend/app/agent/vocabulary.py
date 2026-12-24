@@ -60,8 +60,17 @@ def dish_names() -> list[str]:
     return _load().dishes
 
 
+def cities() -> list[str]:
+    return list(dict.fromkeys(r.city for r in _load().restaurants))
+
+
 def restaurant_names() -> list[str]:
     return [r.name for r in _load().restaurants]
+
+
+def short_name(restaurant: str) -> str:
+    """"Sweet Corner 85" -> "Sweet Corner"."""
+    return re.sub(r"\s*\d+$", "", restaurant)
 
 
 def _plain(name: str) -> str:
@@ -74,6 +83,9 @@ def find_restaurant(name: str, city: str) -> tuple[RestaurantRef | None, list[Re
     exact = next((r for r in local if _plain(r.name) == _plain(name) or r.id.lower() == name.lower()), None)
     if exact:
         return exact, []
+    called_so = [r for r in local if _plain(short_name(r.name)) == _plain(name)]  # "Sweet Corner" is Sweet Corner 85, if there is only one
+    if called_so:
+        return (called_so[0], []) if len(called_so) == 1 else (None, called_so)
     close = difflib.get_close_matches(name.lower(), [r.name.lower() for r in local], n=2, cutoff=0.7)
     return None, [r for r in local if r.name.lower() in close]
 
@@ -81,6 +93,16 @@ def find_restaurant(name: str, city: str) -> tuple[RestaurantRef | None, list[Re
 def city_of(name: str) -> str | None:
     """Where a restaurant with exactly this name is, whatever the user's own city."""
     return next((r.city for r in _load().restaurants if _plain(r.name) == _plain(name)), None)
+
+
+_ALSO_CALLED = {"Bengaluru": "bangalore", "Mumbai": "bombay", "Chennai": "madras", "Delhi": "new delhi"}
+
+
+def without_city(text: str, city: str) -> str:
+    """"a dosa in Mumbai" -> "a dosa", for a user in Mumbai."""
+    names = "|".join(filter(None, (_ALSO_CALLED.get(city), city.lower())))
+    return re.sub(rf"\b(?:(?:i(?:'m| am| live| stay)|we(?:'re| are| live)) )?(?:in|at|to|from|near|around|within) (?:{names})\b[\s,]*", " ", text,
+                  flags=re.IGNORECASE).strip()
 
 
 def base_name(dish_name: str) -> str:

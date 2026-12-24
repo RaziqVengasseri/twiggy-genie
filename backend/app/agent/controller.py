@@ -5,7 +5,7 @@ Per turn:
    the answer (answers.py), so no model is involved in consent.
 2. Otherwise read the message into an Intent: rules always, plus one model call when the rules are not sure.
 3. Remember what it says about the person or this order (state.py), then run the one workflow for that intent with
-   only that workflow's tools (workflows.py). Steps live in ordering.py, cart_edits.py and enquiries.py.
+   only that workflow's tools (workflows.py). Steps live in ordering.py, cart_edits.py, enquiries.py and talk.py.
 4. If a new diet or allergy makes the waiting question unsafe, ask a different one. A yes is checked for this again.
 5. Save state, messages and usage.
 
@@ -25,13 +25,13 @@ from sqlalchemy.orm import Session
 from app.agent import policy, vocabulary
 from app.agent.answers import classify_answer
 from app.agent.cart_edits import PRONOUNS
-from app.agent.enquiries import EnquirySteps
 from app.agent.intent import Intent, extract_with_llm, merge_intents
 from app.agent.llm import LlmClient
 from app.agent.mcp_client import TwiggyMCPClient
 from app.agent.parser import extract_with_rules, split_clauses, split_commands
 from app.agent.replies import friendly_error, items_text, join_words, money
 from app.agent.state import ChatMemory, ConversationState, OrderMemory, Pending, add_message, load_or_create, read_state
+from app.agent.talk import TalkSteps
 from app.agent.turn import PROPOSALS, WHAT_NEXT, Emit
 from app.agent.vocabulary import base_name, names_match, size_of
 from app.agent.workflows import ANSWER_TOOLS, CART, READ, WORKFLOWS, tools_for
@@ -44,6 +44,7 @@ from app.models import Cart, Conversation
 log = get_logger("agent")
 MAX_COMMANDS = 5
 _CHANGE_IT = re.compile(r"\b(?:raise|increase|change|set|update|extend) (?:it|that)\b|\b(?:new|different|higher|bigger|another|other) one\b")
+_GIVES_AN_ORDER = re.compile(r"\b(?:order|add|get|give|bring|send|show|find|want|would like|checkout|cancel|remove|track)\b", re.IGNORECASE)
 _HYPOTHETICAL = re.compile(r"(?:what )?(?:if|suppose|assuming|when|unless)\b", re.IGNORECASE)
 
 
@@ -147,7 +148,7 @@ class GenieAgent:
         return result
 
 
-class Conversationalist(EnquirySteps):
+class Conversationalist(TalkSteps):
     """Decides what one message is: an answer, a missing detail, or something new."""
 
     async def handle(self, text: str, action: str | None, pending_id: str | None = None) -> None:
@@ -199,9 +200,14 @@ class Conversationalist(EnquirySteps):
 
     # ------------------------------------------------------------------------- understanding
 
-    @staticmethod
-    def read_by_rules(text: str) -> Intent:
-        return extract_with_rules(text, vocabulary.dish_names(), vocabulary.restaurant_names())
+    def read_by_rules(self, text: str) -> Intent:
+        read = extract_with_rules(text, vocabulary.dish_names(), vocabulary.restaurant_names())
+        if read.topic == "cities":  # "a dosa in Mumbai" can't be ordered from Delhi, but in Mumbai the city adds nothing
+            here = vocabulary.without_city(text, self.user.city)
+            wish = extract_with_rules(here, vocabulary.dish_names(), vocabulary.restaurant_names()) if here != text else read
+            if wish.intent != "ask_info" and not wish.is_vague:
+                return wish
+        return read
 
     async def understand(self, text: str) -> Intent:
         rules = self.read_by_rules(text)
@@ -291,6 +297,8 @@ class Conversationalist(EnquirySteps):
         self.remember_tastes(intent)
         if intent.diet == "nonveg" and self.refuse_non_veg():
             return
+        if intent.side_topic and await self.mention_topic(intent):
+            return
         if intent.goes_with_cart and intent.intent in ("browse", "recommend") and (self.state.cart or {}).get("items"):
             intent = intent.model_copy(update={"same_restaurant": True})  # one cart holds one restaurant
         steps_before = len(self.trace)
@@ -298,7 +306,7 @@ class Conversationalist(EnquirySteps):
         if known:
             await getattr(self, workflow.step)(known)
         if workflow.keeps_question:
-            if waiting is not None and self.state.pending is waiting:
+            if waiting is not None and self.state.pending is waiting and not self.no_rush:
                 self.repeat_question()
         elif self.state.pending is None and not (self.asked or self.settled or self.changed_since(steps_before)):
             self.keep_waiting()  # nothing came of it, so the earlier question still stands
@@ -515,6 +523,8 @@ class Conversationalist(EnquirySteps):
             return False
         commands, facts = self.read_parts(text)
         data, slot = waiting.data, waiting.data.get("slot")
+        if slot == "allergy":
+            return await self.fill_allergy(waiting, text)
         answers = [self.read_by_rules(part) for part in commands]
         if slot == "limit" and not answers:  # "make it 700, and no dairy": the amount is the answer
             answers = [fact for fact in facts if fact.max_total or fact.limit_wish]
@@ -535,7 +545,8 @@ class Conversationalist(EnquirySteps):
                 update = {"target_reference": named[0].lower()} if slot == "target" else {"keep": [named[0].lower()]}
         elif slot == "restaurant" and not read.dish_query:
             choices, index = data.get("choices", []), read.option_index or 0
-            name = read.restaurant_name or (choices[index if index < 0 else index - 1] if 0 < abs(index) <= len(choices) else None)
+            numbered = [c for c in choices if set(re.findall(r"\d+", c)) & set(re.findall(r"\d+", text))]  # "81" is Sweet Kitchen 81
+            name = read.restaurant_name or (numbered[0] if len(numbered) == 1 else None) or (choices[index if index < 0 else index - 1] if 0 < abs(index) <= len(choices) else None)
             if name:
                 update = {"restaurant_name": name, "same_restaurant": False}
         elif slot == "limit":
@@ -546,6 +557,19 @@ class Conversationalist(EnquirySteps):
         self._answered(waiting, "answered")
         self.intent = Intent(**data["intent"] | update)
         await self.run_steps([{"intent": self.intent.model_dump(exclude_none=True)}])
+        return True
+
+    async def fill_allergy(self, waiting: Pending, text: str) -> bool:
+        """"Which foods should I leave out?" - "nuts and milk". A reply that asks or orders something is not the answer."""
+        plain = self.read_by_rules(text)
+        told = plain if plain.my_allergens or plain.unchecked else self.read_by_rules(f"I'm allergic to {text}")
+        if plain.is_question or not (told.my_allergens or told.unchecked) or _GIVES_AN_ORDER.search(text):
+            return False
+        self._answered(waiting, "answered")
+        self.note_rules([], [told])
+        self.intent = Intent(intent="set_preferences", my_allergens=told.my_allergens, allergens=told.my_allergens, unchecked=told.unchecked, certain=True)
+        wish = waiting.data.get("wish")
+        await self.run_steps([{"intent": self.intent.model_dump(exclude_none=True)}, *([{"intent": wish}] if wish else [])])
         return True
 
     async def fill_choice(self, waiting: Pending, read: Intent, facts: list[Intent]) -> bool:

@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session, selectinload
 from app.commerce.context import UserContext
 from app.commerce.errors import CommerceError
 from app.commerce.geo import haversine_km, travel_minutes
-from app.commerce.rules import diet_allows, dish_violations, normalize_allergens, unverifiable_note
+from app.commerce.rules import allergens_in_dish, diet_allows, dish_violations, normalize_allergens, unverifiable_note
 from app.commerce.text_safety import UNTRUSTED_NOTICE
 from app.commerce.views import (
     AppliedConstraints,
@@ -50,10 +50,11 @@ def _tokens(text: str | None) -> set[str]:
 
 # The answer holds only a few dishes per restaurant, so the order decides what the caller gets to see. "The cheapest dosa"
 # therefore has to be sorted here, before the list is shortened.
-SortBy = Literal["best", "price", "eta", "mildest", "spiciest"]
+SortBy = Literal["best", "price", "priciest", "eta", "mildest", "spiciest"]
 _ORDER: dict[str, Callable[[DishOut], tuple]] = {
     "best": lambda d: (-d.rating, d.eta_minutes or 0, d.price),
     "price": lambda d: (d.price, -d.rating),
+    "priciest": lambda d: (-d.price, -d.rating),
     "eta": lambda d: (d.eta_minutes or 0, -d.rating),
     "mildest": lambda d: (d.spice_level, -d.rating),
     "spiciest": lambda d: (-d.spice_level, -d.rating),
@@ -196,6 +197,8 @@ def search(session: Session, user: UserContext, f: SearchFilters) -> SearchOut:
                 continue
             if any(v.code == "ALLERGEN_VIOLATION" for v in violations):
                 ex.allergens += 1
+                ex.allergen_names = sorted({*ex.allergen_names, *allergens_in_dish(
+                    name=d.name, veg_type=d.veg_type, allergens=list(d.allergens or []), user_allergens=excluded_allergens)})
                 continue
             if f.max_price is not None and d.price > f.max_price:
                 ex.price += 1

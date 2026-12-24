@@ -11,7 +11,17 @@ from typing import Any
 from app.agent import policy
 from app.agent.cart_edits import CartSteps
 from app.agent.intent import Intent
-from app.agent.ordering import _EXTREME_ORDER, _best, _different_dishes, _extreme, _one_dish, _pick, _request
+from app.agent.ordering import (
+    _EXTREME_ORDER,
+    _best,
+    _different_dishes,
+    _extreme,
+    _one_dish,
+    _pick,
+    _request,
+    most,
+    with_reason,
+)
 from app.agent.replies import (
     allergens_text,
     flatten,
@@ -22,12 +32,14 @@ from app.agent.replies import (
     money,
     option,
 )
-from app.agent.state import Pending
+from app.agent.state import BEFORE_AN_ORDER, Pending
 from app.agent.turn import WHAT_NEXT
 from app.agent.vocabulary import base_name, names_match
 from app.commerce.rules import dish_allergens
 
 _ACTIVE = ("PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY")
+ABILITIES = ('Tell me what you\'d like, for example "a spicy dinner under ₹300" or "two masala dosas". You can also ask about prices, '
+             "ingredients or delivery time, change your cart, and track or cancel an order.")
 
 
 class EnquirySteps(CartSteps):
@@ -39,13 +51,22 @@ class EnquirySteps(CartSteps):
         if intent.pick and intent.target_reference and waiting and waiting.data.get("slot") == "restaurant":  # restaurants were listed
             await self.list_restaurants(Intent(**waiting.data["intent"]).model_copy(update={"pick": intent.pick}))
             return
+        if intent.one_of:
+            self.remember_wish(intent)
+            await self.offer_each(intent, None, True)
+            return
         if intent.pick and intent.target_reference:
-            shown = await self.discussed()
+            shown = await (self.subjects(intent) if intent.options else self.discussed(every=intent.target_reference == "one"))
             if len(shown) > 1:
-                self.say(f"The {_most(intent.pick)} of these is {_with_reason(_pick(shown, intent.pick), intent.pick)}.")
+                shown = [dict(dish, rating=await self.rated(dish)) for dish in shown]
+                self.say(f"The {most(intent.pick)} of these is {with_reason(_pick(shown, intent.pick), intent.pick)}.")
                 return
             if shown:
                 await self.compare_with_the_rest(shown[0], intent.pick)
+                return
+            intent = intent.model_copy(update={"target_reference": None})  # nothing was listed: "which one is the best?" is of all dishes
+            if intent.pick == "best":
+                await self.recommend(intent)
                 return
         if intent.topic == "places":
             await self.list_restaurants(intent)
@@ -75,7 +96,7 @@ class EnquirySteps(CartSteps):
         lead = "I found 1 dish that fits. Would you like it?" if count == 1 else f"I found {count} dishes that fit. Would you like one of these?"
         if intent.pick:
             what = intent.dish_query or _one_dish(intent.cuisine) or "dish"
-            lead = (f"The {_most(intent.pick)} {what} I can get you is {_with_reason(options[0], intent.pick)}. "
+            lead = (f"The {most(intent.pick)} {what} I can get you is {with_reason(options[0], intent.pick)}. "
                     f"Would you like {'one of these' if len(shown) > 1 else 'it'}?")
         self.offer(shown, intent.quantity, True, lead)
 
@@ -103,7 +124,7 @@ class EnquirySteps(CartSteps):
             what = intent.dish_query or "dishes that fit you"
             lead = f"{restaurant['name']} ({restaurant['cuisine']}, rated {restaurant['rating']}) has {what}."
             if intent.pick:
-                lead = f"The {_most(intent.pick)} {intent.dish_query or 'dish'} at {_with_reason(options[0], intent.pick, place_first=True)}."
+                lead = f"The {most(intent.pick)} {intent.dish_query or 'dish'} at {with_reason(options[0], intent.pick, place_first=True)}."
             self.offer(options[:5], intent.quantity, True, f"{lead} Would you like {'one of these' if len(options) > 1 else 'it'}?")
         elif found.blocked:
             dish, why = found.blocked[0]
@@ -148,13 +169,17 @@ class EnquirySteps(CartSteps):
         ranked = await self.rank(wish, found.fits)
         dish = next((o for o in ranked if o["dish_id"] == dish["dish_id"]), dish)
         if not ranked or _EXTREME_ORDER[pick](dish)[0] <= _EXTREME_ORDER[pick](ranked[0])[0]:
-            self.say(f"Yes. The {_most(pick)} {name} I can get you is this one: {_with_reason(dish, pick)}.")
+            self.say(f"Yes. The {most(pick)} {name} I can get you is this one: {with_reason(dish, pick)}.")
             return
-        self.offer(ranked[:3], dish.get("quantity"), True, f"No. The {_most(pick)} {name} I can get you is {_with_reason(ranked[0], pick)}. "
+        self.offer(ranked[:3], dish.get("quantity"), True, f"No. The {most(pick)} {name} I can get you is {with_reason(ranked[0], pick)}. "
                                                            "Would you like one of these instead?", dish["dish_id"] if there else None)
 
     async def recommend(self, intent: Intent) -> None:
         """Advice with reasons. The user still has to choose."""
+        listed = self.listed_before(intent)
+        if listed:  # "which would you recommend?" about the list on the screen
+            self.say(f"I'd take {with_reason(_pick(listed, 'best'), 'best')}, the best rating of these.")
+            return
         self.remember_wish(intent)
         if intent.restaurant_name or intent.same_restaurant:
             menu = await self.restaurant_menu(intent, self.state.cart if intent.same_restaurant else None)
@@ -180,19 +205,23 @@ class EnquirySteps(CartSteps):
 
     async def subjects(self, intent: Intent) -> list[dict[str, Any]]:
         """The dishes a question is about: named, "the second one", or what is being discussed. May say why there are none."""
-        if intent.option_index:  # on the list, or else in the cart
+        if intent.option_index or intent.options:  # on the list, or else in the cart
             shown = self.state.last_options
             if not shown:
                 cart = await self.cart_in_progress()
                 shown = [line_as_option(line, cart) for line in cart["items"]] if cart else []
-            position = len(shown) if intent.option_index == -1 else intent.option_index
-            if shown and position > len(shown):
+            places = [n if n > 0 else len(shown) + n + 1 for n in intent.options or [intent.option_index or 0]]
+            if shown and max(places) > len(shown):
                 self.say(f"I only see {len(shown)}: {join_words([o['name'] for o in shown], 'and')}.")
-            return shown[position - 1:position]
+            return [shown[n - 1] for n in places if 0 < n <= len(shown)]
         if not intent.dish_query:
             if intent.restaurant_name:
                 return []
-            return await self.discussed()
+            return await self.discussed(every=intent.every)
+        if intent.other_items:  # "compare the dosa and the idli": one of each
+            each = [await self.subjects(intent.model_copy(update={"dish_query": name, "other_items": [], "exact_dish": False}))
+                    for name in (intent.dish_query, *(item.dish for item in intent.other_items))]
+            return [_pick(matches, "cheapest" if intent.topic == "price" else "best") for matches in each if matches]
         if intent.restaurant_name or intent.same_restaurant:
             menu = await self.restaurant_menu(intent, self.state.cart if intent.same_restaurant else None)
             if menu is None:
@@ -213,15 +242,24 @@ class EnquirySteps(CartSteps):
             return exact or matches
         excluded = outcome.data.get("excluded", {}) if outcome.ok else {}
         if excluded.get("allergens") or excluded.get("diet"):
-            why = (f"contains {allergens_text(self.user.allergens, 'or')}" if excluded.get("allergens")
+            why = (f"contains {allergens_text(excluded.get('allergen_names') or self.user.allergens, 'and' if intent.exact_dish else 'or')}" if excluded.get("allergens")
                    else f"doesn't fit your {policy.DIET_WORDS.get(self.user.diet, self.user.diet)} diet")
             self.say(f"Every {intent.dish_query} near you {why}, so it isn't something I can order for you.")
         else:
             self.say(f"I couldn't find {intent.dish_query} at any open restaurant in {self.user.city}.")
         return []
 
-    async def discussed(self, name: str | None = None) -> list[dict[str, Any]]:
+    async def rated(self, dish: dict[str, Any]) -> float:
+        """A cart line has no rating, but the menu does."""
+        if dish.get("rating"):
+            return dish["rating"]
+        menu = await self.read_menu(dish["restaurant_id"])
+        return next((d["rating"] for d in (menu or {}).get("dishes", []) if d["id"] == dish["dish_id"]), 0)
+
+    async def discussed(self, name: str | None = None, *, every: bool = False) -> list[dict[str, Any]]:
         """What "it" is in a question, or the dish with this name: in the list, just offered, or in the cart.
+        `every`: "is everything vegetarian?" is about the whole cart, not only about the dish mentioned last. After "Shall I place
+        it?" the word "it" is the order: "does it have nuts?" must not leave out a dish.
 
         Reads the real cart, because the user may have edited it on the page.
         """
@@ -236,7 +274,8 @@ class EnquirySteps(CartSteps):
             return listed
         cart = await self.cart_in_progress()
         if cart:
-            lines = [line_as_option(ln, cart) for ln in self.lines_matching(cart, name)]
+            every = every or not name and waiting is not None and waiting.kind in BEFORE_AN_ORDER
+            lines = [line_as_option(ln, cart) for ln in (cart["items"] if every else self.lines_matching(cart, name))]
             if lines:
                 return lines
         return fitting([focus] if focus else self.state.last_options)
@@ -250,8 +289,10 @@ class EnquirySteps(CartSteps):
             self.say(f"{quantity} × {dish['name']} at {money(dish['price'])} each is {money(dish['price'] * quantity)}, "
                      "with no extra taxes or delivery fees.")
             return
-        if intent.topic == "total" and not intent.dish_query:
-            await self.tell_total()
+        whole_order = proposal.get("items") or [] if self.state.pending and self.state.pending.kind in BEFORE_AN_ORDER else []
+        named = intent.dish_query or intent.option_index or intent.options
+        if intent.topic == "total" and not intent.dish_query or len(whole_order) > 1 and not named:  # "how much is it?"
+            await self.tell_total(intent.avoid_dishes)
             return
         dishes = await self.subjects(intent)
         if not dishes:
@@ -259,10 +300,15 @@ class EnquirySteps(CartSteps):
                 self.say("Which dish would you like the price of?")
             return
         quantity = intent.quantity or 1
-        if not intent.dish_query:
+        if not intent.dish_query or intent.other_items:
             self.say(" ".join(f"{o['name']} is {money(o['price'])} at {o['restaurant_name']}." for o in dishes[:3])
+                     + (f" {quantity} would be {money(dishes[0]['price'] * quantity)}." if quantity > 1 and len(dishes) == 1 else "")
                      + " There are no extra taxes or delivery fees.")
             return
+        cart = await self.cart_in_progress() if not (intent.restaurant_name or intent.same_restaurant) else None
+        for line in (cart or {}).get("items", []):
+            if names_match(line["name"], intent.dish_query):  # "how much is the idli?" with an idli in the cart
+                self.say(f"The {line['name']} in your cart is {money(line['unit_price'])}.")
         by_place: dict[str, list[int]] = {}
         for o in dishes:
             by_place.setdefault(o["restaurant_name"], []).append(o["price"])
@@ -279,9 +325,12 @@ class EnquirySteps(CartSteps):
             self.focus_on(best, "offered")
             self.say("I haven't added anything. Say \"add it\" if you'd like one.")
 
-    async def tell_total(self) -> None:
+    async def tell_total(self, without: list[str]) -> None:
         waiting = self.state.pending
-        if waiting and waiting.kind in ("purchase_confirmation", "high_value_confirmation"):
+        if without:  # "what's the total without the idli?"
+            await self.tell_total_without(without)
+            return
+        if waiting and waiting.kind in BEFORE_AN_ORDER:
             self.say(f"The total is {money(waiting.data['total'])}, with no extra taxes or delivery fees.")
             self.compare_with_limit(waiting.data["total"])
             return
@@ -291,6 +340,16 @@ class EnquirySteps(CartSteps):
         else:
             self.say(f"Your cart total is {money(cart['total'])} for {items_text(cart['items'])}, with no extra taxes or delivery fees.")
             self.compare_with_limit(cart["total"])
+
+    async def tell_total_without(self, names: list[str]) -> None:
+        cart = await self.read_cart()
+        lines = (cart or {}).get("items", [])
+        left = [line for line in lines if not any(names_match(line["name"], name) for name in names)]
+        if len(left) == len(lines):
+            self.say(f"There's no {join_words(names, 'or')} in your cart.")
+            return
+        total = sum(line["line_total"] for line in left)
+        self.say(f"Without {join_words(names)}, your cart would be " + (f"{money(total)}: {items_text(left)}." if left else "empty.") + " I haven't changed anything.")
 
     def compare_with_limit(self, total: int) -> None:
         limit = self.state.order.limit
@@ -306,14 +365,10 @@ class EnquirySteps(CartSteps):
             await self.tell_price(intent)
         elif topic == "preferences":
             self.tell_preferences()
-        elif topic == "address":
-            self.say(f"Orders go to your saved address: {self.user.address_line}, {self.user.city}. You can change it on your Profile page.")
         elif topic == "restaurant" and (intent.restaurant_name or self.state.order.restaurant):
             await self.tell_restaurant(intent)
-        elif topic in ("order", "refund"):
+        elif topic == "order":
             await self.tell_cancellable()
-            if topic == "refund":
-                self.say("I have no information about charges or refunds.")
         elif topic == "time":
             await self.tell_time(intent)
         elif topic in ("ingredients", "spice", "diet"):
@@ -338,7 +393,7 @@ class EnquirySteps(CartSteps):
                 self.say("Which dish do you mean?")
             return
         shown = _different_dishes(dishes) if intent.dish_query else dishes
-        self.say(" ".join(self._describe(o, intent, topic) for o in shown[:3]))
+        self.say(" ".join(self._describe(o, intent, topic) for o in (shown if intent.every else shown[:3])))
         problems = self.rules.problems(shown[0])
         if problems and len(shown) == 1 and not intent.asked_allergens:
             self.say(f"For you: it {join_words(problems)}, so I can't order it.")
@@ -347,10 +402,10 @@ class EnquirySteps(CartSteps):
 
     def _describe(self, o: dict[str, Any], intent: Intent, topic: str) -> str:
         name, listed = base_name(o["name"]), sorted(dish_allergens(o["veg_type"], o["allergens"]))
+        kind = {"veg": "vegetarian", "egg": "made with egg", "nonveg": "not vegetarian"}[o["veg_type"]]
         if topic == "spice":
             return f"{name} from {o['restaurant_name']} has spice level {o['spice_level']} of 5."
         if topic == "diet":
-            kind = {"veg": "vegetarian", "egg": "made with egg", "nonveg": "not vegetarian"}[o["veg_type"]]
             jain = " and Jain-friendly" if o["jain_friendly"] else " but not Jain-friendly" if o["veg_type"] == "veg" else ""
             return f"{name} from {o['restaurant_name']} is {kind}{jain}."
         if intent.asked_allergens:
@@ -358,7 +413,7 @@ class EnquirySteps(CartSteps):
             lacks = [a for a in intent.asked_allergens if a not in listed]
             # No "yes" or "no" here: "is it safe?" and "does it have dairy?" would need opposite ones.
             so = ", so I can't order it for you" if set(has) & set(self.rules.allergens) else ""
-            parts = ([f"The menu says {name} contains {allergens_text(has)}{so}."] if has else []) + (
+            parts = ([f"{name} is {kind}."] if intent.asked_diet else []) + ([f"The menu says {name} contains {allergens_text(has)}{so}."] if has else []) + (
                 [f"The menu doesn't list {allergens_text(lacks, 'or')} for {name}."] if lacks else [])
             return " ".join(parts)
         contains = f"contains {allergens_text(listed)}" if listed else "has no listed allergens"
@@ -404,8 +459,7 @@ class EnquirySteps(CartSteps):
     def tell_preferences(self) -> None:
         view = policy.context_view(self.user, self.state)
         saved = [policy.DIET_WORDS.get(self.user.diet, self.user.diet)]
-        if self.user.allergens:
-            saved.append(f"no {allergens_text(self.user.allergens, 'or')}")
+        saved.append(f"no {allergens_text(self.user.allergens, 'or')}" if self.user.allergens else "no allergies")
         if self.user.default_budget:
             saved.append(f"usual budget {money(self.user.default_budget)}")
         self.say(f"Saved in your profile: {', '.join(saved)}.")
@@ -511,13 +565,13 @@ class EnquirySteps(CartSteps):
     # ------------------------------------------------------------------------- talk
 
     async def greet(self, intent: Intent) -> None:
-        if self.state.pending is not None:
-            return  # the waiting question is repeated after this
+        if self.state.pending is not None:  # the waiting question is repeated after this
+            if intent.intent == "help":
+                self.say(ABILITIES)
+            return
         kept = policy.active_rules(self.user, self.state).in_words()
         self.say(
-            'Hi! Tell me what you\'d like, for example "a spicy dinner under ₹300" or "two masala dosas". You can also ask about prices, '
-            "ingredients or delivery time, change your cart, and track or cancel an order. "
-            + (f"I keep to: {', '.join(kept)}. " if kept else "") + "I always ask before placing an order."
+            f"Hi! {ABILITIES} " + (f"I keep to: {', '.join(kept)}. " if kept else "") + "I always ask before placing an order."
         )
 
     async def not_an_answer(self, intent: Intent) -> None:
@@ -528,19 +582,6 @@ class EnquirySteps(CartSteps):
     async def not_understood(self, intent: Intent) -> None:
         if not self.keep_waiting("Sorry, I didn't understand that."):
             self.ask("What are you in the mood for: a particular dish, a cuisine, or a budget?")
-
-
-def _most(pick: str) -> str:
-    return "best rated" if pick == "best" else pick
-
-
-def _with_reason(dish: dict[str, Any], pick: str, *, place_first: bool = False) -> str:
-    """Masala Dosa (Large) from Sweet Corner 85 at ₹272: the number that makes it the cheapest is part of the answer."""
-    reason = {"cheapest": f"at {money(dish['price'])}", "fastest": f"in about {dish.get('eta_minutes')} minutes",
-              "nearest": f"{dish.get('distance_km')} km away", "best": f"rated {dish['rating']}"}.get(pick, f"with spice {dish['spice_level']} of 5")
-    if place_first:
-        return f"{dish['restaurant_name']} is {dish['name']} {reason}"
-    return f"{dish['name']} from {dish['restaurant_name']} {reason}"
 
 
 def _place_line(match: dict[str, Any], order: str | None) -> str:

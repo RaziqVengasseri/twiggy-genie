@@ -182,7 +182,7 @@ def test_not_to_add_a_food_is_a_rule(text):
     ("remove the dosa unless it's jain", {"intent": "set_preferences", "diet": "jain"}),
     ("remove the dosa if it's not nut free", {"intent": "set_preferences", "allergens": ["peanut", "tree_nut"]}),
     ("add the lemon rice if it is veg", {"intent": "add_item", "dish_query": "lemon rice", "diet": "veg"}),
-    ("I'll take it unless it has egg", {"intent": "add_item", "target_reference": "it", "allergens": ["egg"]}),
+    ("I'll take it unless it has egg", {"intent": "order_food", "target_reference": "it", "allergens": ["egg"]}),
     ("add it if it has cheese", {"intent": "leave_as_is", "held": "if"}),
 ])
 def test_other_conditions_about_a_dish(text, expected):
@@ -213,7 +213,7 @@ def test_a_mood_that_is_not_wanted():
     ("cancel one dosa", {"intent": "change_quantity", "quantity_change": -1, "target_reference": "dosa"}),
     ("I want my order cancelled", {"intent": "cancel_order"}), ("please get my order cancelled", {"intent": "cancel_order"}),
     ("my order should be cancelled", {"intent": "leave_as_is", "held": "maybe", "topic": "order"}),
-    ("until when can I cancel my order", {"intent": "ask_info", "topic": "order"}), ("without the dosa how much is it", {"is_question": True, "avoid_dishes": []}),
+    ("until when can I cancel my order", {"intent": "ask_info", "topic": "order"}), ("without the dosa how much is it", {"intent": "ask_price", "topic": "total", "is_question": True, "avoid_dishes": ["dosa"]}),
     ("show me another", {"intent": "refine", "compare": "different"}), ("I don't like this restaurant, find another", {"intent": "refine", "other_restaurant": True}),
     ("another dosa please", {"intent": "change_quantity", "quantity_change": 1}),
     ("I don't have cash", {"unchecked": []}), ("I can't have kiwi", {"unchecked": ["kiwi"]}),

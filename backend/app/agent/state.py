@@ -36,6 +36,9 @@ _CARD_WITH_BUTTONS = {"purchase_confirmation": "preview", "high_value_confirmati
 HISTORY_LENGTH = 6
 
 
+BEFORE_AN_ORDER = ("purchase_confirmation", "high_value_confirmation")  # a yes to these places the order
+
+
 class Pending(BaseModel):
     id: str = Field(default_factory=lambda: uuid4().hex[:8])  # ties a button to this question only
     kind: PendingKind

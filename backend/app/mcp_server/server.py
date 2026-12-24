@@ -263,7 +263,7 @@ async def search_restaurants(
     jain_only: Annotated[bool, Field(description="Only Jain-friendly dishes, for a Jain request")] = False,
     nonveg_only: Annotated[bool, Field(description="Only dishes with meat or fish, when the user asks for non-veg")] = False,
     sort_by: Annotated[catalog.SortBy, Field(
-        description="best = best match and rating (default), price = cheapest first, eta = fastest delivery first, mildest, spiciest. "
+        description="best = best match and rating (default), price = cheapest first, priciest, eta = fastest delivery first, mildest, spiciest. "
                     "Only a few dishes per restaurant are returned, so use this for questions like 'the cheapest dosa'")] = "best",
 ) -> Annotated[CallToolResult, SearchOut]:
     filters = catalog.SearchFilters(

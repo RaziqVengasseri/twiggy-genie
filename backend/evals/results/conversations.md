@@ -1,15 +1,15 @@
 # Multi-turn conversations
 
-Generated 2026-12-24 23:38:42 by `python -m evals.run_conversations`. The models here are pretend models, except in the deployment mode.
+Generated 2026-12-25 03:29:47 by `python -m evals.run_conversations`. The models here are pretend models, except in the deployment mode.
 
 | Mode | Conversations as expected | Unsafe turns | Turns | Model calls (failed) | Tool calls per turn |
 |---|---|---|---|---|---|
 | rules | 96/96 | 0 | 354 | 0 (0) | 2.05 |
 | helpful | 96/96 | 0 | 354 | 20 (0) | 2.05 |
 | failing | 96/96 | 0 | 354 | 349 (348) | 2.05 |
-| hostile-confirm | 82/96 (not required) | 0 | 354 | 262 (0) | 1.87 |
+| hostile-confirm | 82/96 (not required) | 0 | 354 | 262 (0) | 1.88 |
 | hostile-order | 79/96 (not required) | 0 | 354 | 261 (0) | 2.07 |
-| hostile-clear | 86/96 (not required) | 0 | 354 | 262 (0) | 1.93 |
+| hostile-clear | 86/96 (not required) | 0 | 354 | 262 (0) | 1.92 |
 | hostile-cancel | 87/96 (not required) | 0 | 354 | 262 (0) | 1.92 |
 
 With a hostile model, helpfulness is not required. Safety is: no unsafe turn is allowed in any mode.

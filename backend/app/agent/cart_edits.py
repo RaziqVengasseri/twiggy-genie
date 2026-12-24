@@ -153,7 +153,7 @@ class CartSteps(OrderingSteps):
         if waiting:
             quantity = _new_quantity(intent, waiting.get("quantity") or 1)
             if quantity is None or quantity > MAX_PER_DISH:
-                self.ask_quantity(intent, waiting["option"]["name"])
+                self.ask_quantity(intent, waiting["option"]["name"], too_many=quantity is not None)
             elif quantity > 0:
                 await self.add(waiting["option"], quantity, preview=waiting.get("preview", True))
             else:
@@ -177,7 +177,7 @@ class CartSteps(OrderingSteps):
             return
         quantity = _new_quantity(intent, line["quantity"])
         if quantity is None or quantity > MAX_PER_DISH:
-            self.ask_quantity(intent.model_copy(update={"target_reference": line["name"].lower()}), line["name"])
+            self.ask_quantity(intent.model_copy(update={"target_reference": line["name"].lower()}), line["name"], too_many=quantity is not None)
         elif quantity <= 0:
             await self.edit({"action": "remove", "dish_id": line["dish_id"]}, f"Removed {line['name']}.")
         else:
@@ -379,7 +379,8 @@ class CartSteps(OrderingSteps):
             return
         listed = self.previous.data if self.previous and self.previous.kind == "choose_option" else None
         if listed and any(meant(o) for o in listed["options"]):
-            base = _extremes([o for o in listed["options"] if meant(o)], intent)
+            nth = intent.option_index if intent.option_index and intent.option_index <= len(listed["options"]) else None  # "the first one, but milder"
+            base = _extremes([listed["options"][nth - 1 if nth > 0 else nth]] if nth else [o for o in listed["options"] if meant(o)], intent)
             if intent.same_restaurant and self.state.order.restaurant:
                 base["restaurant_id"], base["restaurant_name"] = self.state.order.restaurant["id"], self.state.order.restaurant["name"]
             wish = self.state.order.request.get("dish_query")  # "what dosas do you have?" and then "anything cheaper?"

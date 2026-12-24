@@ -54,6 +54,7 @@ class SearchExclusions(BaseModel):
     closed_restaurants: int = 0
     diet: int = 0
     allergens: int = 0
+    allergen_names: list[str] = Field(default_factory=list, description="Which of the user's allergens those dishes contain")
     price: int = 0
     eta: int = 0
     spice: int = 0

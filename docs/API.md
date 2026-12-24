@@ -41,7 +41,7 @@ The user's location is the city centre (the mean position of that city's restaur
 
 | Tool | Inputs | Output (structuredContent) |
 |---|---|---|
-| `search_restaurants` | `query?`, `cuisine?`, `veg_only?`, `jain_only?`, `nonveg_only?`, `max_price?`, `min_rating?`, `max_eta_minutes?`, `min_spice?`, `max_spice?`, `exclude_allergens?`, `include_closed?`, `limit?` (1–20, default 8), `match_all_words?`, `sort_by?` (`best` / `price` / `eta` / `mildest` / `spiciest`) | `results[]` (restaurant + up to 5 matching dishes with `eta_minutes`), `constraints`, `excluded` counts, `note` |
+| `search_restaurants` | `query?`, `cuisine?`, `veg_only?`, `jain_only?`, `nonveg_only?`, `max_price?`, `min_rating?`, `max_eta_minutes?`, `min_spice?`, `max_spice?`, `exclude_allergens?`, `include_closed?`, `limit?` (1–20, default 8), `match_all_words?`, `sort_by?` (`best` / `price` / `priciest` / `eta` / `mildest` / `spiciest`) | `results[]` (restaurant + up to 5 matching dishes with `eta_minutes`), `constraints`, `excluded` (how many dishes each rule removed, and `allergen_names`), `note` |
 | `get_menu` | `restaurant_id` | `restaurant`, `orderable`, `not_orderable_reason`, `dishes[]` with `allowed_for_user` and `blocked_reasons` |
 | `add_to_cart` | `dish_id`, `quantity=1`, `max_total?`, `replace_cart=false`, `budget_approval_id?` | `status` (`applied` / `pending_approval`), `message`, `cart`, `approval?` |
 | `edit_cart` | `action` (`set_quantity` / `remove` / `clear` / `replace` / `set_limit`), `dish_id?`, `quantity?`, `new_dish_id?`, `replace_cart?`, `max_total?`, `remove_limit=false`, `budget_approval_id?` | same as `add_to_cart` |

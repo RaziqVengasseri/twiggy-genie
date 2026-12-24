@@ -22,17 +22,19 @@ Answer = Literal["yes", "no", "other"]
 
 _FILLER = (
     "please", "pls", "thanks", "thank you", "genie", "ji", "now", "then", "just", "so", "and", "well", "oh",
-    "for this order", "for this order only", "this time", "for now", "actually", "sorry", "yet", "any more", "anymore", "after all",
+    "why not", "i said", "it's fine", "it is fine", "to me", "by me", "with me", "for me", "for this order", "for this order only", "this time", "for now", "actually", "sorry", "yet", "any more", "anymore", "after all",
 )
 _YES = (
     "yes", "yeah", "yep", "yup", "yea", "ya", "y", "haan", "sure", "ok", "okay", "alright", "all right", "fine",
     "absolutely", "definitely", "certainly", "of course", "go ahead", "go for it", "do it", "do that", "proceed",
-    "sounds good", "looks good", "that's fine", "that is fine", "that's ok", "that's okay", "correct",
+    *(f"{verb} {word}" for verb in ("sounds", "looks", "that sounds", "that looks", "it looks", "it sounds")
+      for word in ("good", "great", "perfect", "fine", "right", "correct", "ok", "okay")),
+    "let's do it", "please do", "i do", "that's fine", "that is fine", "that's ok", "that's okay", "correct",
     "that's correct", "that is correct", "that's right", "agreed", "i agree", "confirm", "confirmed", "i confirm",
     "confirm it", "confirm that", "confirm this", "i'm sure", "i am sure",
 )
 _NO = (
-    "no", "nope", "nah", "no thanks", "no thank you", "not now", "not yet", "not really", "don't", "dont", "do not",
+    "no", "nope", "nah", "no thanks", "no thank you", "not now", "not yet", "not really", "don't", "dont", "do not", "i don't", "i do not",
     "stop", "cancel", "cancel it", "cancel that", "cancel this",
     "never mind", "nevermind", "leave it", "skip", "skip it", "skip that", "forget it", "forget that", "wait",
     "hold on", "later", "maybe later", "decline", "i decline", "reject",
@@ -92,8 +94,11 @@ def _phrases(kind: str | None) -> dict[str, str]:
     return phrases
 
 
+_STRETCHED = re.compile(r"\b(yes|yeah|yep|yup|yea|ya|sure|ok|okay|no|nope|nah|please|fine)(?<=([a-z]))\2+\b")  # "yesss", "okkk", "nooo"
+
+
 def _clean(text: str) -> str:
-    low = text.lower().replace("’", "'").replace("‘", "'")
+    low = _STRETCHED.sub(r"\1", text.lower().replace("’", "'").replace("‘", "'"))
     low = re.sub(r"\bdont\b", "don't", re.sub(r"(?<=\d),(?=\d)", "", low))  # 2,058 -> 2058
     return re.sub(r"[^a-z0-9'₹?]+", " ", low).strip()
 

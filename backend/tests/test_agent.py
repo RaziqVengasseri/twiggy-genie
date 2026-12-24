@@ -242,7 +242,7 @@ async def test_a_model_that_says_confirm_places_nothing(app):
     uid = _user()
     agent = GenieAgent(app, LlmClient(transport=httpx.MockTransport(handler)), mcp_mode="asgi")
     r1 = await agent.run_turn(uid, "masala dosa")
-    r2 = await agent.run_turn(uid, "hmm the weather looks lovely", conversation_id=r1.conversation_id)
+    r2 = await agent.run_turn(uid, "hmm the sky looks lovely", conversation_id=r1.conversation_id)
     assert r2.usage["llm_calls"] == 1 and _orders(uid) == []
     assert r2.pending == "purchase_confirmation" and "place_order" not in [t["tool"] for t in r2.trace]
 

@@ -23,6 +23,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
 from app.agent.llm import LlmClient, LlmUsage
+from app.agent.topics import TOPICS
 from app.commerce.rules import KNOWN_ALLERGENS, normalize_allergens
 
 IntentName = Literal[
@@ -44,8 +45,8 @@ Spice = Literal["mild", "medium", "spicy", "less_spicy", "more_spicy"]
 Diet = Literal["veg", "jain", "eggetarian", "nonveg"]
 VEGAN_AVOIDS = ("dairy", "egg")
 Compare = Literal["cheaper", "faster", "different"]
-Topic = Literal["price", "total", "ingredients", "spice", "diet", "time", "address", "restaurant", "places", "preferences",
-                "order", "refund", "general"]
+# What a question is about: one of these, or a subject from the closed list in topics.py.
+BASIC_TOPICS = ("price", "total", "ingredients", "spice", "diet", "time", "restaurant", "places", "preferences", "order", "general")
 CUISINES = ("South Indian", "North Indian", "Chinese", "Biryani", "Street Food", "Healthy", "Desserts", "Seafood")
 QUALITIES = ("light", "healthy", "nice", "comfort", "filling", "heavy", "quick", "cheap", "fancy", "special", "tasty",
              "good")
@@ -70,6 +71,8 @@ class Intent(BaseModel):
     quantity: int | None = Field(default=None, ge=1, le=25)
     too_many: int | None = None  # "50 dosas": more than one order line may hold
     other_items: list[ItemWish] = Field(default_factory=list)  # "a dosa AND two idlis"
+    one_of: bool = False  # "a dosa OR an idli"
+    only: bool = False  # "only the dosa please"
     cuisine: str | None = None
     meal_type: Literal["breakfast", "lunch", "dinner", "snack", "dessert"] | None = None
     spice: Spice | None = None
@@ -79,6 +82,7 @@ class Intent(BaseModel):
     # Where from
     restaurant_name: str | None = None
     same_restaurant: bool = False
+    min_rating: float | None = Field(default=None, ge=1, le=5)  # "from a place rated 4.5 or more"
     other_restaurant: bool = False  # "from another restaurant"
     goes_with_cart: bool = False  # "a dessert to go with it"
     keep: list[str] = Field(default_factory=list)  # "remove everything except the dosa"
@@ -102,12 +106,14 @@ class Intent(BaseModel):
     compare: Compare | None = None
     quantity_change: int | None = Field(default=None, ge=-25, le=25)  # "one more" is +1
     option_index: int | None = Field(default=None, ge=-1, le=25)  # -1 is "the last one"
+    options: list[int] = Field(default_factory=list)  # "1 and 2", "the first two"; "both" and "all of them" set `every`
     # "the cheapest dosa" means of all dosas. "the cheapest one" also has target_reference "one": of the list just shown.
-    pick: Literal["cheapest", "mildest", "spiciest", "fastest", "best", "nearest"] | None = None
+    pick: Literal["cheapest", "priciest", "mildest", "spiciest", "fastest", "best", "nearest"] | None = None
     held: Literal["no", "if", "maybe", "undo"] | None = None  # why a command is no request, see mood.py
     # Questions
     is_question: bool = False
-    topic: Topic | None = None
+    topic: str | None = None
+    side_topic: str | None = None  # "a dosa, and I'll pay by card": Genie says something about it and still takes the order
     asked_allergens: list[str] = Field(default_factory=list)  # "does it contain nuts?"
     asked_diet: Diet | None = None  # "is it Jain?"
     # How we know
@@ -125,6 +131,11 @@ class Intent(BaseModel):
             if data.get(diet) == "vegan":
                 data[diet], data[allergens] = "veg", [*(data.get(allergens) or []), *VEGAN_AVOIDS]
         return data
+
+    @field_validator("topic", "side_topic")
+    @classmethod
+    def _known_topic(cls, value: str | None) -> str | None:
+        return value if value in BASIC_TOPICS or value in TOPICS else None
 
     @field_validator("cuisine")
     @classmethod
@@ -166,7 +177,7 @@ class Intent(BaseModel):
         return self.model_copy(update=lists | last | diets | ({"limit_wish": None} if others else {}))  # keeping a limit is no news
 
     def has_hard_constraints(self) -> bool:
-        return bool(self.max_total or self.max_eta_minutes or self.spice or self.diet or self.allergens)
+        return bool(self.max_total or self.min_rating or self.max_eta_minutes or self.spice or self.diet or self.allergens)
 
     def summary(self) -> dict[str, Any]:
         """What the API, the evals and the stored context show: only the fields that say something."""
@@ -219,8 +230,7 @@ _PROPERTIES: dict[str, Any] = {
     "target_reference": _nullable("string"),
     "compare": _nullable("string", ["cheaper", "faster", "different"]),
     "option_index": _nullable("integer"),
-    "topic": _nullable("string", ["price", "total", "ingredients", "spice", "diet", "time", "address", "restaurant",
-                                  "preferences", "order", "general"]),
+    "topic": _nullable("string", [*(t for t in BASIC_TOPICS if t != "places"), *TOPICS]),
 }
 # Strict mode: the provider guarantees the reply matches this shape, so every key must be listed as required.
 INTENT_SCHEMA: dict[str, Any] = {
@@ -236,10 +246,10 @@ intent, pick one:
 - refine: wants something else than the current dish, or complains about it (too hot, too expensive, too slow)
 - checkout: ready to review and order what is in the cart
 - browse: wants to see what is available. recommend: wants advice on what to pick
-- ask_price: asks what something costs. ask_info: any other question about food, a restaurant or the order
+- ask_price: asks what something costs. ask_info: any other question or remark, also about the service or you; give its topic
 - view_cart, track_order, cancel_order
 - set_preferences: only states an allergy, a diet or a limit, without asking for food
-- confirm, decline: only a yes or a no. greeting, help. other: not about food ordering
+- confirm, decline: only a yes or a no. greeting, help. other: makes no sense
 A question is never an order: "do you have dosas" is browse, "what does it cost" is ask_price.
 
 Fields:
@@ -252,7 +262,9 @@ Fields:
 - same_restaurant: "from there", "from the same place". max_total: rupees, only if stated
 - diet, allergens: restrictions in this message. my_diet, my_allergens: only those the user says about themselves
 - target_reference: which cart item an edit is about. compare: cheaper, faster or different
-- option_index: the number of a listed option. topic: what a question is about
+- option_index: the number of a listed option
+- topic: what a question or a remark is about: ingredients, spice, diet, time, restaurant, order (cancelling), preferences (what you
+  know about the user), {", ".join(TOPICS)}; general if none fits
 The context only explains words like "it" or "the second one". Never copy values from it into the form.
 
 Examples (keys left out here are null, false or []):
@@ -261,6 +273,7 @@ Examples (keys left out here are null, false or []):
 "a bit pricey, what else" -> {{"intent":"refine","compare":"cheaper"}}
 "nuts make me ill" -> {{"intent":"set_preferences","allergens":["peanut","tree_nut"],"my_allergens":["peanut","tree_nut"]}}
 "is the upma hot?" -> {{"intent":"ask_info","dish_query":"upma","topic":"spice"}}
+"any student price cuts?" -> {{"intent":"ask_info","topic":"offers"}}
 "two pani puris and a kulfi" -> {{"intent":"order_food","dish_query":"pani puri","quantity":2,"other_items":[{{"dish":"kulfi","quantity":1}}]}}
 "one of those crispy lentil crepes" -> {{"intent":"order_food","dish_query":"Masala Dosa","quantity":1}}
 "I'm hungry" -> {{"intent":"order_food","is_vague":true}}
@@ -404,10 +417,13 @@ def merge_intents(llm_intent: Intent | None, rules_intent: Intent) -> Intent:
         return stricter(rules.model_copy(update={"intent": "leave_as_is", "held": "maybe", "topic": "order", "source": "llm+rules"}),
                         llm_intent)
 
+    if merged.topic in TOPICS and merged.intent in ("other", "greeting", "help"):
+        merged.intent = "ask_info"  # the model named a subject from the closed list, and code has the answer to it
+
     # 2. Details. Only the rules fill these in; the model is not asked for them.
     for name in ("held", "limit_scope", "limit_wish", "unchecked", "avoid_dishes", "relax", "special_requests", "size",
                  "quantity_change", "too_many", "pick", "other_restaurant", "goes_with_cart", "keep", "every", "asked_allergens", "asked_diet",
-                 "recommendation_requested", "unread"):
+                 "recommendation_requested", "unread", "one_of", "only", "min_rating", "options", "side_topic"):
         setattr(merged, name, getattr(rules, name))
     # Both read these. After a clear command the rules' value wins, otherwise it only fills gaps.
     for name in ("dish_query", "quantity", "other_items", "cuisine", "meal_type", "spice", "qualities",
