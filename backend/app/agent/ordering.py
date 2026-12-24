@@ -64,11 +64,13 @@ class OrderingSteps(Turn):
             await self.choose_several(intent)
             return
         if intent.option_index or (intent.pick and intent.target_reference):
-            focus = self.state.focus or {}
-            if self.state.last_options:
-                await self.choose_again(intent)
-            elif intent.quantity == intent.option_index and focus.get("where") == "cart":  # "sorry, two": two of the dish that is there
+            focus, listed = self.state.focus or {}, [o["dish_id"] for o in self.state.last_options]
+            only_a_number = intent.quantity == intent.option_index and focus.get("where") == "cart"
+            another_one = focus.get("picked") and focus["dish_id"] in listed and (intent.quantity or 0) <= len(listed) and listed[(intent.quantity or 1) - 1] != focus["dish_id"]
+            if only_a_number and not another_one:  # "sorry, two": two of that dish
                 await self.run_steps([{"intent": {"intent": "change_quantity", "quantity": intent.quantity, "target_reference": "it", "certain": True}}])
+            elif self.state.last_options:
+                await self.choose_again(intent)
             else:
                 self.ask("Which dish would you like?")
             return
@@ -141,10 +143,16 @@ class OrderingSteps(Turn):
     async def ordered_before(self, intent: Intent, cart: dict[str, Any]) -> bool:
         """The dish is in the cart already. "Three dosas" then means three in all, and "the dosa" is the one that is there.
         "One dosa" next to two of them can mean both things, so that is asked. Only "add", "more" and "another" add to it."""
-        listed = self.previous and self.previous.kind == "choose_option"
+        listed = self.previous and self.previous.kind == "choose_option" and any(names_match(o["name"], intent.dish_query or "") for o in self.previous.data["options"])
         if intent.intent != "order_food" or not intent.dish_query or listed or intent.one_of or intent.restaurant_name or intent.other_restaurant:
             return False
         found = [self.lines_matching(cart, name) for name in (intent.dish_query, *(item.dish for item in intent.other_items))]
+        if len(found) == 1 and len(found[0]) > 1:  # two kinds of dosa are there
+            if intent.quantity or not intent.definite:
+                return False
+            self.say(f"It's in your cart already: {items_text(found[0])}.")
+            self.keep_waiting()
+            return True
         if any(len(lines) > 1 for lines in found) or not found[0] and not intent.other_items:
             return False
         if intent.other_items:
@@ -981,6 +989,8 @@ class OrderingSteps(Turn):
                 await self.replace_line(cart, line, chosen, quantity or line["quantity"])
                 return
         await self.add(chosen, amount, preview=data.get("preview", True))
+        if (self.state.focus or {}).get("dish_id") == chosen["dish_id"]:
+            self.state.focus["picked"] = True  # right after a pick, "sorry, two" is the second one of the list
 
 
 # --------------------------------------------------------------------------- helpers

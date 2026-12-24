@@ -75,6 +75,7 @@ class Intent(BaseModel):
     only: bool = False  # "only the dosa please"
     definite: bool = False  # "THE dosa": one the user knows, perhaps from the cart
     exactly: bool = False  # "just one dosa", "one dosa is enough"
+    taste: bool = False  # "I like dosas", "I prefer mild food": no order yet
     cuisine: str | None = None
     meal_type: Literal["breakfast", "lunch", "dinner", "snack", "dessert"] | None = None
     spice: Spice | None = None
@@ -168,6 +169,14 @@ class Intent(BaseModel):
             self.allergens or self.diet or self.unchecked or self.avoid_dishes or self.max_total or self.max_eta_minutes
             or self.limit_wish)
 
+    @property
+    def only_rules(self) -> bool:
+        """"Must be under 300", "without meat, within 30 minutes": how it must be, but not what. Next to an order it is a rule for that order."""
+        rules = self.max_total or self.max_eta_minutes or self.diet or self.allergens or self.unchecked or self.avoid_dishes
+        return self.intent == "order_food" and bool(rules) and not (
+            self.asks_for_food or self.has_food_signal() or self.qualities or self.spice or self.min_rating or self.quantity or self.size or self.pick
+            or self.option_index or self.options or self.target_reference or self.compare or self.other_items or self.one_of)
+
     def joined(self, others: list[Intent]) -> Intent:
         """Several facts as one: "no dairy, and keep it under 300"."""
         facts = [self, *others]
@@ -181,7 +190,8 @@ class Intent(BaseModel):
     def described_by(self, more: Intent) -> Intent | None:
         """"Two dosas, make them mild" is one wish. "Make it a vada" and "something cheaper" are not a description."""
         another = more.model_copy(update={"qualities": []}).has_food_signal()
-        if self.intent not in ("order_food", "add_item", "browse", "recommend") or self.other_items or self.one_of or another or more.compare or more.option_index:
+        named = self.intent == "refine" and (self.dish_query or self.asks_for_food) and not (more.size or more.quantity or more.spice)  # "lemon rice, less spice. I can't have dairy"
+        if not (named or self.intent in ("order_food", "add_item", "browse", "recommend")) or self.other_items or self.one_of or another or more.compare or more.option_index:
             return None
         said = {"spice": more.spice, "size": more.size, "quantity": more.quantity, "qualities": [*self.qualities, *more.qualities] if more.qualities else None}
         return self.joined([more]).model_copy(update={name: value for name, value in said.items() if value}) if any(said.values()) else None
@@ -433,7 +443,7 @@ def merge_intents(llm_intent: Intent | None, rules_intent: Intent) -> Intent:
     # 2. Details. Only the rules fill these in; the model is not asked for them.
     for name in ("held", "limit_scope", "limit_wish", "unchecked", "avoid_dishes", "relax", "special_requests", "size",
                  "quantity_change", "too_many", "pick", "other_restaurant", "goes_with_cart", "keep", "every", "asked_allergens", "asked_diet",
-                 "recommendation_requested", "unread", "one_of", "only", "definite", "exactly", "min_rating", "options", "side_topic"):
+                 "recommendation_requested", "unread", "one_of", "only", "definite", "exactly", "taste", "min_rating", "options", "side_topic"):
         setattr(merged, name, getattr(rules, name))
     # Both read these. After a clear command the rules' value wins, otherwise it only fills gaps.
     for name in ("dish_query", "quantity", "other_items", "cuisine", "meal_type", "spice", "qualities",

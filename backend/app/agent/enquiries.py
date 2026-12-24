@@ -79,6 +79,11 @@ class EnquirySteps(CartSteps):
             await self.list_restaurants(intent)
             return
         self.mention_unused_words(intent)
+        cart, here = self.state.cart or {}, await self.at_this_restaurant(intent)
+        if here:
+            self.offer(here[:4], intent.quantity, True, f"{cart['restaurant_name']}, where your cart is from, has {'these' if len(here) > 1 else 'this'}. "
+                       f"Would you like {'one of these' if len(here) > 1 else 'it'}?")
+            return
         found, data, args = await self.search(intent, None, 1)
         if found is None:
             return
@@ -88,6 +93,8 @@ class EnquirySteps(CartSteps):
             return
         if not found.fits:
             self.say(f"I couldn't find {intent.dish_query} exactly, but these are close.")
+        elif cart.get("items") and not (intent.pick or intent.other_restaurant or intent.compare):
+            self.say(f"{cart['restaurant_name']}, where your cart is from, has nothing more like that. One cart holds dishes from one restaurant.")
         if intent.pick:
             options = await self.rank(intent, options)
         different = _different_dishes(options)
@@ -99,6 +106,16 @@ class EnquirySteps(CartSteps):
             lead = (f"The {most(intent.pick)} {what} I can get you is {with_reason(options[0], intent.pick)}. "
                     f"Would you like {'one of these' if len(shown) > 1 else 'it'}?")
         self.offer(shown, intent.quantity, True, lead)
+
+    async def at_this_restaurant(self, intent: Intent) -> list[dict[str, Any]]:
+        """One cart holds one restaurant, so "do you have desserts?" with a filled cart is about that restaurant first."""
+        cart = self.state.cart or {}
+        if not cart.get("items") or intent.pick or intent.other_restaurant or intent.compare:
+            return []
+        menu = await self.read_menu(cart["restaurant_id"])
+        fits = self.match_menu(menu, intent, cart, 1).fits if menu and menu["orderable"] else []
+        there = set() if intent.dish_query else {base_name(line["name"]) for line in cart["items"]}
+        return _different_dishes(_best([o for o in fits if base_name(o["name"]) not in there], intent))
 
     def remember_wish(self, intent: Intent) -> None:
         cart = self.state.cart
@@ -189,10 +206,12 @@ class EnquirySteps(CartSteps):
             options = _best(self.beside_the_cart(intent, self.match_menu(menu, intent, None, 1).fits)) if menu["orderable"] else []
             data, args = {}, {}
         else:
-            found, data, args = await self.search(intent, None, 1)
-            if found is None:
-                return
-            options = found.fits or found.similar
+            options, data, args = await self.at_this_restaurant(intent), {}, {}
+            if not options:
+                found, data, args = await self.search(intent, None, 1)
+                if found is None:
+                    return
+                options = found.fits or found.similar
         if not options:
             await self.nothing_found(intent, None, data, args, intent.quantity or 1, True)
             return

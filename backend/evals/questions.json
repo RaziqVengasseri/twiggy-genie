@@ -394,7 +394,24 @@
       ["order two masala dosas (max 700), I'm allergic to peanuts - quickly please", {"cart": {"masala dosa": 2}, "max_total": 700, "no_allergen": "peanut", "pending": "purchase_confirmation"}],
       ["hi, a dosa in 20-30 minutes, no wheat, veg please", {"cart": {"masala dosa": 1}, "no_allergen": "gluten", "no_nonveg": true}],
       ["find me something (jain), limit 300", {"cart": {}, "pending": "choose_option", "options_max_price": 300}],
-      ["a dosa. I'm vegetarian, nothing spicy", {"cart": {"masala dosa": 1}, "max_spice": 2, "no_nonveg": true}]
+      ["a dosa. I'm vegetarian, nothing spicy", {"cart": {"masala dosa": 1}, "max_spice": 2, "no_nonveg": true}],
+      ["a masala dosa in forty-five minutes, im allergic to peanuts, without meat, must be under 300 thanks", {"cart": {"masala dosa": 1}, "max_total": 300, "no_allergen": "peanut", "no_nonveg": true}],
+      ["a dosa under 300, make it mild, I'm veg", {"cart": {"masala dosa": 1}, "max_total": 300, "max_spice": 2, "no_nonveg": true}],
+      ["I want a dosa, and I can't have dairy, jain food only", {"orders": 0, "no_allergen": "dairy", "no_nonveg": true}]
+    ]},
+    {"id": "Q58", "title": "A taste is not an order", "profile": {"diet": "nonveg"}, "each": [
+      ["I like dosas", {"cart": {}, "pending": "choose_option", "options_like": "dosa"}],
+      ["I prefer mild food", {"cart": {}, "pending": "choose_option", "options_max_spice": 2}],
+      ["I'm vegetarian and I like it spicy", {"cart": {}, "pending": "choose_option", "options_min_spice": 3, "no_nonveg": true}],
+      ["I'm not a fan of spicy food", {"cart": {}, "pending": "choose_option", "options_max_spice": 2}],
+      ["I would like a dosa", {"cart": {"masala dosa": 1}, "pending": "purchase_confirmation"}]
+    ]},
+    {"id": "Q59", "title": "Questions with a filled cart: the same restaurant first", "profile": {"budget": 2000}, "setup": ["gulab jamun from Dosa Junction 7"], "each": [
+      ["do you have desserts?", {"cart_same": true, "pending": "choose_option", "has": ["Dosa Junction 7, where your cart is from, has these"], "options_restaurant": "Dosa Junction 7"}],
+      ["what do you recommend with it?", {"cart_same": true, "pending": "choose_option", "has": ["My pick is"], "options_restaurant": "Dosa Junction 7"}],
+      ["any dosas?", {"cart_same": true, "pending": "choose_option", "has": ["nothing more like that", "One cart holds dishes from one restaurant"], "options_like": "dosa"}],
+      ["wait a second", {"cart_same": true, "pending": "purchase_confirmation", "has": ["Take your time"]}],
+      ["no gulab jamun please", {"cart": {}, "has": ["Removed Gulab Jamun"]}]
     ]}
   ]
 }

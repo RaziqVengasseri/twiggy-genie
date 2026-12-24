@@ -226,7 +226,7 @@ TOPICS: dict[str, Topic] = {
     # ----------------------------------------------------------------- small talk
     "thinking": Topic(
         r"^\W*(?:ok(?:ay)? |hmm+ |oh |well |just |please )*(?:let me (?:think|see|check|decide)\b.*|i(?:'ll| will) (?:think|decide|see)\b.*|i need (?:some |more )?(?:time|a (?:minute|moment|second|sec|while))\b.*|(?:one|a|1|just a) (?:sec(?:ond)?|min(?:ute)?|moment)(?: please)?|"
-        r"give me (?:a|one|some|two) (?:sec(?:ond)?|min(?:ute)?s?|moment|time)\b.*|hang on|(?:i(?:'m| am) )?(?:not (?:so |very |really |quite )?sure|undecided|thinking|confused)(?: yet| about (?:it|this|that))?|(?:ask|remind|tell) me (?:again )?later|"
+        r"give me (?:a|one|some|two) (?:sec(?:ond)?|min(?:ute)?s?|moment|time)\b.*|(?:(?:please )?(?:wait|hang on|hold on|hold it)\b[, ]*)+(?:(?:for )?(?:a|one|1|two|2|some|just a) ?(?:sec(?:ond)?s?|min(?:ute)?s?|moments?|bit|while|time))?(?: please)?|(?:i(?:'m| am) )?(?:not (?:so |very |really |quite )?sure|undecided|thinking|confused)(?: yet| about (?:it|this|that))?|(?:ask|remind|tell) me (?:again )?later|"
         r"i (?:don't|do not) know(?: yet)?|idk|hm+|um+|uh+|brb|be right back|maybe|perhaps|not decided(?: yet)?)" + _ENDS),
     "changed_mind": Topic(r"^\W*(?:ok(?:ay)? |sorry |wait |actually |oh |no )*i(?:'ve| have)? changed my mind" + _ENDS),
     "thanks": Topic(

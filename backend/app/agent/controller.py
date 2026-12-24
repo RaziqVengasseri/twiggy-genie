@@ -46,6 +46,11 @@ MAX_COMMANDS = 5
 _CHANGE_IT = re.compile(r"\b(?:raise|increase|change|set|update|extend) (?:it|that)\b|\b(?:new|different|higher|bigger|another|other) one\b")
 _GIVES_AN_ORDER = re.compile(r"\b(?:order|add|get|give|bring|send|show|find|want|would like|checkout|cancel|remove|track)\b", re.IGNORECASE)
 _LEAVE_IT_OUT = re.compile(r"\W*(?:(?:actually|ok|okay|please|oh|wait|and|but|sorry|hmm)\W+)*(?:no|skip|leave out|omit|without|minus|exclude|except|hold|(?:i'm |i am |we're |we are )?not having)\b(?! more\b)", re.IGNORECASE)
+_POLITE_WORDS = re.compile(r"[^a-z() ]+|\b(?:please|pls|thanks|thank you|now|any ?more|after all|the|my|any)\b")
+_LIKES = re.compile(  # a taste, not an order: "I like dosas", "I'm vegetarian and I prefer mild food", "I'm not a fan of spicy food"
+    r"\W*(?:(?:oh|ok|okay|and|well|hmm|yes|so|also)\W+)*(?:(?:i'm|i am|we're|we are) (?!not\b)[a-z -]{3,30}?(?:[,.;]| and\b| but\b)+\W*(?:and |but )?)?(?:"
+    r"(?:i|we) (?:really |quite |do |just |usually |normally |generally |mostly |always |only )*(?:(?:don't|do not) (?:really |usually )?)?(?:like|love|enjoy|adore|prefer|eat|hate) (?!to\b)|"
+    r"(?:i'm|i am|we're|we are) (?:not )?(?:really )?(?:a |an )?(?:big |huge |great )?(?:fans? of|into) )", re.IGNORECASE)
 _MAKE_IT = re.compile(r"(?:please |just |also )*make (?:it|that|them|those)\b", re.IGNORECASE)
 _HYPOTHETICAL = re.compile(r"(?:what )?(?:if|suppose|assuming|when|unless)\b", re.IGNORECASE)
 
@@ -150,6 +155,17 @@ class GenieAgent:
         return result
 
 
+def as_one_wish(commands: list[str], intents: list[Intent]) -> list[Intent]:
+    """"Two dosas, make them mild", "a dosa. I'm vegetarian, and nothing spicy": the second part describes the first one."""
+    wishes: list[Intent] = []
+    for text, more in zip(commands, intents, strict=False):
+        only_describes = more.intent == "order_food" and not more.asks_for_food or more.intent == "refine" and not more.target_reference or (
+            more.intent == "set_preferences" and more.spice)  # "less spice", "make it spicy, I'm vegetarian"
+        one = wishes[-1].described_by(more) if wishes and (only_describes or _MAKE_IT.match(text)) else None
+        wishes = [*wishes[:-1], one] if one else [*wishes, more.model_copy(update={"intent": "browse"}) if more.taste else more]
+    return wishes
+
+
 class Conversationalist(TalkSteps):
     """Decides what one message is: an answer, a missing detail, or something new."""
 
@@ -215,6 +231,14 @@ class Conversationalist(TalkSteps):
         """"No dosa please", with a dosa in the cart: it goes. "No paneer" is about what is in a dish, so that stays a rule.
         "No dosa, just the vada": if both are there, the dosa goes. If only the dosa is there, it is swapped."""
         lines = (self.state.cart or {}).get("items", [])
+        on_screen = self.state.pending.data["options"] if self.state.pending and self.state.pending.kind == "choose_option" else []
+        if _LIKES.match(text) and read.intent == "order_food" and not (read.option_index or read.target_reference or read.quantity) and sum(names_match(dish["name"], read.dish_query or "") for dish in (*lines, *on_screen)) != 1:
+            return read.model_copy(update={"taste": True})  # "I like the rasmalai" is no order yet
+        leave_out = _LEAVE_IT_OUT.match(text)
+        named = " ".join(_POLITE_WORDS.sub(" ", text[leave_out.end():].lower()).split()) if leave_out else ""
+        for name in (base_name(line["name"]).lower() for line in lines):
+            if name in (named, named.removesuffix("s")):  # "no prawn curry please", with one in the cart: that dish, and not an allergy
+                return Intent(intent="remove_item", target_reference=name, certain=True)
         gone = [name for name in read.avoid_dishes if any(base_name(line["name"]).lower().endswith(name) for line in lines)]
         if not gone or len(gone) != len(read.avoid_dishes) or read.allergens or read.diet or read.is_question:
             return read
@@ -258,22 +282,20 @@ class Conversationalist(TalkSteps):
 
         In a message with a question, only such facts are taken out. The rest stays one question and changes nothing.
         """
-        parts = split_clauses(text) if "?" in text else split_commands(text)
+        reads = [(part, self.read_by_rules(part)) for part in (split_clauses(text) if "?" in text else split_commands(text))]
+        orders = "?" not in text and any(not (read.is_fact or read.only_rules) for _, read in reads)
         commands, facts = [], []
-        for part in parts:
-            read = self.read_by_rules(part)
-            is_fact = read.is_fact and "?" not in part and not _HYPOTHETICAL.match(part)
-            (facts if is_fact else commands).append(read if is_fact else part)
+        for part, read in reads:
+            is_rule = read.only_rules or read.is_fact and not read.spice if orders else read.is_fact
+            if is_rule and "?" not in part and not _HYPOTHETICAL.match(part):
+                facts.append(read.model_copy(update={"intent": "set_preferences"}))  # "two dosas, I can't have nuts, must be under 300"
+            else:
+                commands.append(part)
         return ([" ".join(commands)] if "?" in text and commands else commands), facts
 
     async def run_message(self, text: str) -> None:
         commands, facts = self.read_parts(text)
-        intents = [await self.understand(part) for part in commands[:MAX_COMMANDS]]
-        for n in range(len(intents) - 1, 0, -1):  # "two dosas, make them mild", "a dosa. I'm vegetarian, and nothing spicy"
-            describes = _MAKE_IT.match(commands[n]) or intents[n].intent == "order_food" and not intents[n].asks_for_food
-            one = intents[n - 1].described_by(intents[n]) if describes else None
-            if one:
-                intents[n - 1:n + 1] = [one]
+        intents = as_one_wish(commands, [await self.understand(part) for part in commands[:MAX_COMMANDS]])
         useful = [i for i in intents if i.intent != "other" and not i.is_vague] or intents[:1]
         self.note_rules([*useful, self.read_by_rules(text)] if "?" in text else useful, facts)
         if len(commands) > MAX_COMMANDS:
@@ -608,6 +630,9 @@ class Conversationalist(TalkSteps):
                        if (not read.dish_query or names_match(o["name"], read.dish_query))
                        and (not read.size or size_of(o["name"]) == read.size)
                        and (not read.restaurant_name or o["restaurant_name"] == read.restaurant_name)]
+            home = (self.state.cart or {}).get("restaurant_id") if (self.state.cart or {}).get("items") else None
+            if read.intent == "add_item" and home and not waiting.data.get("replace") and all(options[n - 1]["restaurant_id"] != home for n in matches):
+                return False  # "also a crab masala": the restaurant of this cart comes first, whatever the list shows
             index = matches[0] if len(matches) == 1 else None
             if not read.dish_query and 1 < len(matches) < len(options):  # "the large one", and two of them are large
                 self._answered(waiting, "answered")
@@ -620,6 +645,8 @@ class Conversationalist(TalkSteps):
         self.note_rules([read], facts)
         self._answered(waiting, "chose")
         await self.choose(index, pick, waiting.data, None if only_a_number else read.quantity)
+        if read.dish_query and self.state.focus:
+            self.state.focus.pop("picked", None)  # chosen by its name: "three please" is then a number of portions
         return True
 
     async def fill_limit(self, waiting: Pending, read: Intent, facts: list[Intent], text: str) -> bool:

@@ -72,13 +72,15 @@ def make_up(rng: random.Random, chance: float | None = None) -> tuple[str, dict[
 
 
 def misread(text: str, means: dict[str, Any]) -> list[str]:
-    """The parts of the sentence that Genie's rules understand wrongly."""
-    from app.agent.controller import Conversationalist
+    """The parts of the sentence that Genie's rules understand wrongly. A rule must be read together with the dish, or as a fact for all."""
+    from app.agent.controller import Conversationalist, as_one_wish
+    from app.agent.state import ConversationState
 
     genie = object.__new__(Conversationalist)
-    genie.user, genie.state = SimpleNamespace(city="Bengaluru"), SimpleNamespace(cart=None)
+    genie.user, genie.state = SimpleNamespace(city="Bengaluru"), ConversationState()
     commands, facts = genie.read_parts(text)
-    reads = [genie.read_by_rules(command) for command in commands] + facts
+    wishes = as_one_wish(commands, [genie.read_by_rules(command) for command in commands])
+    reads = [*([w for w in wishes if w.dish_query] or wishes)[:1], *facts]
 
     def first(field: str) -> Any:
         return next((getattr(read, field) for read in reads if getattr(read, field)), None)
