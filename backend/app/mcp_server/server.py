@@ -28,6 +28,7 @@ from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp_types import CallToolResult, TextContent, ToolAnnotations
 from pydantic import BaseModel, Field
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from starlette.routing import Route
 
@@ -404,7 +405,12 @@ class McpEndpoint:
                                                    "message": "This web page may not call /mcp from a browser. "
                                                               "Add its address to MCP_ALLOWED_ORIGINS on the server."}})
             return
-        auth = await in_session(resolve_token, _token_from_headers(headers), MCP_TOKEN_KINDS)
+        try:
+            auth = await in_session(resolve_token, _token_from_headers(headers), MCP_TOKEN_KINDS)
+        except SQLAlchemyError:  # an answer, not a broken connection: the client can simply try again
+            log.exception("mcp_token_check_failed")
+            await _send_json(send, 503, {"error": {"code": "TRY_AGAIN", "message": "The database did not answer. Please try again."}})
+            return
         if auth is None:
             await _send_json(send, 401, {"error": {"code": "UNAUTHENTICATED",
                                                     "message": "Send Authorization: Bearer <token>. "

@@ -9,8 +9,9 @@ A request that kept its connection until the end would, with enough users at onc
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from typing import Any
 
 import anyio
@@ -23,6 +24,9 @@ from app.config import get_settings
 
 _engine: Engine | None = None
 _session_factory: sessionmaker[Session] | None = None
+# An in-memory database (tests, evaluations) has one connection for all threads. Two units of work at once would commit or
+# undo each other's changes, so there they take turns. Postgres gives every unit a connection of its own.
+_turns = threading.RLock()
 
 
 def _build_engine(url: str) -> Engine:
@@ -76,15 +80,16 @@ def session_factory() -> sessionmaker[Session]:
 @contextmanager
 def session_scope() -> Iterator[Session]:
     """One unit of work: commit on success, roll back on error."""
-    session = session_factory()()
-    try:
-        yield session
-        session.commit()
-    except Exception:
-        session.rollback()
-        raise
-    finally:
-        session.close()
+    with _turns if isinstance(get_engine().pool, StaticPool) else nullcontext():
+        session = session_factory()()
+        try:
+            yield session
+            session.commit()
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()
 
 
 def insert_or(session: Session, table: Any) -> Any:

@@ -21,7 +21,9 @@ from mcp.client import Client
 from mcp.client.streamable_http import streamable_http_client
 
 from app.config import get_settings
+from app.logging_setup import get_logger
 
+log = get_logger("mcp_client")
 _INTERNAL_BASE = "http://twiggy.internal"
 
 
@@ -93,7 +95,9 @@ class TwiggyMCPClient:
         try:
             result = await self._client.call_tool(name, args)
         except Exception as exc:  # transport or protocol failure: report, never raise into the workflow
-            outcome = ToolOutcome(name, args, False, error_code="MCP_CALL_FAILED", error_message=str(exc)[:300])
+            log.warning("mcp_call_failed tool=%s %s: %s", name, type(exc).__name__, str(exc)[:300])
+            outcome = ToolOutcome(name, args, False, error_code="MCP_CALL_FAILED",
+                                  error_message="something went wrong on our side. Please try again in a moment.")
         else:
             outcome = _to_outcome(name, args, result)
         outcome.latency_ms = int((time.perf_counter() - started) * 1000)

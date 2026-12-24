@@ -6,12 +6,18 @@ results and structured errors. The graders' hidden tests take the same path.
 
 from __future__ import annotations
 
+import anyio
+import httpx
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import text
+from sqlalchemy.exc import OperationalError
 
 from app.agent.mcp_client import TwiggyMCPClient
+from app.db import in_session
 from app.main import create_app
 from app.mcp_server.server import REQUIRED_TOOLS
+from app.models import LlmCallLog
 
 pytestmark = pytest.mark.anyio
 
@@ -108,6 +114,31 @@ async def test_full_order_flow_over_mcp(app):
 
         cancelled = await client.call("cancel_order", {"order_id": order_id})
         assert cancelled.ok and cancelled.data["status"] == "CANCELLED"
+
+
+async def test_a_database_error_gives_an_answer_and_not_a_broken_connection(app, monkeypatch):
+    """Without this, the error ended Genie's MCP session and the user read "Connection closed"."""
+
+    def no_answer(*_args):
+        raise OperationalError("SELECT 1", {}, Exception("the database is waking up"))
+
+    monkeypatch.setattr("app.mcp_server.server.resolve_token", no_answer)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as http:
+        r = await http.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, headers={"Authorization": "Bearer x"})
+    assert r.status_code == 503 and r.json()["error"]["code"] == "TRY_AGAIN" and "waking" not in r.text
+
+
+async def test_work_at_the_same_moment_does_not_disturb_each_other(engine):
+    """An in-memory database has one connection for all threads: "cannot commit - no transaction is active"."""
+
+    def count_up(session) -> None:
+        session.execute(text("SELECT 1"))
+        session.add(LlmCallLog(purpose="intent", model="m", latency_ms=1, ok=True))
+
+    async with anyio.create_task_group() as group:
+        for _ in range(200):
+            group.start_soon(in_session, count_up)
+    assert await in_session(lambda session: session.query(LlmCallLog).count()) == 200
 
 
 async def test_the_rarer_results_fit_the_published_schemas_too(app):
