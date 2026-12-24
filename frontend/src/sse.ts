@@ -2,7 +2,7 @@
 export type ChatEvent = { type: string; [key: string]: unknown };
 
 export async function streamChat(
-  body: { message: string; conversation_id?: string | null; action?: "confirm" | "decline" | null },
+  body: { message: string; conversation_id?: string | null; action?: "confirm" | "decline" | null; pending_id?: string | null },
   onEvent: (event: ChatEvent) => void,
   signal?: AbortSignal,
 ): Promise<void> {

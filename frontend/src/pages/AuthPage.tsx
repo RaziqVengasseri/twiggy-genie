@@ -37,7 +37,7 @@ export default function AuthPage({ meta, onAuthenticated }: { meta: Meta | null;
 
   return (
     <div className="min-h-full bg-gradient-to-b from-brand-50 to-stone-50">
-      <div className="mx-auto grid max-w-6xl gap-10 px-4 py-10 lg:grid-cols-2 lg:py-16">
+      <div className="mx-auto grid max-w-6xl grid-cols-1 gap-10 px-4 py-10 lg:grid-cols-2 lg:py-16">
         <section className="flex flex-col justify-center">
           <span className="mb-6 flex h-12 w-12 items-center justify-center rounded-2xl bg-brand-600 text-2xl font-bold text-white">T</span>
           <h1 className="text-4xl font-bold tracking-tight text-stone-900 sm:text-5xl">

@@ -3,7 +3,10 @@ import { api } from "../api";
 import { OrderCard } from "../components/Cards";
 import type { Order } from "../types";
 
-// Status is computed by the server from persisted timestamps; we simply re-read it every 10 seconds.
+const FINISHED = ["DELIVERED", "CANCELLED"];
+
+// Status is computed by the server from persisted timestamps, so we only need to read it again. We do that every
+// 10 seconds while an order is on its way and the tab is visible; otherwise it would keep the free database awake.
 export default function OrdersPage() {
   const [orders, setOrders] = useState<Order[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -14,11 +17,20 @@ export default function OrdersPage() {
       .then((r) => setOrders(r.orders))
       .catch((e) => setError(e.message));
 
+  const active = orders?.some((o) => !FINISHED.includes(o.status)) ?? false;
+
   useEffect(() => {
     load();
-    const timer = window.setInterval(load, 10_000);
-    return () => window.clearInterval(timer);
+    const onVisible = () => document.visibilityState === "visible" && load();
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
   }, []);
+
+  useEffect(() => {
+    if (!active) return;
+    const timer = window.setInterval(() => document.visibilityState === "visible" && load(), 10_000);
+    return () => window.clearInterval(timer);
+  }, [active]);
 
   const cancel = async (id: string) => {
     setError(null);

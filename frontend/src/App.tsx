@@ -8,11 +8,11 @@ import ProfilePage from "./pages/ProfilePage";
 import ConnectPage from "./pages/ConnectPage";
 
 type Page = "genie" | "orders" | "profile" | "connect";
-const PAGES: { id: Page; label: string }[] = [
+const PAGES: { id: Page; label: string; short?: string }[] = [
   { id: "genie", label: "Genie" },
   { id: "orders", label: "Orders" },
   { id: "profile", label: "Profile" },
-  { id: "connect", label: "Connect an assistant" },
+  { id: "connect", label: "Connect an assistant", short: "Connect" },
 ];
 
 function pageFromHash(): Page {
@@ -58,23 +58,24 @@ export default function App() {
   return (
     <div className="flex h-full flex-col">
       <header className="sticky top-0 z-20 border-b border-stone-200 bg-white/90 backdrop-blur">
-        <div className="mx-auto flex max-w-7xl items-center gap-4 px-4 py-3">
+        <div className="mx-auto flex max-w-7xl items-center gap-2 px-3 py-3 sm:gap-4 sm:px-4">
           <button onClick={() => navigate("genie")} className="flex items-center gap-2" aria-label="Twiggy Genie home">
             <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand-600 text-lg font-bold text-white">T</span>
             <span className="hidden text-lg font-semibold tracking-tight sm:block">
               Twiggy <span className="text-brand-600">Genie</span>
             </span>
           </button>
-          <nav className="flex flex-1 gap-1 overflow-x-auto scrollbar-thin">
+          <nav className="flex flex-1 gap-0.5 overflow-x-auto scrollbar-none sm:gap-1">
             {PAGES.map((p) => (
               <button
                 key={p.id}
                 onClick={() => navigate(p.id)}
-                className={`whitespace-nowrap rounded-lg px-3 py-1.5 text-sm font-medium transition ${
+                className={`whitespace-nowrap rounded-lg px-1.5 py-1.5 text-[13px] font-medium transition sm:px-3 sm:text-sm ${
                   page === p.id ? "bg-brand-50 text-brand-700" : "text-stone-600 hover:bg-stone-100"
                 }`}
               >
-                {p.label}
+                <span className={p.short ? "hidden sm:inline" : ""}>{p.label}</span>
+                {p.short && <span className="sm:hidden">{p.short}</span>}
               </button>
             ))}
           </nav>
@@ -85,7 +86,7 @@ export default function App() {
               {user.profile?.allergens.length ? ` · no ${user.profile.allergens.join(", ")}` : ""}
             </div>
           </div>
-          <button onClick={logout} className="rounded-lg px-3 py-1.5 text-sm text-stone-600 hover:bg-stone-100">
+          <button onClick={logout} className="whitespace-nowrap rounded-lg px-1.5 py-1.5 text-[13px] text-stone-600 hover:bg-stone-100 sm:px-3 sm:text-sm">
             Log out
           </button>
         </div>

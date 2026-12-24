@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { streamChat, type ChatEvent } from "../sse";
-import type { Cart, ChatCard, ChatMessage, Meta, TraceEntry, Usage, User } from "../types";
+import type { Cart, ChatCard, ChatContext, ChatMessage, Meta, TraceEntry, Usage, User } from "../types";
 import CardView from "../components/Cards";
 import ToolTrace from "../components/ToolTrace";
 import CartPanel from "../components/CartPanel";
+import ContextBar from "../components/ContextBar";
 import { useRecorder, useSpeech } from "../hooks/useVoice";
 
 const SUGGESTIONS = [
@@ -18,11 +19,32 @@ const SUGGESTIONS = [
 let idCounter = 0;
 const newId = () => `m${Date.now()}_${idCounter++}`;
 
+// "Yes" and "No" are sent as actions tied to the question; other choices are sent as text.
+function QuickReplies({ replies, onSend }: { replies: string[]; onSend: (text: string, action?: "confirm" | "decline") => void }) {
+  const actions: Record<string, "confirm" | "decline"> = { Yes: "confirm", No: "decline" };
+  return (
+    <div className="mt-3 flex flex-wrap gap-2">
+      {replies.map((reply) => (
+        <button
+          key={reply}
+          onClick={() => (actions[reply] ? onSend("", actions[reply]) : onSend(reply))}
+          className={`rounded-lg px-4 py-1.5 text-sm font-semibold ${
+            reply === "Yes" ? "bg-brand-600 text-white hover:bg-brand-700" : "border border-stone-300 bg-white text-stone-700 hover:bg-stone-50"
+          }`}
+        >
+          {reply}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export default function GeniePage({ user, meta }: { user: User; meta: Meta | null }) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [conversations, setConversations] = useState<{ id: string; title: string }[]>([]);
   const [cart, setCart] = useState<Cart | null>(null);
+  const [context, setContext] = useState<ChatContext | null>(null);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [cartOpen, setCartOpen] = useState(false);
@@ -50,6 +72,7 @@ export default function GeniePage({ user, meta }: { user: User; meta: Meta | nul
     setBusy(true);
     setInput("");
     const shown = message || (action === "confirm" ? "Yes, go ahead." : "No.");
+    const pendingId = action ? (messages[messages.length - 1]?.pendingId ?? null) : null;
     setMessages((prev) => [
       ...prev.map((m) => ({ ...m, pending: null })),
       { id: newId(), role: "user", text: shown, cards: [], trace: [] },
@@ -82,7 +105,16 @@ export default function GeniePage({ user, meta }: { user: User; meta: Meta | nul
           break;
         case "done":
           setConversationId(String(event.conversation_id));
-          patchLast((m) => ({ ...m, streaming: false, status: undefined, usage: event.usage as Usage, pending: (event.pending as string) ?? null }));
+          setContext(event.context as ChatContext);
+          patchLast((m) => ({
+            ...m,
+            streaming: false,
+            status: undefined,
+            usage: event.usage as Usage,
+            pending: (event.pending as string) ?? null,
+            pendingId: (event.pending_id as string) ?? null,
+            quickReplies: (event.quick_replies as string[]) ?? [],
+          }));
           break;
         case "error":
           patchLast((m) => ({ ...m, streaming: false, status: undefined, text: `⚠ ${String(event.message)}` }));
@@ -90,7 +122,7 @@ export default function GeniePage({ user, meta }: { user: User; meta: Meta | nul
       }
     };
     try {
-      await streamChat({ message, conversation_id: conversationId, action: action ?? null }, onEvent);
+      await streamChat({ message, conversation_id: conversationId, action: action ?? null, pending_id: pendingId }, onEvent);
     } catch {
       onEvent({ type: "error", message: "Connection lost. Please try again." });
     } finally {
@@ -105,21 +137,28 @@ export default function GeniePage({ user, meta }: { user: User; meta: Meta | nul
   const openConversation = async (id: string) => {
     const data = await api.conversation(id);
     setConversationId(id);
+    setContext(data.context);
     setMessages(
-      data.messages.map((m, i) => ({
-        id: newId(),
-        role: m.role,
-        text: m.text,
-        cards: (m.cards as ChatCard[]) ?? [],
-        trace: (m.trace as TraceEntry[]) ?? [],
-        usage: m.usage as Usage | null,
-        pending: i === data.messages.length - 1 ? data.pending : null,
-      })),
+      data.messages.map((m, i) => {
+        const last = i === data.messages.length - 1;
+        return {
+          id: newId(),
+          role: m.role,
+          text: m.text,
+          cards: (m.cards as ChatCard[]) ?? [],
+          trace: (m.trace as TraceEntry[]) ?? [],
+          usage: m.usage as Usage | null,
+          pending: last ? data.pending : null,
+          pendingId: last ? data.pending_id : null,
+          quickReplies: last ? data.quick_replies : [],
+        };
+      }),
     );
   };
 
   const newChat = () => {
     setConversationId(null);
+    setContext(null);
     setMessages([]);
   };
 
@@ -130,7 +169,7 @@ export default function GeniePage({ user, meta }: { user: User; meta: Meta | nul
       {/* Conversations */}
       <aside className="hidden border-r border-stone-200 lg:flex lg:flex-col">
         <div className="p-3">
-          <button onClick={newChat} className="w-full rounded-lg border border-stone-300 bg-white py-2 text-sm font-medium hover:bg-stone-50">
+          <button onClick={newChat} disabled={busy} className="w-full rounded-lg border border-stone-300 bg-white py-2 text-sm font-medium hover:bg-stone-50 disabled:opacity-40">
             + New chat
           </button>
         </div>
@@ -139,6 +178,7 @@ export default function GeniePage({ user, meta }: { user: User; meta: Meta | nul
             <button
               key={c.id}
               onClick={() => openConversation(c.id)}
+              disabled={busy}
               className={`mb-1 block w-full truncate rounded-lg px-3 py-2 text-left text-sm ${
                 c.id === conversationId ? "bg-brand-50 text-brand-700" : "text-stone-600 hover:bg-stone-100"
               }`}
@@ -197,6 +237,9 @@ export default function GeniePage({ user, meta }: { user: User; meta: Meta | nul
                             ))}
                           </div>
                         )}
+                        {m === lastAssistant && !busy && !!m.quickReplies?.length && (
+                          <QuickReplies replies={m.quickReplies} onSend={send} />
+                        )}
                         <ToolTrace trace={m.trace} usage={m.usage} live={m.streaming && m.trace.length > 0} />
                       </div>
                     </div>
@@ -210,6 +253,7 @@ export default function GeniePage({ user, meta }: { user: User; meta: Meta | nul
         {/* Composer */}
         <div className="border-t border-stone-200 bg-white px-4 py-3">
           <div className="mx-auto max-w-3xl">
+            <ContextBar context={context} user={user} />
             {(recorder.error || recorder.transcribing) && (
               <div className={`mb-2 text-xs ${recorder.error ? "text-red-600" : "text-stone-500"}`}>
                 {recorder.error ?? "Transcribing… you can edit the text before sending."}
@@ -247,8 +291,9 @@ export default function GeniePage({ user, meta }: { user: User; meta: Meta | nul
                     send(input);
                   }
                 }}
-                placeholder={recorder.recording ? "Listening…" : "Ask Genie, e.g. “a light jain lunch under ₹250”"}
-                className="max-h-36 min-h-11 flex-1 resize-none rounded-xl border border-stone-300 px-3 py-2.5 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100"
+                aria-label="Message to Genie"
+                placeholder={recorder.recording ? "Listening…" : "What would you like to eat?"}
+                className="field-sizing-content max-h-36 min-h-11 min-w-0 flex-1 resize-none rounded-xl border border-stone-300 px-3 py-2.5 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100"
               />
               <button
                 disabled={busy || !input.trim()}
@@ -266,9 +311,14 @@ export default function GeniePage({ user, meta }: { user: User; meta: Meta | nul
                   </>
                 )}
               </label>
-              <button className="font-medium text-brand-700 lg:hidden" onClick={() => setCartOpen(true)}>
-                Cart ({cart?.item_count ?? 0})
-              </button>
+              <div className="flex gap-4 font-medium text-brand-700 lg:hidden">
+                {messages.length > 0 && (
+                  <button onClick={newChat} disabled={busy} className="disabled:opacity-40">
+                    New chat
+                  </button>
+                )}
+                <button onClick={() => setCartOpen(true)}>Cart ({cart?.item_count ?? 0})</button>
+              </div>
             </div>
           </div>
         </div>

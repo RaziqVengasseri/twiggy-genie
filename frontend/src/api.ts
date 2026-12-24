@@ -1,5 +1,5 @@
 // Thin fetch wrapper. The session lives in an httpOnly cookie, so no token handling happens in JavaScript.
-import type { Cart, CartMutation, Meta, Order, PersonalToken, User } from "./types";
+import type { Cart, CartMutation, ChatContext, Meta, Order, PersonalToken, User } from "./types";
 
 export class ApiError extends Error {
   constructor(
@@ -65,6 +65,9 @@ export const api = {
       id: string;
       title: string;
       pending: string | null;
+      pending_id: string | null;
+      quick_replies: string[];
+      context: ChatContext;
       messages: { role: "user" | "assistant"; text: string; cards: never[]; trace: never[]; usage: never }[];
     }>(`/api/conversations/${id}`),
 

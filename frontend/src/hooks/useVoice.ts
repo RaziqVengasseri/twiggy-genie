@@ -3,6 +3,9 @@ import { api } from "../api";
 
 // Push-to-talk: record with MediaRecorder, send the clip to /api/voice/transcribe (Groq Whisper),
 // and hand back an editable transcript. Nothing is ordered until the user sends the (corrected) text.
+const MAX_SECONDS = 60;
+const MAX_BYTES = 4_000_000; // the hosting platform refuses request bodies above 4.5 MB
+
 export function useRecorder(onTranscript: (text: string) => void) {
   const [recording, setRecording] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
@@ -26,6 +29,10 @@ export function useRecorder(onTranscript: (text: string) => void) {
           setError("That was too short. Hold the mic button while you speak.");
           return;
         }
+        if (blob.size > MAX_BYTES) {
+          setError("That recording is too long. Please keep it under a minute.");
+          return;
+        }
         setTranscribing(true);
         try {
           const { text } = await api.transcribe(blob);
@@ -40,6 +47,12 @@ export function useRecorder(onTranscript: (text: string) => void) {
       recorder.current = mr;
       mr.start();
       setRecording(true);
+      window.setTimeout(() => {
+        if (mr.state === "recording") {
+          mr.stop();
+          setRecording(false);
+        }
+      }, MAX_SECONDS * 1000);
     } catch {
       setError("Microphone permission was denied.");
     }

@@ -149,6 +149,15 @@ export interface Usage {
   intent_source: string;
 }
 
+// What Genie keeps in mind, grouped by how long it lasts (backend/app/agent/policy.py).
+export interface ChatContext {
+  saved: { diet: string; allergens: string[]; default_budget: number | null; city: string };
+  chat: string[];
+  order: string[];
+  wishes: string[];
+  restaurant: string | null;
+}
+
 export interface ChatMessage {
   id: string;
   role: "user" | "assistant";
@@ -158,7 +167,9 @@ export interface ChatMessage {
   usage?: Usage | null;
   status?: string;
   streaming?: boolean;
-  pending?: string | null;
+  pending?: string | null; // the question this reply ends with
+  pendingId?: string | null; // sent back with a button, so an old button cannot answer a newer question
+  quickReplies?: string[];
 }
 
 export interface PersonalToken {

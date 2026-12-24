@@ -25,7 +25,7 @@ export function Spice({ level }: { level: number }) {
 
 function OptionsCard({ options, onChoose, disabled }: { options: DishOption[]; onChoose: (i: number) => void; disabled: boolean }) {
   return (
-    <div className="grid gap-2 sm:grid-cols-3">
+    <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
       {options.map((o, i) => (
         <div key={o.dish_id} className="flex flex-col rounded-xl border border-stone-200 bg-white p-3">
           <div className="flex items-start gap-2">
@@ -81,7 +81,7 @@ function PreviewCard({ p, onConfirm, onDecline, active }: { p: Preview; onConfir
           </li>
         ))}
       </ul>
-      <div className="mt-3 grid gap-1 text-xs text-stone-600 sm:grid-cols-2">
+      <div className="mt-3 grid grid-cols-1 gap-1 text-xs text-stone-600 sm:grid-cols-2">
         <div>🛵 Arrives in about {p.eta_minutes} min</div>
         <div className="truncate">📍 {p.delivery_address}</div>
       </div>
