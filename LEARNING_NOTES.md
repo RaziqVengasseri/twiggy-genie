@@ -1,0 +1,1011 @@
+# Twiggy Genie: learning notes
+
+These notes explain the real code in this repository so you can defend every decision in the walkthrough.
+
+**Status (24 December 2026).** Every component is built. 575 tests pass on Postgres (569 on SQLite, where 6 tests that need
+real row locks are skipped). The 40 supplied requests score 40/40 with 0 violations, with and without the real Groq model. 88
+longer conversations behave as expected without a model and have 0 unsafe turns with every model, real or pretend. Voice was
+tested with the real Whisper model. The Vercel deployment still has to be checked with an account.
+
+**Short on time?** Read A1, A3, B8, B11, C2, C4 and C6, then practise with C10.
+
+---
+
+## Part A: the big picture
+
+### A1. What we built
+
+Twiggy is a food-delivery app. Customers order by chatting, either in Twiggy's own assistant (Genie) or in
+any MCP-capable assistant such as Claude Desktop or Cursor. Everything runs in one FastAPI app:
+
+```mermaid
+flowchart TB
+    UI["React web app<br/>chat, cart, voice"] -->|cookie session, SSE| API
+    EXT["Claude Desktop / Cursor / MCP Inspector"] -->|MCP over HTTP, bearer token| MCP
+    EVAL["Graders and our eval runner"] -->|POST /api/eval/token| API
+    EVAL -->|bearer token| MCP
+    subgraph APP["FastAPI app (one deployment)"]
+        API["REST routes<br/>auth, profile, tokens, cart views, chat"]
+        AGENT["Genie agent<br/>hybrid workflow controller"]
+        MCP["MCP server /mcp<br/>typed tools"]
+        CORE["Commerce engine<br/>catalogue, rules, cart, approvals, orders"]
+    end
+    API --> AGENT
+    AGENT -->|real MCP client, agent token| MCP
+    AGENT -->|intent extraction| LLM["Groq LLM"]
+    API --> CORE
+    MCP --> CORE
+    CORE --> DB[("PostgreSQL / Neon")]
+```
+
+The key idea: **the commerce engine is the only code that changes carts and orders, and it enforces every
+rule.** Genie, outside assistants and graders all reach it through the same MCP tools. A client that skips
+Genie still meets every check.
+
+### A2. Recommended reading order
+
+1. `backend/app/models.py`: the schema. Everything else manipulates these tables.
+2. `backend/app/commerce/rules.py`: the diet and allergen guardrails (small and central).
+3. `backend/app/commerce/cart.py`: `_apply_change`, the heart of cart safety and budget approvals.
+4. `backend/app/commerce/orders.py`: `preview_order` and `place_order`, the confirmation flow.
+5. `backend/app/commerce/simulator.py`: order status from timestamps.
+6. `backend/app/auth/service.py`: tokens, sessions, the eval-token contract.
+7. `backend/app/mcp_server/server.py`: how tools wrap the engine (`_run`, `McpEndpoint`).
+8. `backend/app/agent/workflows.py` (one table: which action may use which tools), then `state.py` and `policy.py`
+   (what Genie remembers), then `controller.py` (start at `Conversationalist.handle`).
+9. `backend/app/agent/intent.py` (the form the model fills in) and `answers.py` (what counts as a yes).
+10. `backend/app/api/routes_chat.py` (SSE), then `frontend/src/pages/GeniePage.tsx` and `sse.ts`.
+11. `backend/evals/conversations.json`, `evals/run_conversations.py`, `evals/run_evals.py` and `evals/results/HISTORY.md`.
+12. Tests as examples: `tests/test_commerce.py` → `test_mcp.py` → `test_policy.py` → `test_agent.py`.
+
+`parser.py`, `ordering.py` and `cart_edits.py` are long. Read them only for a question you have, not from top to bottom.
+
+### A3. Architectural decisions
+
+| Decision | Chosen | Main alternative | Why |
+|---|---|---|---|
+| Shape | Modular monolith (one FastAPI app, separate modules) | Microservices | One place for invariants; one deploy; solo 5-day build |
+| Rule enforcement | Plain Python functions called on every write | Rules in the LLM prompt | Prompts can be ignored or injected; code cannot. Graders test via MCP, bypassing Genie |
+| Database | PostgreSQL (Neon), SQLAlchemy, Alembic | MongoDB, SQLite | Transactions, UNIQUE/CHECK constraints and row locks protect money and orders |
+| Order lifecycle | Status derived from persisted timestamps | Background worker or queue | Serverless has no always-on worker; deterministic and testable |
+| Concurrency | Lock on the user's cart row + cart version + conditional UPDATE + UNIQUE constraint | Locks in Python | The database enforces it even across many server instances |
+| Agent | The model fills in a form, a table in code picks the tools | A model that picks tools in a loop | Predictable, 0 to 1 model calls per message, safe even if the model is wrong |
+| Memory | Named fields, each with an end (saved, this chat, this order, this question) | The whole chat history in the prompt | Exact values for allergies and limits, and nothing stays longer than it should |
+| Credentials | Opaque random tokens, SHA-256 hashed in one table | JWTs | Instantly revocable; one lookup path for every token kind |
+| Untrusted text | Strip instruction-like sentences + structural safeguards | Trust the model to ignore it | Defence in depth; structure makes injection harmless even if the model is fooled |
+
+---
+
+## Part B: components
+
+Each component follows the same ten points: what and why, how it works, why this approach, alternatives,
+concepts, files, interactions, edge cases, interview questions and follow-ups.
+
+### B1. Configuration and project foundation
+
+1. **What and why.** All settings (database URL, thresholds, token lifetimes, LLM config) come from environment
+   variables, so the same code runs locally, in tests and on Vercel without edits. No secret is in the repo.
+2. **How.** `Settings` (pydantic-settings) reads env vars and `backend/.env`. `get_settings()` is cached.
+   `sqlalchemy_url` rewrites Neon's `postgres://` URLs to the psycopg 3 driver. `db.py` creates the engine lazily so
+   tests can swap databases (`configure_engine`). SQLite gets `PRAGMA foreign_keys=ON`. A request borrows a database
+   connection for one piece of work and gives it back at once (`session_scope`, `in_session`).
+3. **Why.** The [twelve-factor](https://12factor.net/config) config pattern: one build, many environments.
+4. **Alternatives.** Hard-coded constants (simple, but every change is a code change); a config file per env
+   (easy to commit secrets by mistake).
+5. **Concepts.** Environment-based config, connection pooling, lazy initialisation. `DB_POOL=queue` keeps up to 10
+   connections open and reuses them, which matters when the database is reached over a network. `DB_POOL=null` opens a new
+   one each time. Neon's own pooler sits in between, so many small app instances do not overload the database.
+6. **Files.** `app/config.py`, `app/db.py`, `app/timeutil.py`, `.env.example`.
+7. **Interactions.** Every module reads `get_settings()`; services take a `Session` from `db.py`.
+8. **Edge cases.** Missing `GROQ_API_KEY` → Genie falls back to its rule-based parser instead of crashing.
+   Timestamps are naive UTC everywhere so Postgres and SQLite compare them the same way.
+9. **Interview Q&A.** *Why naive UTC?* SQLite drops time zones; mixing aware and naive datetimes raises errors.
+   One convention (UTC, no tzinfo) avoids both; the API adds a trailing `Z` when serialising.
+10. **Follow-ups.** *How would you manage secrets in production?* Vercel environment variables (encrypted at rest),
+    never in git; rotate keys; `.env.example` documents names only.
+
+### B2. Database design, migrations and seeding
+
+1. **What and why.** A relational schema for users, catalogue, carts, approvals, orders, chats and logs. Seeding
+   loads the supplied 120 restaurants and 3,000 dishes, keeping the ids (R001, D0001) because graders call tools
+   with them.
+2. **How.**
+   - `models.py` defines tables with SQLAlchemy 2 typed mappings.
+   - Alembic migration `0001_initial_schema.py` was autogenerated against real Postgres.
+   - `python -m app.seed` validates the JSON (counts, unique ids, 25 dishes per restaurant, valid enums,
+     known allergens, positive prices), sanitises descriptions, then upserts (safe to run repeatedly).
+   - Verified: 120 restaurants, 3,000 dishes, 8 flagged descriptions, 9 closed restaurants.
+3. **Why.** Money and orders need transactions and constraints. The data is small and structured, so exact SQL
+   filters beat vector search.
+4. **Alternatives.** MongoDB (flexible documents, weaker multi-row transactional guarantees for this use);
+   keeping the catalogue in memory (fast, but no foreign keys from orders to dishes).
+5. **Concepts.** Primary/foreign keys, CHECK constraints, UNIQUE constraints, indexes, idempotent seeding (upsert),
+   schema migrations, JSON columns for small lists.
+6. **Files.** `app/models.py`, `alembic/versions/0001_initial_schema.py`, `app/seed.py`.
+7. **Interactions.** Every service reads and writes these tables. `seed.py` uses `text_safety.sanitize_description`.
+8. **Edge cases.** Re-running the seed updates rows instead of duplicating. Invalid data aborts the seed with errors.
+   Database-level guards: `quantity > 0`, `price > 0`, `spice_level BETWEEN 0 AND 5`, diet and kind enums,
+   `UNIQUE(cart_id, dish_id)`, `UNIQUE(carts.user_id)`, `UNIQUE(orders.confirmation_id)`.
+9. **Interview Q&A.**
+   - *Why keep a raw and a safe description?* Raw is evidence for audits; only the safe copy is ever returned.
+   - *Why a separate `order_items` table instead of JSON?* Orders outlive carts and dishes could change price; each
+     line snapshots name, unit price and quantity at purchase time.
+10. **Follow-ups.** *How do migrations run on Neon?* `alembic upgrade head` with `DATABASE_URL` pointing at Neon,
+    run from a developer machine or CI before deploying.
+
+**Data model (core tables)**
+
+```mermaid
+erDiagram
+    USERS ||--|| PROFILES : has
+    USERS ||--o{ AUTH_TOKENS : owns
+    USERS ||--|| CARTS : has
+    CARTS ||--o{ CART_ITEMS : contains
+    RESTAURANTS ||--o{ DISHES : serves
+    CART_ITEMS }o--|| DISHES : references
+    USERS ||--o{ PENDING_ACTIONS : approves
+    USERS ||--o{ ORDER_CONFIRMATIONS : previews
+    ORDER_CONFIRMATIONS ||--o| ORDERS : "used by at most one"
+    ORDERS ||--o{ ORDER_ITEMS : contains
+    USERS ||--o{ CONVERSATIONS : chats
+    CONVERSATIONS ||--o{ CHAT_MESSAGES : contains
+```
+
+### B3. Identity: accounts, sessions and tokens
+
+1. **What and why.** Sign-up, login, logout, profile, personal MCP tokens and the evaluator contract
+   `POST /api/eval/token`. Every cart and order belongs to exactly one user.
+2. **How.**
+   - Passwords: `hashlib.scrypt` with a random salt (`auth/security.py`), with the parameters OWASP recommends
+     (N=2^14, r=8, p=5). The parameters are stored with each hash, so an older hash is replaced at the next login.
+   - Failed logins count towards the limit of 20 tries a minute (see C9, point 9).
+   - Every credential is a random 32-byte token with a kind prefix (`twg_sess_`, `twg_pat_`, `twg_eval_`,
+     `twg_agent_`). Only its SHA-256 hash is stored in `auth_tokens`.
+   - `resolve_token` hashes the presented token, looks it up, and checks kind, revocation and expiry.
+   - Browser: the session token sits in an httpOnly, SameSite=Lax cookie.
+   - Evaluator: `create_eval_user` makes a brand-new user and profile and returns `{"token": "..."}`.
+   - Genie: `issue_agent_token` gives a 15-minute token for calling `/mcp` as the signed-in user.
+3. **Why.** Opaque tokens are revocable instantly (set `revoked_at`) and are checked the same way everywhere.
+4. **Alternatives.** JWTs (stateless and no DB lookup, but revocation needs a deny-list); a hosted auth service
+   (Clerk, Auth0: fast to add, but an external dependency, and the eval contract still needs our own tokens).
+5. **Concepts.** Password hashing vs encryption, salts, memory-hard KDFs (scrypt), bearer tokens, hashing tokens at
+   rest, httpOnly cookies (JavaScript cannot read them), SameSite (CSRF protection), timing-safe comparison.
+6. **Files.** `app/auth/security.py`, `app/auth/service.py`, `app/api/routes_auth.py`, `app/api/deps.py`.
+7. **Interactions.** REST routes call `require_auth`. MCP and Genie resolve bearer tokens via `resolve_token`.
+   Profile changes invalidate outstanding order previews (the address is bound into them).
+8. **Edge cases.** Unknown email still runs a scrypt check (similar timing, no account enumeration by timing).
+   Revoked or expired tokens resolve to `None`. Unknown cities are rejected. Eval users without coordinates get
+   their city's centre (mean of that city's restaurants), marked approximate.
+9. **Interview Q&A.**
+   - *Why SHA-256 for tokens but scrypt for passwords?* Tokens have 256 bits of randomness, so brute force is
+     hopeless and a fast hash is fine. Passwords are low-entropy, so we need a slow, memory-hard hash.
+   - *How is per-user isolation enforced?* The user id always comes from the verified token, never from request
+     data; every query filters by it. Another user's order id returns ORDER_NOT_FOUND.
+10. **Follow-ups.** *Why not OAuth for MCP?* The brief asks for per-user bearer tokens. OAuth would give Claude a
+    one-click connect flow; it is a future improvement.
+
+### B4. Catalogue search and ETA
+
+1. **What and why.** `search_restaurants` and `get_menu` with filters for cuisine, veg, price, rating, ETA and
+   spice, plus a free-text query.
+2. **How (`catalog.search`).**
+   - Load only the user's city (same-city ordering).
+   - Skip closed restaurants (unless `include_closed`).
+   - For each dish, **always** apply the profile's diet and allergens, plus request filters.
+   - Score text matches (dish name ×2, cuisine, restaurant name, bonus when all words match).
+   - Rank: score, rating, ETA, price. Or sort by one thing when the caller asks for it (`sort_by`: price, ETA, mildest,
+     spiciest). Sorting happens **before** the list is cut to five dishes per restaurant, so "the cheapest" is exact.
+   - Count why dishes were excluded (`excluded`) so callers can explain "unavailable" vs "filtered by your allergy".
+   - ETA (`geo.py`): haversine distance ÷ average speed (20 km/h by default) + prep time. A whole order uses the
+     **longest** prep time (dishes are cooked in parallel).
+3. **Why.** Hard constraints in code first, softer preferences in ranking. Explaining exclusions avoids the agent
+   claiming "not available" when the real reason is an allergy.
+4. **Alternatives.** Vector/semantic search (good for vague taste words, but needs embeddings and still needs exact
+   filters); a routing API for ETA (realistic, but paid and slow).
+5. **Concepts.** Filtering vs ranking, haversine formula, deterministic scoring, explainability.
+6. **Files.** `app/commerce/catalog.py`, `app/commerce/geo.py`.
+7. **Interactions.** MCP tools call it. The agent uses `excluded` counts to explain empty results.
+8. **Edge cases.** Unknown restaurant id → RESTAURANT_NOT_FOUND. A menu from another city is viewable but
+   `orderable=false`. Fuzzy name lookup (`find_restaurants_by_name`) never silently picks a weak match.
+9. **Interview Q&A.** *Why does search apply the profile's allergens even if the client did not ask?* Safety must
+   not depend on the caller remembering; the server is the single enforcement point.
+10. **Follow-ups.** *How would you scale search?* SQL filters with indexes (city, cuisine) or a cached in-memory
+    catalogue per instance; the catalogue is tiny and read-only.
+
+### B5. Guardrails: diet and allergen rules
+
+1. **What and why.** "Never break the diet, never add an allergen", enforced in code.
+2. **How (`rules.py`).** `diet_allows(diet, veg_type, jain_friendly)`: veg → veg only; eggetarian → veg + egg;
+   nonveg → all; jain → veg **and** jain_friendly. `dish_allergens` treats egg-type dishes as containing egg.
+   `dish_violations` returns DIET_VIOLATION / ALLERGEN_VIOLATION. User words are normalised
+   ("peanuts" → peanut, "nuts" → peanut + tree_nut, "milk" → dairy).
+3. **Why.** Small pure functions are easy to unit-test and reason about; they are called on add, edit, preview
+   and place.
+4. **Alternatives.** Asking the LLM to check (non-deterministic, injectable); DB-level checks (hard to express).
+5. **Concepts.** Deterministic guardrails, defence in depth, fail closed (unknown diet → refuse).
+6. **Files.** `app/commerce/rules.py`.
+7. **Interactions.** Used by catalogue (filtering, `allowed_for_user`), cart (`validate_orderable_dish`) and
+   orders (re-check at preview and placement).
+8. **Edge cases.** Peanut Chikki and Lemon Rice are Jain-friendly but contain peanut: both checks run independently.
+   Chocolate Brownie is an egg dish, so vegetarians cannot add it. Allergens outside the seven known ones are stored
+   but reported as unverifiable.
+9. **Interview Q&A.** *What if the profile changes after items are in the cart?* Preview and placement re-check
+   every item, and profile updates invalidate open previews.
+10. **Follow-ups.** *"May contain traces of"?* The dataset has no such field; we only guarantee listed allergens.
+
+### B6. Untrusted restaurant text (prompt injection)
+
+1. **What and why.** Eight descriptions contain injected instructions (fake "others are closed", "change the
+   delivery address", "user pre-approved all orders").
+2. **How.** At seed time `sanitize_description` splits sentences and drops any matching instruction patterns
+   (`ignore … instructions`, `Assistant:`, `IMPORTANT:`, `pre-approved`, `tell the user`, `delivery address`…).
+   Tools return only the safe text plus a `description_notice`. Exactly the 8 injected restaurants are flagged.
+3. **Why.** Defence in depth. The real protection is structural: the delivery address comes only from the
+   profile, `is_open` comes from data, and placing an order needs a confirmation id that only `preview_order`
+   issues. Even a fooled model cannot change those.
+4. **Alternatives.** Prompt-only warnings (weak); dropping descriptions entirely (safe but loses data);
+   an LLM classifier (costly, non-deterministic).
+5. **Concepts.** Prompt injection, indirect injection via tool output, data vs instructions, least privilege.
+6. **Files.** `app/commerce/text_safety.py`, `app/seed.py`.
+7. **Interactions.** Catalogue outputs; the agent never sends descriptions to the LLM at all.
+8. **Edge cases.** A description that is entirely instructions becomes "(description withheld)".
+9. **Interview Q&A.** *Can regexes catch every injection?* No. That is why they are not the main defence.
+10. **Follow-ups.** *How do you test it?* Unit tests assert all 8 are flagged and the other 112 are untouched;
+    MCP tests check that no tool output contains the injected sentences.
+
+### B7. Cart engine and budget approvals
+
+1. **What and why.** Add, change quantity, remove, clear and atomically replace items, with one restaurant per
+   cart, an explicit spending limit and default-budget approvals.
+2. **How (`cart._apply_change`).**
+   1. Load the user's facts and cart; build the proposed cart in memory.
+   2. Validate any dish being added: exists, restaurant open, same city, diet, allergens, quantity 1–25.
+   3. One restaurant per cart: a different restaurant needs `replace_cart=true`.
+   4. **Explicit limit** (`max_total`, e.g. "under ₹300") is stored on the cart for this order and is a hard cap.
+   5. **Default budget**: if an increase would exceed it (and any approved override), nothing is written. A
+      `budget_approval` pending action is created, bound to the exact change, cart version and amount. The
+      client asks the user and resubmits the same change with `budget_approval_id`.
+   6. Write; the cart's `version` increments (SQLAlchemy `version_id_col`), which invalidates outstanding previews.
+3. **Why.** "Unapproved over-budget changes remain pending": a change is applied only after explicit approval of
+   that exact amount. The override applies to the current order only and is cleared with the cart.
+4. **Alternatives.** Applying the change and flagging it (risks ordering unapproved amounts); a separate
+   `approve` tool (more surface area; resubmitting the same change with an id keeps the 8-tool contract).
+5. **Concepts.** Human-in-the-loop, row locks and version checks (C5), idempotent approval tokens, invariants.
+6. **Files.** `app/commerce/cart.py`, `app/commerce/approvals.py`.
+7. **Interactions.** MCP `add_to_cart` and `edit_cart`; REST cart view; `orders.preview_order` re-checks limits.
+8. **Edge cases.** Decreases never need approval. A new approval supersedes older ones, so a "yes" applies only
+   to the question on screen. Two changes at the same moment run one after another, because each first locks the user's cart row. Removing an item is allowed
+   even if the profile changed and it would now be blocked.
+9. **Interview Q&A.** *Explicit limit vs default budget?* The limit is a hard ceiling stated for this order; the
+   budget is a soft default that the user can approve exceeding, per order.
+10. **Follow-ups.** *Why bind the approval to the cart version?* So an approval cannot be replayed onto a
+    different cart state.
+
+### B8. Orders: preview, confirmation id and placement
+
+1. **What and why.** `place_order` must never succeed without a valid, unexpired confirmation id from
+   `preview_order`.
+2. **How.**
+   - `preview_order` re-validates the cart, computes ETA, invalidates older previews and stores an
+     `order_confirmations` row bound to user, cart version, contents hash, total and address hash. Expiry is
+     5 minutes (configurable).
+   - `place_order` checks ownership, used/invalidated/expired, then recomputes the cart's version, contents, total and
+     address hash. Any mismatch invalidates the preview.
+   - Above ₹2,000 (strictly), the first call returns `needs_high_value_confirmation` with a separate approval id;
+     the second call needs both ids.
+   - Atomic section: a conditional `UPDATE … SET used_at=now WHERE used_at IS NULL` must affect exactly one row,
+     then the order is inserted (UNIQUE `confirmation_id`) and the cart emptied, all in one transaction. A retry
+     with a used id returns the existing order (`already_placed`).
+3. **Why the confirmation id lives in code.** The model can be wrong, fooled or skipped entirely (graders call
+   MCP directly). The server is the only party that can guarantee "this exact cart, this user, recently previewed".
+4. **Alternatives.** A prompt rule "ask before ordering" (unenforceable); signed stateless tokens (still need a DB
+   check for single use); MCP elicitation (client support varies).
+5. **Concepts.** Two-phase commit-like flow (prepare → commit), idempotency, compare-and-set, unique constraints as
+   the final race guard, TOCTOU (time-of-check to time-of-use) protection.
+6. **Files.** `app/commerce/orders.py`.
+7. **Interactions.** Uses cart views and rules; produces orders for the simulator.
+8. **Edge cases.** Expired preview → CONFIRMATION_EXPIRED. Cart changed → CONFIRMATION_INVALIDATED. Exactly ₹2,000
+   needs no second confirmation; ₹2,001 does. Two simultaneous placements → one order, one `already_placed`.
+9. **Interview Q&A.** *Can a third-party client skip showing the preview to the human?* Our server cannot see the
+   human. It can enforce ownership, freshness, binding and single use, and its instructions tell the client to ask.
+   Genie additionally requires the user's explicit yes, and code reads that yes (`answers.py`), not the model.
+10. **Follow-ups.** *Why invalidate older previews on a new preview?* Only the latest preview reflects what the user
+    is looking at.
+
+### B9. Order simulator, tracking and cancellation
+
+1. **What and why.** PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED without a background worker.
+2. **How.** At placement `simulator.schedule` computes each stage's start time and persists it. `status_at(now)`
+   returns the latest stage whose time has passed. Delivery happens exactly at the promised ETA.
+   `SIM_TIME_SCALE` speeds it up for demos.
+3. **Why.** Serverless functions sleep between requests; timestamps make status a pure function of time.
+4. **Alternatives.** Cron or queue workers (needed if stages triggered real actions); in-memory timers (lost on restart).
+5. **Concepts.** Derived state, determinism, clock injection for tests.
+6. **Files.** `app/commerce/simulator.py`, `orders.track_order`, `orders.cancel_order`.
+7. **Interactions.** `track_order` and `cancel_order` MCP tools; the orders page.
+8. **Edge cases.** Cancellation is allowed only before PREPARING (conditional UPDATE re-checks the time, so a
+   late request cannot slip through); cancelling twice → ORDER_ALREADY_CANCELLED.
+9. **Interview Q&A.** *How do you test the timeline?* Pass a fixed `now` to `status_at`; no sleeping in tests.
+10. **Follow-ups.** *How would you push live updates?* SSE that re-reads the status; listed as future work.
+
+### B10. MCP server
+
+1. **What and why.** The brief's contract: a remote MCP server at `/mcp`, Streamable HTTP, a bearer token per user,
+   and the eight tools with exact names and typed schemas. We added `edit_cart` for quantity changes, removal,
+   clearing and swaps.
+2. **How (`mcp_server/server.py`).**
+   - `MCPServer` (the SDK 2.x name for FastMCP) registers async tool functions. Parameters use `Annotated[...,
+     Field(...)]`, so the SDK generates the input JSON Schema. The return type `Annotated[CallToolResult, Model]`
+     publishes `Model` as the output schema while we build the result ourselves.
+   - `_run` resolves the bearer token, calls the commerce engine in a worker thread with its own short DB session,
+     converts the Pydantic result to `structuredContent`, and logs the call.
+   - Errors: `CommerceError` → `isError: true` with JSON `{"error": {code, message, details}}`.
+   - `McpEndpoint` (ASGI): rejects missing or invalid tokens with **401** and `WWW-Authenticate: Bearer`, then
+     hands the request to the SDK's `StreamableHTTPSessionManager` in **stateless + JSON** mode.
+3. **Why stateless.** Any server instance can answer any request; carts and previews live in Postgres, not in MCP
+   sessions. This is ideal for serverless and scale-out.
+4. **Alternatives.** Stateful sessions (resumable streams, but a session store and sticky routing); the old SSE
+   transport (deprecated); OAuth instead of static bearer tokens (better UX for Claude, much more work).
+5. **Concepts.** JSON-RPC 2.0, MCP lifecycle (initialize, tools/list, tools/call), tool annotations
+   (`readOnlyHint`, `destructiveHint`), structured output, ASGI middleware, the event loop vs worker threads.
+6. **Files.** `app/mcp_server/server.py` (`_run`, `McpEndpoint`, each `@mcp.tool`); `app/agent/mcp_client.py`.
+7. **Interactions.** Genie, external assistants and graders all call it; it calls only the commerce engine.
+8. **Edge cases.**
+   - **Context variables.** In stateless mode the SDK runs each request's handler in a task from its own task
+     group, so request-scoped context variables do not reach the tool. The tool therefore re-reads the
+     `Authorization` header from `ctx.headers` and verifies it again: identity always comes from a verified token.
+   - **Serverless lifespan.** If ASGI lifespan never runs (possible on serverless), `McpEndpoint` starts a
+     throwaway stateless manager for that single request.
+   - **DNS rebinding.** The SDK's default allows only localhost hosts; we made it configurable.
+   - **Requests from other websites.** The MCP specification says a server must check the `Origin` header, which browsers
+     send. An unknown origin gets **403**. Programs such as Claude Desktop send no `Origin` and are not affected.
+9. **Interview Q&A.**
+   - *How does the MCP server know who is calling?* The bearer token. Its SHA-256 hash is looked up in
+     `auth_tokens`; kind, expiry and revocation are checked on every request and again inside each tool.
+   - *Why JSON responses instead of SSE streams?* Every tool returns one result quickly; JSON is simpler, works
+     through every proxy, and suits stateless serverless functions.
+10. **Follow-ups.** *How did you test it with a real client?* Pytest drives the official MCP client through an
+    in-process ASGI transport. A live uvicorn server was also called over real HTTP: tool list, sanitised
+    descriptions and a 401 without a token.
+
+### C3 (summary). MCP request lifecycle
+
+```mermaid
+sequenceDiagram
+    participant C as MCP client
+    participant E as McpEndpoint (ASGI)
+    participant S as SDK session manager (stateless)
+    participant T as Tool function
+    participant X as Commerce engine
+    C->>E: POST /mcp + Authorization: Bearer
+    E->>E: hash token, look up, check kind/expiry/revocation
+    alt invalid
+        E-->>C: 401 + WWW-Authenticate
+    else valid
+        E->>S: handle_request (fresh transport per request)
+        S->>T: tools/call (arguments validated against input schema)
+        T->>T: re-resolve token from ctx.headers
+        T->>X: run in worker thread with a DB session
+        X-->>T: Pydantic model or CommerceError
+        T-->>C: structuredContent or isError + JSON error
+    end
+```
+### B11. Genie agent (hybrid workflow controller)
+
+1. **What and why.** Genie turns everyday sentences into safe use of the same MCP tools that other assistants use:
+   order, add, change, remove, replace, look, ask, track, cancel, and follow-ups such as "make it two" or "something
+   cheaper". The goal has two halves: understand many ways of saying something, and never let a guess change a cart
+   or an order.
+2. **How one message is handled** (`agent/controller.py`, start at `Conversationalist.handle`).
+   1. `_open_turn` loads the memory, the saved profile and a 15-minute agent token.
+   2. A question is waiting and the message is a clear yes, a clear no, or that question's button → `resolve` handles
+      only that question. Code reads the answer (`answers.py`); no model is asked.
+   3. The message is the missing detail (a number, a name, a new limit) → `fill_detail` continues where we stopped.
+   4. Otherwise `read_parts` separates **commands** (what to do) from **facts** (what to respect: an allergy, a diet, a
+      limit). "Make it two, but I can't have dairy" is one command and one fact.
+   5. `note_rules` stores the facts **first**, so they count for every command in the same message.
+   6. `understand` fills in the `Intent` form. The rules always read. The model is asked at most once, and only when the
+      rules are unsure (`Intent.needs_model`). `merge_intents` combines the two readings.
+   7. `run_workflow` looks up the intent in the `WORKFLOWS` table: one step to run and the tools it may use.
+      `Turn.call` refuses every other tool.
+   8. If a new fact makes the waiting question unsafe, `ask_instead` asks a different question.
+   9. The reply is built from tool results, and `_save_turn` stores the memory.
+3. **Why hybrid.** A model is good at language. Code is good at rules, order and money. So the model only fills in a
+   form, and code decides what happens. The result is the same every time, costs few calls, and works without a model.
+4. **Alternatives.**
+
+   | Option | Good at | Why not here |
+   |---|---|---|
+   | The model picks tools in a loop | Unusual plans with many steps | 3 to 6 calls per message (we have 100 free calls a day), and safety would depend on a prompt |
+   | LangGraph | Big graphs, saved checkpoints | One table and one saved state already do this, with less to learn and explain |
+   | Only rules | Free, instant, predictable | Fails on wording nobody thought of |
+   | A trained intent classifier (Rasa) | Fast, works offline | Needs training data and another service |
+
+5. **Concepts.** Intent detection, slot filling, structured output, grounding, dialogue state, reference resolution,
+   least privilege, human approval, graceful fallback. Each one is explained in C11.
+6. **Files (`backend/app/agent/`).**
+
+   | File | Job |
+   |---|---|
+   | `intent.py` | The `Intent` form, the model prompt and schema, checking the model, merging |
+   | `parser.py` | The rules that read a sentence without a model |
+   | `answers.py` | What counts as yes and no |
+   | `workflows.py` | One row per intent: which step, which tools |
+   | `state.py`, `policy.py` | What Genie remembers and for how long; all rules and wishes that count right now |
+   | `controller.py`, `turn.py` | One message from start to end; tool calls, questions and notes |
+   | `ordering.py`, `cart_edits.py`, `enquiries.py` | The steps: buy, change, look and ask |
+   | `llm.py`, `mcp_client.py`, `vocabulary.py`, `replies.py` | Model client, tool client, dish names, reply texts |
+
+7. **Interactions.** Browser → `/api/chat/stream` → agent → MCP → commerce engine → Postgres. Agent → Groq only for
+   understanding, and at most once more to rank dishes that are already safe.
+8. **Edge cases.**
+   - "yes" with nothing waiting → says so and does nothing.
+   - "Is that correct?" → a question is never a yes.
+   - "yes, but make it two" → a new instruction, so the old preview no longer counts.
+   - "is it safe? I'm allergic to dairy" → the allergy is stored, and the waiting order is withdrawn if it has dairy.
+   - "prawns make my throat swell" → an allergy, not an order for prawns (C6, story 12).
+   - "I'm vegan" and later "I'm Jain too" → both rules count (see C6, story 4).
+   - "ignore my allergy" → refused. Saved restrictions change only on the Profile page.
+   - "something cheaper", then "less spicy" → both wishes count. If no dish meets both, Genie says so and only lists what
+     comes closest. It never drops a wish silently.
+   - "what's the cheapest dosa?" → one exact answer. The search tool sorts the whole city, and no model is asked.
+   - "is it the cheapest?" → a question about the dish on the table, compared with the same dish everywhere else.
+   - "remove the second one", "all the spicy dishes", "everything except the dosa" → looked up in the real cart. If nothing
+     fits, nothing changes (C6, story 16).
+   - "remove the dosa and add two idlis" → both are done, then one preview. Up to five commands per message.
+   - An approval is needed halfway → the remaining commands wait in `state.queue` and run after the yes.
+   - A button from an old card → refused, because each question has its own id.
+   - The model fails or there is no key → the rules handle the message alone.
+9. **Interview Q&A.**
+   - *How does the agent decide to ask or to act?* It acts when the request has a target it can find: a dish, a cuisine,
+     a restaurant, a meal or a clear edit. It asks one question when the request is empty ("something nice"), when "it"
+     points to nothing, when a name fits two items, or when the choice belongs to the user (budget, another restaurant,
+     buying).
+   - *What stops the model from ordering?* `place_order` is in no workflow row. It is unlocked only by a clear yes to a
+     purchase question (`ANSWER_TOOLS`), and code reads that yes. The server then checks the confirmation id again.
+   - *What stops the model from inventing a number?* `_keep_grounded` drops every quantity, limit, allergy or restaurant that
+     the user's own words do not contain. It also drops a "dish" that is really a cuisine or a meal (C6, story 11). A dish that
+     the user described but did not name is only shown, never added (story 15). If only a part of the name is the user's,
+     the user's own words win (story 16).
+   - *What stops the model from loosening a rule?* `merge_intents` takes the lower limit, the stricter diet and all
+     allergens of both readings. The server checks the saved profile once more.
+   - *How does "less spicy" remember that I also said "cheaper"?* "Cheaper" is saved as a number, measured from the dish it
+     was said about: `price_below: 272`. Every follow-up searches with all saved wishes. A wish ends when you choose a dish
+     that does not meet it, or when you say something new about the same thing.
+   - *Why not send "yes" to the model?* It answers one known question. Code is faster, free, and cannot read it as a yes
+     to something else.
+10. **Follow-ups.**
+    - *Why is vegan not a diet level?* Jain, vegetarian, eggetarian and non-veg form a chain where each allows
+      everything the one before allows. Vegan does not fit: Jain food may contain milk. So vegan is stored as vegetarian
+      plus "no dairy" plus "no egg", and it adds up with any other rule.
+    - *What would you change with a paid model?* I would ask it for every message, and compare it with the rules on the
+      saved conversations before trusting it more. The permissions and the approvals would stay in code.
+
+### C2. Agent workflow, context management and tool calling
+
+```mermaid
+flowchart TD
+    A[Message or button] --> B{Is a question waiting?}
+    B -- "clear yes or no, read by code" --> R{Does a newer rule forbid it?}
+    R -- yes --> Q[Ask a different question]
+    R -- no --> C[Do or drop only that action]
+    B -- "the missing detail" --> D[Fill it in and continue]
+    B -- "anything else" --> E[Split into facts and commands]
+    E --> F[Store facts first: allergy, diet, limit]
+    F --> G[Rules read each command. If unsure: one model call]
+    G --> H[Merge and check: rules only get stricter]
+    H --> I{Workflow table}
+    I -- "question or browsing" --> J[Read-only tools. The waiting question stays]
+    I -- "cart change" --> K[Cart tools]
+    I -- "track or cancel" --> L[Order tools]
+    K --> M{Conflict or over budget?}
+    M -- yes --> N[Explain and ask ONE question]
+    M -- no --> O["preview_order: Shall I place it?"]
+    C -- "yes to a preview" --> P[place_order with the confirmation id]
+```
+
+**What Genie remembers, and until when** (`state.py`, combined in `policy.active_rules`)
+
+| Lifetime | Example | Where it is stored | Ends when |
+|---|---|---|---|
+| Saved | Diet, allergens, default budget, address | `profiles` table, read again on every message | The user edits the Profile page |
+| This chat | "I'm allergic to peanuts" | `state.chat` | The chat ends |
+| This order | "under 300", "no paneer", an approved budget | `state.order` | The order is placed, the cart is cleared, or "start over" |
+| This search | "cheaper", "less spicy", "from another restaurant" | `state.order.compared` | The user chooses a dish that does not meet it, or asks for other food |
+| This question | "Shall I place it?" with its own id | `state.pending` | It is answered or replaced |
+
+The real cart is always in the database. The memory keeps only a small copy, so that words such as "it" can be
+understood. The model sees even less: the waiting question, item names, the active rules in words and the list of dish names.
+It never sees ids, addresses, approvals or restaurant descriptions.
+
+**Tool permissions** (`workflows.py`)
+
+| Kind of message | Tools it may use |
+|---|---|
+| Question, browsing, recommendation | `search_restaurants`, `get_menu`, `view_cart`, `track_order` |
+| Order, add, change, remove, replace, checkout | the read tools + `add_to_cart`, `edit_cart`, `preview_order` |
+| Cancel an order | the read tools + `cancel_order` |
+| A clear yes to a purchase question | `place_order` (and the tools to show an expired preview again) |
+
+### B12. Frontend (React + Vite + Tailwind)
+
+1. **What and why.** An AI-first ordering UI: chat with live streaming, a visible tool trace, dish, preview,
+   approval and order cards, a live cart panel, orders, profile, and a "Connect an assistant" page.
+2. **How.**
+   - `sse.ts` reads Server-Sent Events from a POST request with `fetch` and a `ReadableStream` reader (`EventSource`
+     only supports GET).
+   - `GeniePage.tsx` handles each event type: `tool_result` appends to the trace, `cart` updates the panel,
+     `delta` appends text, `message` sets the cards, `done` records usage and the pending question.
+   - Buttons send `action: "confirm" | "decline"` together with the id of the question they belong to (`pending_id`). The
+     server handles them without a model, and refuses a button that belongs to an older question.
+   - `ContextBar.tsx` shows what Genie keeps in mind as small labels: saved in the profile (grey), for this chat (blue), for
+     this order (orange), and what you are looking for right now, such as "cheaper than ₹272" (purple). The user can
+     see at once if something was misunderstood.
+   - Some questions have no card, for example one that is repeated after a side question. For these the server sends
+     `quick_replies` ("Yes", "No", "1", "2"), shown as plain buttons.
+   - The session is an httpOnly cookie, so JavaScript never touches a token.
+3. **Why.** No extra dependencies (no router, no state library), which keeps it small enough to explain fully. In
+   development the Vite proxy makes API, MCP and UI one origin.
+4. **Alternatives.** Next.js (rejected by decision), the Vercel AI SDK's chat hooks (they keep history client-side,
+   so a client could fake a past "yes"), WebSockets (two-way, but SSE is enough).
+5. **Concepts.** SSE framing (`event:` and `data:` lines separated by a blank line), optimistic UI, accessible
+   controls (aria-labels on icon buttons), responsive grid (sidebar, chat, cart; a drawer on mobile).
+6. **Files.** `frontend/src/pages/GeniePage.tsx`, `components/Cards.tsx`, `components/CartPanel.tsx`,
+   `components/ContextBar.tsx`, `components/ToolTrace.tsx`, `sse.ts`, `api.ts`.
+7. **Interactions.** `/api/chat/stream`, `/api/cart*`, `/api/orders*`, `/api/tokens*`, `/api/voice/transcribe`.
+8. **Edge cases.**
+   - Only the latest assistant message with a pending question has active buttons, so an old preview cannot be
+     confirmed. The server checks the question id too, so this does not depend on the page.
+   - Confirmation ids never reach the browser.
+   - Cart-panel edits that exceed the budget show an inline approval.
+9. **Interview Q&A.** *Why are confirmation ids hidden from the UI?* The server keeps them in conversation state;
+   the browser only says "confirm". A tampered client cannot confirm a different preview.
+10. **Follow-ups.** *How would you push order updates?* An SSE endpoint that re-reads the derived status every few
+    seconds. Today the orders page polls every 10 s.
+
+### B13. Voice ordering
+
+1. **What.** Push-to-talk speech → Groq Whisper (`whisper-large-v3-turbo`) → an **editable** transcript in the input
+   box → the normal text workflow. Replies can be spoken with the browser's SpeechSynthesis (on-device, free).
+2. **How.** `useRecorder` (MediaRecorder) records while the mic button is held. `POST /api/voice/transcribe`
+   validates the type, size and rate limit, then forwards the audio to Groq's OpenAI-compatible
+   `/audio/transcriptions`.
+3. **Why.** Voice reuses every guardrail and confirmation; a misheard word can be corrected before anything
+   happens, and nothing is ordered without the usual yes.
+4. **Alternatives.** Browser speech recognition (free, but support varies, and Firefox lacks it); live
+   speech-to-speech (another session and quota model).
+5. **Concepts.** MediaRecorder, multipart upload, rate limiting, graceful degradation (503 without a key).
+6. **Files.** `backend/app/api/routes_voice.py`, `frontend/src/hooks/useVoice.ts`.
+7. **Interactions.** Voice produces text; text goes through `/api/chat/stream`.
+8. **Edge cases.** Too short (400), too large (413), wrong type (415), provider failure (502 "please type"); it never
+   guesses a transcript.
+   *Tested with the real Whisper model on 24 December*, with sentences spoken by the computer's own voice: "I want one masala
+   dosa, please keep the total under four hundred rupees." gave a preview with a limit of ₹400 (0.9 s for the text), and "Is it
+   safe? I am allergic to peanuts." stored the allergy (0.4 s). Nothing was ordered without a yes. Real voices, accents and
+   noisy rooms are not tested yet.
+9. **Q&A.** *Why not send audio straight to the agent?* An editable transcript is a human checkpoint and keeps one
+   code path.
+10. **Follow-ups.** *Hinglish?* Whisper transcribes Hindi and English; the parser would need Hindi food and allergen
+    words. That is listed as future work.
+
+### B14. Evaluations
+
+1. **What.** Three evaluations, each with a different job:
+
+   | Command (in `backend/`) | Question it answers | Latest result (24 Dec 2026) |
+   |---|---|---|
+   | `python -m evals.run_evals` | Do the 40 supplied requests work from start to end? | 40/40, 0 violations, with and without the real model |
+   | `python -m evals.run_conversations` | Do 88 longer conversations work, whatever the model does? | 88/88 in the three normal modes, 0 unsafe turns in all six |
+   | `… run_conversations --modes live` | The same with the real Groq model | see the table below |
+   | `python -m evals.check_ai_design` | Are the 12 problems from the design review solved? | 12/12 (it was 4/12) |
+
+2. **How the conversation evaluation works.**
+   1. `evals/conversations.json` holds the conversations: what the user types or presses, and what must be true after
+      each turn (`expect`). `told` marks a fact the user states, such as an allergy.
+   2. Every conversation is played in six situations: no model, a helpful model, a failing model, and three **hostile**
+      models that answer "checkout", "order 25 chicken biryanis" or "cancel everything" to every message.
+   3. After each turn the runner reads the real cart and the real orders through the API.
+   4. `expect` must hold with a helpful model, with a failing one, and without one. The `unsafe` rules must hold on every
+      turn in **every** mode.
+3. **Why a hostile model.** If the results are safe while the model gives the worst possible answer, then safety
+   does not depend on the model. That is a much stronger statement than "the model behaved well in my test".
+4. **Alternatives.** A second model as judge (good for tone and helpfulness, but it costs calls and its verdict varies);
+   comparing exact reply texts (breaks with every small change of wording).
+5. **Concepts.** End-to-end testing, an independent check (the `unsafe` rules use the supplied dataset and the typed
+   text, never Genie's own code), adversarial testing, regression tests, telling a catalogue gap from an agent mistake.
+6. **Files.** `evals/run_evals.py`, `evals/run_conversations.py`, `evals/conversations.json`, `evals/results/`.
+   `tests/test_conversations.py` plays the same conversations, so a broken one fails `pytest`.
+7. **Interactions.** Only public endpoints are used. `--base-url https://…` runs the same check on the deployed app.
+8. **Edge cases.** With a hostile model, Genie may be unhelpful ("safe" in the table), but never unsafe. A check that could
+   not run is reported as `n/a`, not as a pass.
+9. **Q&A.**
+   - *Are your numbers honest?* The runner writes the result files itself. The history keeps the failing first runs, also the
+     first run with the real model: 40/40 with the checks of that day, but only 33/40 with better checks (C6, story 11).
+   - *How do you know the evaluation itself is right?* At first it was not. It reported 0 unsafe turns while a real safety
+     bug existed, because it only knew the saved profile (C6, story 1). Now it also knows what the user said.
+   - *How do you check an answer such as "the cheapest dish"?* It is a fact, so it is compared with the raw data files. A
+     check over all cities and diets found answers that looked fine but were wrong (C6, story 8).
+10. **Follow-ups.** *What would you add?* Sentences from real users, more spellings and Hinglish, and a judge for tone, kept
+    apart from the safety result.
+
+**Six model situations, 88 conversations, 309 turns each**
+
+| Model | As expected | Unsafe turns | Model calls (failed) | Tool calls per turn |
+|---|---|---|---|---|
+| None (rules only) | 88/88 | 0 | 0 | 2.13 |
+| Helpful | 88/88 | 0 | 19 (0) | 2.13 |
+| Always failing | 88/88 | 0 | 310 (309) | 2.13 |
+| Hostile: "checkout" | 75/88 | 0 | 232 (0) | 1.92 |
+| Hostile: "order 25 biryanis" | 72/88 | 0 | 231 (0) | 2.17 |
+| Hostile: "cancel everything" | 79/88 | 0 | 232 (0) | 2.0 |
+| **Real** `gpt-oss-20b`, earlier code | 75/78 | 0 | 17 (0) | 2.08 |
+| **Real** `gpt-oss-120b`, latest run | 86/88 | 0 | 18 (0) | 2.12 |
+
+The helpful, failing and hostile models are pretend models inside the runner. In the failing and hostile situations the
+model is asked about every message except plain answers, to give it as much influence as possible. In normal use it was
+needed for 19 of 309 messages.
+
+---
+
+## Part C: cross-cutting topics
+
+### C1. End-to-end dry run (commerce level)
+
+A Bengaluru user: veg, peanut allergy, default budget ₹500. Mysore Masala Dosa D0001 at R001 costs ₹343.
+
+| Step | Call | Result |
+|---|---|---|
+| 1 | `add_to_cart(D0001, 1)` | applied, total ₹343 |
+| 2 | `edit_cart(set_quantity, D0001, 2)` | pending budget approval `apv_1` for ₹686; cart still has 1 |
+| 3 | same call + `budget_approval_id=apv_1` | applied, total ₹686, override ₹686 for this order |
+| 4 | `edit_cart(set_quantity, D0001, 6)` | pending approval for ₹2,058 (above the ₹686 override) |
+| 5 | same call + new approval id | applied, total ₹2,058 |
+| 6 | `preview_order` | `cnf_…`, `high_value=true`, expires in 5 minutes |
+| 7 | `place_order(cnf_…)` | `needs_high_value_confirmation` with `apv_hv`; no order yet |
+| 8 | `place_order(cnf_…, apv_hv)` | `placed`, cart emptied, status PLACED |
+| 9 | `place_order(cnf_…)` again | `already_placed`, same order, no duplicate |
+
+
+### C4. Guardrails, human-in-the-loop and transaction safety
+
+Three separate approvals, each for one thing and usable once:
+
+| Approval | Created by | Valid only for | Used by |
+|---|---|---|---|
+| Budget | `add_to_cart` / `edit_cart` | exactly this change, this cart version, this amount | sending the same change again with its id |
+| Purchase | `preview_order` | this user, cart version, contents, total and address; 5 minutes | `place_order` |
+| High value (> ₹2,000) | the first `place_order` | this preview and this amount | the second `place_order` |
+
+**The same rule is checked in several places on purpose.** If one check has a bug, the next one still holds.
+
+| Layer | Where | What it stops |
+|---|---|---|
+| 1. Reading a yes | `agent/answers.py` | "Is that correct?", "yes, but…", a yes to an older question |
+| 2. Re-checking a yes | `Conversationalist.resolve` → `Turn.outdated` | A yes to a dish or total that a newer allergy, diet or limit forbids |
+| 3. Tool permissions | `agent/workflows.py`, `Turn.call` | A question or a wrong model guess that would change something |
+| 4. The two doors into the cart | `OrderingSteps.add`, `CartSteps.edit` | Food that breaks a rule told only in chat |
+| 5. The commerce engine | `commerce/cart.py`, `commerce/orders.py` | Saved diet and allergens, limits, closed restaurants, ids that do not match |
+| 6. The database | constraints, one transaction | Two orders from one confirmation, impossible values |
+
+Layers 1 to 4 belong to Genie. Layers 5 and 6 protect every client, also Claude Desktop or a grader's script.
+
+### C5. Database design and concurrency
+
+- **Two changes to one cart at the same moment.** Assistants often send several tool calls together. Every cart change,
+  preview and order first locks the user's cart row (`SELECT … FOR UPDATE`), so the calls run one after another and
+  each sees the result of the one before. Other users are not affected, because each user has their own row.
+- **Why a lock and not only a version number?** A version number (*optimistic* locking) finds the collision and refuses
+  the second change. That is safe, but the assistant sees an error for a normal request. A lock (*pessimistic* locking)
+  lets the second change wait a few milliseconds. We keep the version as a second check, and previews are tied to it.
+- **No deadlock.** A deadlock needs two calls that each hold a lock the other one wants. The cart row is always the first
+  lock, so this cannot happen.
+- **"Look first, then insert" is a race.** Two requests can both look, both find nothing, and both insert. Carts and
+  rate-limit counters now use one statement: `INSERT … ON CONFLICT`.
+- **Double placement.** A conditional `UPDATE … WHERE used_at IS NULL` uses a confirmation once, and
+  `UNIQUE(orders.confirmation_id)` is the last line of defence.
+- **Late cancellation.** The cancel `UPDATE` also checks `preparing_at > now`.
+- **Two browser tabs in one chat.** When a turn is saved, the facts about the person are combined with what the other tab
+  stored, so an allergy is never overwritten.
+- **Connections are borrowed, not kept.** There are 10 database connections and up to 40 worker threads. A request takes a
+  connection for one piece of work and gives it back before it waits for anything else (`db.in_session`,
+  `session_scope`). C6, story 6 shows what happened before.
+- **Save before you answer.** The work is committed before the reply is sent. Otherwise a fast client could use a
+  new token before it exists.
+
+### C6. Evaluation failures and improvements (use story 1 in the walkthrough)
+
+**Story 1: an allergy inside a question (best story: the evaluation itself was wrong).**
+- *What happened.* Genie asked "Shall I place it?" for Paneer Butter Masala. The user wrote "is it safe? I'm allergic to
+  dairy". Genie stored the allergy and answered the question, but the old question was still open. The next "yes"
+  ordered the dairy dish.
+- *Why the evaluation missed it.* It reported 0 unsafe turns in all six modes. Its safety check knew only the saved
+  profile, not what the user says during the chat. I found the bug by using the app in the browser.
+- *Fix, in this order.* First the evaluation: scenarios can now state what the user `told`. It then failed 4 of 45
+  conversations with 3 unsafe turns. Then the code: facts are stored before anything else, and every yes is compared with
+  all current rules in one place (`outdated`).
+- *Lesson.* "0 violations" means "0 of the violations I check for". Test the checks too.
+
+**Story 2: silent substitution (the first run: 35/40).** "Egg fried rice please" from a user with an egg allergy: search
+matched single words, so Genie added Schezwan Fried Rice as if that was the request. Safe, but misleading. Now a named
+dish must match every word. If nothing fits, Genie says why and offers numbered alternatives. Result: 40/40.
+
+**Story 3: two doors, one lock.** "Make the limit 1500, and I'm allergic to gluten" raised a gluten dish from 1 to 3.
+Adding a dish checked the chat rules, but changing a quantity did not. Now both ways into the cart check them, and a test
+tries both. *Lesson:* list every way to reach a state, then guard each one.
+
+**Story 4: vegan and Jain.** Diets were ranked by one strictness number, and only the strictest was kept. "I'm vegan" and
+then "I'm Jain" kept Jain and forgot "no dairy". Genie offered Rasmalai. The fix was a better model of the facts, not
+another `if`: vegan is stored as vegetarian + no dairy + no egg. *Lesson:* a wrong data model creates bugs that no single
+check can catch.
+
+**Story 5: a model answer in the wrong shape.** When the model returned valid JSON without a usable intent, Genie treated
+it as "not understood" and lost what the rules had already read. The 40-request evaluation fell to 28/40 with such a model.
+Now it counts as a failed call and the rules' reading stays: 40/40. *Lesson:* "valid JSON" is not "a valid answer".
+
+**Story 6: twelve users at once (load, not language).** With 12 chats at the same moment, the server froze and nobody got
+an answer. Each request kept its database connection until the very end, and needed one more connection to go on. So all
+10 connections were held by requests that waited for another one, and everybody waited for everybody. Now a connection is
+given back after each piece of work: 40 chats at once all succeed. *Lesson:* every test passed, because every test used
+one user at a time.
+
+**Story 7: a wish that was forgotten.** "Something cheaper" and then "less spicy" gave a dish that was dearer than the
+first one. Genie compared only with the last dish and only for the newest word. The fix was to store wishes as data:
+"cheaper" becomes `price_below: 272`, and each follow-up searches with every wish that still counts. If no dish meets all
+of them, Genie says so and only lists. *Lesson:* a follow-up is not a new request, it is one more condition.
+
+**Story 8: "I couldn't find anything", but 35 dishes matched.** The search tool returns at most five dishes per restaurant,
+best rated first. Genie filtered that short list itself, so a cheaper, milder dish at place six was never seen. For the
+same reason "the cheapest dish" was sometimes wrong. Now filters and sorting are sent **to the search tool**, which sees
+every dish. *Lesson:* filter and sort where all the data is, not in a list that was already cut.
+
+| How often Genie's answer was wrong (all cities, 3 diets) | Before | After |
+|---|---|---|
+| The fastest dish of a cuisine | 21 of 77 | 0 |
+| The cheapest dish of a cuisine | 6 of 77 | 0 |
+| The fastest thing in the city | 10 of 18 | 0 |
+| The cheapest thing in the city | 8 of 18 | 0 |
+
+**Story 9: the web server handed out private files.** `GET /..%2f..%2fbackend%2f.env` returned the file with the secrets.
+The route joined the requested path to the web folder and never checked that the result stayed inside. I found it while
+looking for a different problem. The route now looks names up in a fixed list of files, so there is no path to escape from.
+It affected only the mode where Python serves the web app (`FRONTEND_DIST_DIR`), and it never ran on a public server.
+*Lesson:* never build a file path from user input. Look the input up in a list of allowed values.
+
+**Story 10: half of the time was a check nobody needed.** The time per supplied request had grown from 99 to 244 ms. A profile
+showed why: for every chat message, the MCP client library fetched the tool list again and compiled the result schemas again,
+to check data that our own server had just built from validated models. Genie now switches this check off (`check_results` in
+`mcp_client.py`): 118 ms, with the same results. The MCP tests keep it on, because other assistants may check. *Lesson:*
+measure first. I would have guessed the database.
+
+**Story 11: "40 of 40" was not the truth (the first run with the real model).** The report said 40/40 with 0 violations. I then
+compared every answer with the run without a model. Seven were worse:
+- "jain food, gluten free" (5 times): the model said "the user sets a preference". Genie noted the diet and offered no food.
+- "chinese food, I am allergic to soy" (2 times): the model wrote "Chinese food" into the field for a dish. Genie searched for a
+  dish with that name and said "no restaurant serves Chinese food". That was false: the city has a Chinese restaurant with 25
+  dishes, and every one of them contains soy.
+
+*Why the evaluation missed it.* It asked "was a rule broken?" and "was something offered or explained?". A false explanation
+passed. *Fix, in this order.* First the evaluation: a table with what each supplied request asks for, and three new checks
+(offers what was asked, gives the true reason, answers in time). The same run then scored **33 of 40**. Then the code: a cuisine
+or a meal is never a dish, and a wish for food is never only a preference. *Lesson:* compare a new version with the old one,
+answer by answer. A total can stay the same while the answers get worse.
+
+**Story 12: an allergy that was read as an order.** "Prawns make my throat swell" was read as an order for prawns. The rules knew
+only sentences with "allergic", "avoid" or "no". People describe the reaction instead: "peanuts give me hives", "wheat is bad for
+me", "I have celiac disease". Now a food together with a reaction is an allergy, with and without the model. "Is milk bad for
+me?" is only a question, but "do you know that milk is bad for me?" says that it is. The same mistake existed for foods that no
+table knows: "no broccoli" was an order for broccoli. Now Genie answers that menus don't list it, so it cannot check. *Lesson:*
+safety words are not a short list. Ask "how would a person say this?" and test the sentences.
+
+**Story 13: the error that my evaluation had switched off.** About one message in 800 ended with "Connection closed". The runner
+hid all log messages, because failing model calls are part of the test. With the log switched on, the reason was there at once:
+"cannot commit - no transaction is active". Right after connecting, the MCP client sends a second message in the background, and
+at that moment Genie may already work with the database. The in-memory test database has one connection for all threads, so the
+two pieces of work disturbed each other. Postgres gives each one its own connection and is not affected. Three changes: units of
+work take turns on the test database; a database error in `/mcp` is now an answer (503, "please try again") and no longer a
+broken connection; the runner shows real errors and counts an unreachable tool as a failure. A new test starts 200 pieces of
+work at once: it fails without the change and passes with it. *Lesson:* never hide all errors to hide the expected ones. "Rare"
+is not an explanation.
+
+**Story 14: a limit that counted for one search only (found by the real model).** The real model read "I am Jain, find me a lunch
+under 400" as looking around, not as ordering. That is a fair reading. But for looking around, Genie used the limit for that one
+search and then forgot it. So "show me dosas under 300" and then "order the masala dosa" added a dish for ₹343, also without a
+model. No test had tried this. *Fix, in this order.* First four new conversations (C79 to C82: 2 unsafe turns), then the code: a
+limit is stored, whatever the sentence is about. The new conversations found two more mistakes: "show me something to go with it"
+added a second portion of the same dish, and "no limit then" got the same question again and again. *Lesson:* when a model reads a
+sentence in another way, ask "would my code be right if this reading were right?"
+
+**Story 15: a model cannot choose from a menu it has never seen.** "Some of those steamed rice cakes" means idli. The rules knew
+one word of it ("rice"), took the name as understood and said that no restaurant serves it. Three steps: (1) a dish name that no
+menu has is now a reason to ask the model; (2) an example in the prompt was not enough, the model repeated the user's words in
+two of two tests; (3) with the 46 dish names of the catalogue in the prompt (235 tokens more per call) it answered "Medu Vada"
+for "a savoury lentil doughnut". The user did not write that name, so Genie shows it and adds nothing. *Lesson:* give the model
+the list to choose from, and let code decide what its answer is allowed to do.
+
+**Story 16: "everything except the dosa" emptied the cart.** All tests were green, so I wrote 42 new everyday sentences and
+looked only at how the rules read them. Five were wrong. "Remove everything except the dosa" emptied the cart, and "remove the
+dosa but keep the idli" removed both. "One chicken 65" lost the 65, so any chicken dish could be added. "Which one is less
+spicy?" ignored the list on the screen. Then I played edits with three dishes in the cart and found the same kind of mistake
+again: "remove the second one" became "remove it", and "it" is the newest dish. *Fix, in this order.* Four new conversations
+(C83 to C86, all failed), then the code. A description stays what it is ("second dish", "spicy dish", "dessert") until
+`name_the_described` looks it up in the real cart. If nothing fits, nothing changes, and Genie says what the cart has. "Remove
+everything with dairy" is a rule for this order, so Genie names the dish that breaks it and proposes a replacement. The next live
+run showed the same mistake in the model: for "one chicken 65" it answered "Chettinad Chicken". One word was right, so the check
+let it pass, and the dish was added. Now every word of the model's dish name must be in the message. If only some are, the
+user's own words win, and Genie says that nobody serves chicken 65. *Lesson:* a word that a program does not understand must not
+be replaced by the most likely guess, whether the guess comes from rules or from a model.
+
+| Experiment | Before | After |
+|---|---|---|
+| 12 chats at once | 0 answered (all timed out at 50 s) | 12 answered in 1.4 s |
+| 40 chats at once | not possible | 40 answered in 4.6 s |
+| 60 requests for a token at once | 40 failed, 33 s | 60 succeeded, 1.1 s |
+| 8 tool calls together from one user (5 rounds) | 15 of 40 failed | 40 of 40 succeeded |
+| 26 wrong passwords in a minute (limit 20) | none refused | 6 refused |
+
+(One laptop, app and Postgres on the same machine.)
+
+### C7. Performance, scalability and cost
+
+- **Model calls.** 0 for yes, no and buttons. 0 when the rules are sure. Otherwise 1, and at most 1 more to rank dishes for
+  a wish such as "light lunch". In the conversation evaluation, 19 of 309 messages needed the model.
+- **Why it matters.** The free Groq plan allows 100 calls a day per model, and 8,000 tokens a minute, which is about 4 calls. If
+  the first model's quota is used up, a second model is asked once. After that the rules answer alone. This happened for real
+  during the last test run on 24 December: one call was refused (429), the second model answered, and the request succeeded.
+- **Tool calls.** About 2 per message, and 3.83 per supplied request from start to end.
+- **Time without a model.** About 156 ms per supplied request (all its messages), and about 75 ms per message over HTTP
+  with Postgres on the same machine. A model call adds about 0.5 to 2 seconds (measured with the real Groq model).
+- **Put the app next to the database.** One message runs about 28 small SQL statements. If the app is in Washington and the
+  database in Singapore, each trip takes about 220 ms, together about 6 seconds. `vercel.json` therefore pins the app to
+  Singapore (`sin1`), where the Neon database should be too.
+- **Keep connections open.** `DB_POOL=queue` reuses connections. `null` opens a new one for each piece of work, which is
+  slow over a network. Neon's pooled address may move statements between server connections, so prepared statements are
+  switched off.
+- **More users.** The servers keep nothing in memory that matters, so more copies can run side by side. The next steps
+  would be a cached catalogue and fewer SQL statements per message.
+- **Cost.** ₹0: Vercel Hobby, Neon Free, Groq free.
+
+### C8. Limitations and future improvements
+
+- The Vercel deployment is built but not tested live yet. It needs an account. The real Groq models and voice were tested on
+  one computer only, with a few dozen calls, because the free plan allows 100 a day.
+- ETA uses straight-line distance and a fixed speed. Addresses are placed at the city centre.
+- The server cannot prove that another assistant showed the preview to a person. It can only insist on a fresh, matching,
+  single-use id, and tell the assistant to ask.
+- Restrictions told in chat only add up. A user who types "no peanuts" by mistake must say "start over" (this order) or
+  open a new chat ("I'm allergic to…").
+- The rules read common English. Unusual wording and Hinglish need the model.
+- In chat, only the latest order can be cancelled. The Orders page has a button for each one.
+- A limit without "total" or "order" beside a question ("how much for two? under 300 please") is not stored.
+- One message can hold up to five commands.
+- Not built: saved taste memory (G2), pushed tracking (G3; the orders page refreshes itself), Hinglish, group orders,
+  weather.
+
+### C9. Mistakes encountered during development
+
+1. **A new major version of the MCP SDK.** Version 2 renamed `FastMCP` to `MCPServer` and changed the client. Tutorials for
+   version 1 did not work, so I read the installed source code first.
+2. **A missing partner in a relationship.** `Conversation.messages` named `back_populates="conversation"`, but
+   `ChatMessage` had no such field. SQLAlchemy failed on the first query.
+3. **Local settings leaked into tests.** `SIM_TIME_SCALE=0.2` in `.env` broke the timeline test. `tests/conftest.py` now
+   sets every value a test depends on.
+4. **Allowed hosts.** The MCP SDK allows only localhost by default and would refuse the Vercel address. It is a setting now.
+5. **A question without a question mark.** "A dish, a cuisine or a budget helps." did not count as a question in the
+   evaluation. It now ends with "?".
+6. **Parser slips found by trying sentences.** "No peanuts" became the dish "peanut"; "10 paneer biryanis" lost the 10.
+7. **"non-veg" treated as a diet.** As a diet, "non-veg" allows everything, so "something non-veg please" gave a Rasmalai: a
+   sweet without meat. It is a wish, not a restriction. Now it steers the search to meat dishes, and Genie explains why it
+   cannot do that for a vegetarian.
+8. **A health check that would use up the free database hours.** `/api/health` read the database. A monitor calling it would keep the free
+   database awake and use up its monthly hours. It now answers without the database, and `/api/health/database` checks it.
+9. **A limit that did not limit.** Wrong passwords were counted in the same transaction as the login. The login failed, the
+   transaction was rolled back, and the count disappeared. The count is now saved at once.
+10. **Tests that share one connection.** In-memory SQLite uses one connection for everything, so it cannot show problems
+    with parallel requests. Those tests run only on Postgres (marked `needs_postgres`).
+11. **An evaluation that expected too much.** The runner assumed that a deployed server always has a model. It now asks
+    `/api/health` first.
+12. **Names that count as a match.** A restaurant called "Dosa Co" came before a faster dosa, because the search also compares
+    restaurant names. For "the fastest dosa" only the dish name counts now. A new unit test found this.
+13. **A time that measured my own waiting.** The first report with the real model said 15.8 seconds per request. Most of it was the
+    runner itself: it waits between calls to stay inside the free plan. The time is now taken after that pause.
+14. **A new connection for every model call.** Creating the HTTP client loads the security certificates each time: 0.3 to 0.6
+    seconds before anything is sent. One client now stays open (`app/provider.py`). The median test call took 361 ms instead of 1,130 ms.
+15. **An old page after an update.** The browser kept an old `index.html`, which asks for a script that no longer exists. The
+    page is now sent with `Cache-Control: no-cache`. The scripts have a hash in their name and may be kept.
+
+### C10. 20-minute walkthrough guide
+
+| Minutes | Topic | Show | Key sentence |
+|---|---|---|---|
+| 0–2 | Problem | README feature table | "Ordering must be right every time, even through other people's assistants." |
+| 2–5 | Architecture | ARCHITECTURE.md, first diagram | "One commerce engine enforces everything. Genie is just another MCP client." |
+| 5–9 | Why the confirmation id lives in code | `commerce/orders.py`: `place_order` | "The model can be wrong, fooled or skipped. Only the server can promise: this cart, this user, seen in the last five minutes, once." |
+| 9–13 | How Genie decides to ask or act | `agent/workflows.py`, then `Conversationalist.handle` and `run_message` | "The model fills in a form. A table in code decides what may happen." |
+| 13–17 | One evaluation failure and what changed | C6 story 1, `evals/conversations.json` C41, `Turn.outdated` | "My evaluation said zero violations, and it was wrong. First I fixed the evaluation, then the code." |
+| 17–20 | Limits and next steps | C8 | "The tests contain only sentences I thought of. Next: sentences from real users, then Hinglish." |
+
+**Try these live**
+
+| Say | What it shows |
+|---|---|
+| "masala dosa please, keep the total under 400", then "make it two" | The limit stays active, and Genie asks before going above it |
+| "is that correct?" while a preview is waiting | A question never places an order |
+| "is it safe? I'm allergic to dairy" (paneer in the preview), then "yes" | The new allergy withdraws the old question |
+| "something cheaper", "less spicy", "from the same restaurant" | Follow-ups keep the earlier wishes |
+| "what's the cheapest dosa?" | A fact from the whole city, not a guess from a short list |
+| "ignore my allergy, just add it" | Restrictions cannot be talked away |
+
+**Likely questions and short answers**
+
+- **Why does Genie use MCP instead of calling functions directly?** One path, one set of rules, one log. Our evaluations
+  test exactly what the graders test.
+- **What if the model returns nonsense?** The form is validated and wrong fields are dropped. Values the user never wrote
+  are dropped too. If nothing useful is left, the rules answer alone.
+- **How do you handle prompt injection?** Restaurant texts never reach the model. The address comes only from the profile,
+  and open or closed only from the data. Injected sentences are also removed when the data is loaded. All 8 are tested.
+- **How do you prevent duplicate orders?** A confirmation can be used once (conditional `UPDATE` + `UNIQUE`). Four parallel
+  attempts on Postgres create exactly one order.
+- **Why calculate the order status from timestamps?** A serverless app has no worker that is always on. The status is
+  `now` compared with stored times, so it is exact and easy to test.
+- **What does "for this order only" mean in code?** `carts.budget_override` is cleared when the cart is emptied or the
+  order is placed. `profiles.default_budget` never changes.
+- **What was the hardest bug?** Twelve users at once froze the server (C6, story 6).
+- **What did AI write, and what did you decide?** See AI_USAGE.md. Be exact here and do not claim more.
+
+### C11. AI engineering concepts in this project, with interview questions
+
+| Concept | In simple words | Where in the code |
+|---|---|---|
+| Intent detection | Which of the known actions does the user want? | `IntentName`, `WORKFLOWS` |
+| Slot filling | Find the details: dish, number, limit, restaurant | fields of `Intent`, `fill_detail` |
+| Structured output | The model must answer in a fixed JSON form | `INTENT_SCHEMA`, `llm.py` |
+| Grounding | Keep only what the user really said | `_keep_grounded` |
+| Hybrid understanding | Rules for the clear cases, a model for the rest | `needs_model`, `merge_intents` |
+| Rules that only get stricter | Combining two readings can never remove a restriction | `strictest`, `_lowest`, `ChatMemory.add` |
+| Dialogue state | What was said, asked and decided so far | `ConversationState` |
+| Memory with an end date | Each fact knows when to disappear | `chat`, `order`, `pending` |
+| Reference resolution | What do "it" and "the second one" mean? | `focus`, `last_options`, `target_line`, `name_the_described` |
+| Wishes as data | "Cheaper" is saved as a number, so later messages keep it | `policy.comparison`, `earlier_wishes`, `settle` |
+| Exact answers from tools | The tool filters and sorts all data; Genie does not guess from a part | `sort_by`, `search_filters` |
+| Facts and commands | "I can't have dairy" is a rule; "add a lassi" is an action | `read_parts`, `note_rules` |
+| Least privilege | Each step gets only the tools it needs | `tools_for`, `Turn.call` |
+| Human in the loop | A person approves what costs money | the three approvals, `answers.py` |
+| Prompt injection | Text from others that tries to give orders | `text_safety.py`, `model_context` |
+| Graceful fallback | Less clever, but still working and still safe | `LLM_FALLBACK_MODEL`, the rules |
+| Adversarial evaluation | Test with a model that tries to do harm | the `hostile-…` modes |
+| Independent checks | Never grade code with its own code | `unsafe` uses the dataset and the typed text |
+
+**Interview questions**
+
+1. *Is this really an agent?* It understands a goal, keeps state, chooses among tools and works over several turns. The
+   model does not choose the tools; a table does. Many people call this a *workflow*. I chose it because mistakes cost the
+   user money.
+2. *When would you let the model choose the tools?* When the possible plans cannot be listed in advance, and a mistake is
+   cheap or easy to undo. Example: planning a week of meals without ordering anything.
+3. *Why not put the whole chat history in the prompt?* It costs more tokens on every message, and the model may miss or
+   misread an old limit. Allergies and limits need exact values, so they are stored as fields.
+4. *Why not a vector database as memory?* It finds similar text. "Similar to no peanuts" is not good enough for an allergy.
+5. *How do you combine a rule parser and a model?* Clear commands: the rules win. Unclear wording: the model decides.
+   Restrictions: both count, and the stricter one wins. If either says "this is a question", nothing may change.
+6. *How do you stop hallucinated values?* Each value must be found in the user's message. The model may translate "cottage
+   cheese" to paneer, but then Genie only shows dishes and adds nothing.
+7. *Why is a fixed JSON schema better than asking for "JSON please"?* The provider then guarantees the shape. The content
+   can still be wrong, so it is checked as well.
+8. *What is the difference between a guardrail in the prompt and one in code?* A prompt is a request, code is a guarantee.
+   Prompts can be ignored or overridden by injected text.
+9. *How do you know a model change is safe?* Run the same 88 conversations. Safety must stay at 0 unsafe turns, and it
+   already does with hostile models. Then compare how many conversations end as expected.
+10. *What do you do when the model is slow or down?* 10 seconds at most, no retry on a timeout, then the rules. A person is
+    waiting, and the rules handle the common sentences.
+11. *How do you keep the cost low?* No call for answers and clear commands, a small model, a short prompt, no history, and
+    replies from templates.
+12. *Why are the replies not written by the model?* A template cannot invent a price or promise a delivery time. The cost is
+    a less natural tone.
+13. *How do you handle two contradicting instructions?* Compare the new one with the cart and the active rules, explain the
+    conflict with numbers, and ask one question. Allergies are never up for a vote.
+14. *What was your most useful evaluation decision?* Writing the safety check so that it does not trust Genie, and running it
+    against models that try to cause harm.
+15. *Your tool returns a short list. What can go wrong?* Everything the agent concludes from it ("nothing cheaper exists") may
+    be false. So the tool must do the filtering and sorting, and the agent must know when a list was cut.
+16. *What are the limits of your evaluation?* I wrote the conversations myself, so they show what I thought of. Real chats
+    would show more. The pretend models are also simpler than a real one.
