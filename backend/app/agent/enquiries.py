@@ -117,6 +117,7 @@ class EnquirySteps(CartSteps):
         restaurant = menu["restaurant"]
         if not menu["orderable"]:
             self.say(f"{restaurant['name']} is closed right now, so it can't take orders.")
+            self.offer_open_places()
             return
         found = self.match_menu(menu, intent, None, 1)
         options = _different_dishes(_best(self.beside_the_cart(intent, found.fits or found.similar), intent))
@@ -195,6 +196,7 @@ class EnquirySteps(CartSteps):
         if not options:
             await self.nothing_found(intent, None, data, args, intent.quantity or 1, True)
             return
+        self.mention_unused_words(intent)
         ranked = _different_dishes(await self.rank(intent, options))[:3]
         first = ranked[0]
         self.say(f"My pick is {first['name']} from {first['restaurant_name']}: rated {first['rating']}, spice {first['spice_level']} of 5, "

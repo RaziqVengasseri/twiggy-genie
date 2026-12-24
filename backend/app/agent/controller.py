@@ -25,7 +25,7 @@ from sqlalchemy.orm import Session
 from app.agent import policy, vocabulary
 from app.agent.answers import classify_answer
 from app.agent.cart_edits import PRONOUNS
-from app.agent.intent import Intent, extract_with_llm, merge_intents
+from app.agent.intent import Intent, ItemWish, extract_with_llm, merge_intents
 from app.agent.llm import LlmClient
 from app.agent.mcp_client import TwiggyMCPClient
 from app.agent.parser import extract_with_rules, split_clauses, split_commands
@@ -45,6 +45,8 @@ log = get_logger("agent")
 MAX_COMMANDS = 5
 _CHANGE_IT = re.compile(r"\b(?:raise|increase|change|set|update|extend) (?:it|that)\b|\b(?:new|different|higher|bigger|another|other) one\b")
 _GIVES_AN_ORDER = re.compile(r"\b(?:order|add|get|give|bring|send|show|find|want|would like|checkout|cancel|remove|track)\b", re.IGNORECASE)
+_LEAVE_IT_OUT = re.compile(r"\W*(?:(?:actually|ok|okay|please|oh|wait|and|but|sorry|hmm)\W+)*(?:no|skip|leave out|omit|without|minus|exclude|except|hold|(?:i'm |i am |we're |we are )?not having)\b(?! more\b)", re.IGNORECASE)
+_MAKE_IT = re.compile(r"(?:please |just |also )*make (?:it|that|them|those)\b", re.IGNORECASE)
 _HYPOTHETICAL = re.compile(r"(?:what )?(?:if|suppose|assuming|when|unless)\b", re.IGNORECASE)
 
 
@@ -207,7 +209,21 @@ class Conversationalist(TalkSteps):
             wish = extract_with_rules(here, vocabulary.dish_names(), vocabulary.restaurant_names()) if here != text else read
             if wish.intent != "ask_info" and not wish.is_vague:
                 return wish
-        return read
+        return self.what_must_go(read, text)
+
+    def what_must_go(self, read: Intent, text: str) -> Intent:
+        """"No dosa please", with a dosa in the cart: it goes. "No paneer" is about what is in a dish, so that stays a rule.
+        "No dosa, just the vada": if both are there, the dosa goes. If only the dosa is there, it is swapped."""
+        lines = (self.state.cart or {}).get("items", [])
+        gone = [name for name in read.avoid_dishes if any(base_name(line["name"]).lower().endswith(name) for line in lines)]
+        if not gone or len(gone) != len(read.avoid_dishes) or read.allergens or read.diet or read.is_question:
+            return read
+        stays = read.dish_query and any(names_match(line["name"], read.dish_query) for line in lines)
+        if read.intent == "swap_item" and read.dish_query and not (stays and not read.quantity):
+            return read.model_copy(update={"target_reference": gone[0], "avoid_dishes": gone[1:]})
+        if not (read.is_fact and _LEAVE_IT_OUT.match(text) or read.intent in ("swap_item", "order_food") and stays and not read.quantity and not read.other_items):
+            return read
+        return Intent(intent="remove_item", target_reference=gone[0], other_items=[ItemWish(dish=name) for name in gone[1:]], certain=True)
 
     async def understand(self, text: str) -> Intent:
         rules = self.read_by_rules(text)
@@ -253,6 +269,11 @@ class Conversationalist(TalkSteps):
     async def run_message(self, text: str) -> None:
         commands, facts = self.read_parts(text)
         intents = [await self.understand(part) for part in commands[:MAX_COMMANDS]]
+        for n in range(len(intents) - 1, 0, -1):  # "two dosas, make them mild", "a dosa. I'm vegetarian, and nothing spicy"
+            describes = _MAKE_IT.match(commands[n]) or intents[n].intent == "order_food" and not intents[n].asks_for_food
+            one = intents[n - 1].described_by(intents[n]) if describes else None
+            if one:
+                intents[n - 1:n + 1] = [one]
         useful = [i for i in intents if i.intent != "other" and not i.is_vague] or intents[:1]
         self.note_rules([*useful, self.read_by_rules(text)] if "?" in text else useful, facts)
         if len(commands) > MAX_COMMANDS:
@@ -485,6 +506,9 @@ class Conversationalist(TalkSteps):
             else:
                 self.ask(WHAT_NEXT)
             return
+        if waiting.kind == "clarify" and not (self.state.cart or {}).get("items"):
+            self.ask(f"Okay. {WHAT_NEXT}")
+            return
         budget = f" ({money(self.user.default_budget)})" if self.user.default_budget else ""
         replies = {
             "purchase_confirmation": "Okay, I haven't placed the order. Your cart is still there if you change your mind.",
@@ -526,8 +550,8 @@ class Conversationalist(TalkSteps):
         if slot == "allergy":
             return await self.fill_allergy(waiting, text)
         answers = [self.read_by_rules(part) for part in commands]
-        if slot == "limit" and not answers:  # "make it 700, and no dairy": the amount is the answer
-            answers = [fact for fact in facts if fact.max_total or fact.limit_wish]
+        if slot in ("limit", "minutes") and not answers:  # "make it 700, and no dairy": the amount is the answer
+            answers = [fact for fact in facts if fact.max_total or fact.limit_wish or fact.max_eta_minutes]
         if len(answers) != 1 or answers[0].is_question:
             return False
         read = answers[0]
@@ -549,6 +573,8 @@ class Conversationalist(TalkSteps):
             name = read.restaurant_name or (numbered[0] if len(numbered) == 1 else None) or (choices[index if index < 0 else index - 1] if 0 < abs(index) <= len(choices) else None)
             if name:
                 update = {"restaurant_name": name, "same_restaurant": False}
+        elif slot == "minutes" and not read.dish_query and (number := re.search(r"\b\d{1,3}\b", text)):
+            update = {"max_eta_minutes": int(number.group())}
         elif slot == "limit":
             return await self.fill_limit(waiting, read, facts, text)
         if update is None:
@@ -583,6 +609,11 @@ class Conversationalist(TalkSteps):
                        and (not read.size or size_of(o["name"]) == read.size)
                        and (not read.restaurant_name or o["restaurant_name"] == read.restaurant_name)]
             index = matches[0] if len(matches) == 1 else None
+            if not read.dish_query and 1 < len(matches) < len(options):  # "the large one", and two of them are large
+                self._answered(waiting, "answered")
+                self.offer([options[n - 1] for n in matches], waiting.data.get("quantity") or read.quantity, waiting.data.get("preview", True),
+                           "Which of these would you like?", waiting.data.get("replace"))
+                return True
         if something_new or not (index or pick):
             return False
         only_a_number = read.option_index and read.quantity == read.option_index and len(options) > 1
@@ -614,6 +645,9 @@ class Conversationalist(TalkSteps):
             await self.add(data["option"], data["quantity"], preview=data.get("preview", True))
         elif data.get("args"):
             await self.edit({k: v for k, v in data["args"].items() if k != "max_total"}, data["done_text"], data.get("dish"))
+        elif data.get("intent"):  # nothing was below the old limit
+            self.intent = Intent(**data["intent"] | {"max_total": amount})
+            await self.run_steps([{"intent": self.intent.model_dump(exclude_none=True)}])
         else:
             cart = await self.cart_in_progress()
             if cart:

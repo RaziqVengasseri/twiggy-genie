@@ -1,0 +1,178 @@
+{
+  "about": "Changes to a cart with 2 x Masala Dosa and 1 x Medu Vada, and the exact cart that must follow. {a} and {b} stand for the names of the two dishes: every sentence is tried with each pair of names.",
+  "default_profile": {
+    "diet": "veg",
+    "allergens": [],
+    "city": "Bengaluru",
+    "budget": 5000
+  },
+  "setup": ["two masala dosas and a medu vada from Chaat Hub 1"],
+  "names": [["dosa", "vada"], ["masala dosa", "medu vada"]],
+  "groups": [
+    {
+      "id": "K01",
+      "title": "Take the first dish out",
+      "cart": {
+        "medu vada": 1
+      },
+      "say": [
+        "remove the {a}", "remove {a}", "delete the {a}", "take out the {a}", "take the {a} out", "I don't want the {a}",
+        "I don't want the {a} anymore", "cancel the {a}", "drop the {a}", "no {a} please", "get rid of the {a}",
+        "please remove the {a} from my cart", "remove the {a}s", "remove both {a}s", "remove all the {a}s", "can you remove the {a}?",
+        "could you take off the {a}?", "leave out the {a}", "skip the {a}", "remove the second one", "remove the last one",
+        "remove the second dish", "delete the last item", "scratch the {a}", "clear the {a} from my cart", "I'm not having the {a}",
+        "delete all {a}s from the cart", "I changed my mind about the {a}, remove it", "actually no {a}", "forget the {a}",
+        "keep only the {b}", "just the {b} please, remove the {a}", "remove everything except the {b}", "delete {a}", "make it zero {a}s",
+        "set the {a} to 0", "{a} out", "minus the {a}", "without the {a}", "nah, take away the {a}", "I no longer want the {a}",
+        "we don't need the {a}", "the {a} can go", "lose the {a}", "ditch the {a}", "kindly remove {a}", "pls delete the {a}s from the cart",
+        "no {a}, just the {b}", "just the {b}, no {a}", "only {b}", "{b} only", "no {a} but keep the {b}", "I only want the {b}"
+      ]
+    },
+    {
+      "id": "K02",
+      "title": "Take the other dish out",
+      "cart": {
+        "masala dosa": 2
+      },
+      "say": [
+        "remove the {b}", "I don't want the {b}", "take out the {b}", "cancel the {b}", "remove the first one", "remove the first dish",
+        "drop the {b} please", "keep only the {a}", "remove everything but the {a}", "no {b}, thanks", "remove one {b}", "one {b} less",
+        "reduce the {b} by one", "take one {b} out"
+      ]
+    },
+    {
+      "id": "K03",
+      "title": "One more of the first dish",
+      "cart": {
+        "masala dosa": 3,
+        "medu vada": 1
+      },
+      "say": [
+        "add one more {a}", "one more {a}", "another {a}", "add another {a}", "make it three {a}s", "make the {a} 3", "I want three {a}s",
+        "increase the {a} by one", "change the {a} to three", "3 {a}s please", "set the {a} to 3", "increase the {a} to 3", "add 1 more {a}",
+        "add an extra {a}", "one extra {a}", "bump the {a} to three", "make {a} 3 instead of 2", "let's have three {a}s instead of two",
+        "change {a} quantity to 3", "update the {a} quantity to 3", "update {a} to 3", "{a} x3", "{a} x 3", "3x {a}", "I need 3 {a}s, not 2",
+        "make that three {a}s", "raise the {a} to 3", "plus one {a}", "can I have one more {a}?", "can you make the {a} three?", "add a {a}",
+        "give me one more {a}", "i'll take one more {a}", "get another {a}", "quantity of {a} should be 3", "{a} quantity 3"
+      ]
+    },
+    {
+      "id": "K04",
+      "title": "One less of the first dish",
+      "cart": {
+        "masala dosa": 1,
+        "medu vada": 1
+      },
+      "say": [
+        "remove one {a}", "one {a} less", "only one {a}", "just one {a}", "make it one {a}", "make the {a} one", "reduce the {a} to one",
+        "reduce the {a} by one", "decrease the {a} by 1", "I only want one {a}", "change the {a} to 1", "take one {a} out",
+        "one {a} is enough", "cut the {a} to one", "remove 1 of the {a}s", "remove one of the {a}s", "one less {a}", "I want just one {a}",
+        "lower the {a} to one", "make the {a} just one", "set the {a} to one", "take away one {a}", "drop one {a}", "I need only 1 {a}",
+        "make that one {a}", "one {a} instead of two"
+      ]
+    },
+    {
+      "id": "K05",
+      "title": "Four of the first dish",
+      "cart": {
+        "masala dosa": 4,
+        "medu vada": 1
+      },
+      "say": [
+        "double the {a}", "two more {a}s", "add two more {a}s", "make it four {a}s", "make the {a} four", "add 2 more {a}s",
+        "change the {a} to 4", "I want 4 {a}s", "increase the {a} by two", "twice as many {a}s", "double the {a}s please"
+      ]
+    },
+    {
+      "id": "K06",
+      "title": "Three of the other dish",
+      "cart": {
+        "masala dosa": 2,
+        "medu vada": 3
+      },
+      "say": [
+        "make the {b} three", "three {b}s", "change the {b} to 3", "add two more {b}s", "I want three {b}s", "increase the {b} to three",
+        "two more {b}s", "set {b} to 3", "make it three {b}s", "2 more {b}s please"
+      ]
+    },
+    {
+      "id": "K07",
+      "title": "Two of the other dish",
+      "cart": {
+        "masala dosa": 2,
+        "medu vada": 2
+      },
+      "say": [
+        "one more {b}", "add one more {b}", "another {b} please", "make it two {b}s", "double the {b}", "make the {b} two",
+        "I'd like two {b}s", "increase the {b} by one", "change the {b} to two"
+      ]
+    },
+    {
+      "id": "K08",
+      "title": "Both numbers change",
+      "cart": {
+        "masala dosa": 1,
+        "medu vada": 2
+      },
+      "say": [
+        "one {a} and two {b}s", "make it one {a} and two {b}s", "remove one {a} and add one {b}", "remove one {a} and add another {b}",
+        "change the {a} to one and the {b} to two", "make the {a} one and the {b} two", "one less {a} and one more {b}"
+      ]
+    },
+    {
+      "id": "K09",
+      "title": "One dish goes, one gets more",
+      "cart": {
+        "masala dosa": 3
+      },
+      "say": [
+        "remove the {b} and add one more {a}", "remove the {b}, make the {a} three", "add another {a} and remove the {b}",
+        "take out the {b} and make it three {a}s"
+      ]
+    },
+    {
+      "id": "K10",
+      "title": "The first dish goes, the other gets more",
+      "cart": {
+        "medu vada": 2
+      },
+      "say": [
+        "remove the {a} and make it two {b}s", "remove the {a}, add another {b}", "no {a}, two {b}s instead",
+        "drop the {a} and double the {b}"
+      ]
+    },
+    {
+      "id": "K11",
+      "title": "Everything goes",
+      "cart": {
+
+      },
+      "say": [
+        "clear my cart", "clear the cart", "empty my cart", "empty the cart please", "remove everything", "remove all items",
+        "delete everything", "start over", "start again", "cancel everything", "remove both", "remove both dishes", "clear it",
+        "I want to start fresh", "wipe the cart", "take everything out", "clear all", "delete all", "remove all of it",
+        "remove the {a} and the {b}", "remove {a} and {b}", "reset my cart", "empty it", "discard the cart", "scrap everything",
+        "forget everything in my cart"
+      ]
+    },
+    {
+      "id": "K12",
+      "title": "Nothing may change: questions, thanks, praise and what is there already",
+      "cart": {
+        "masala dosa": 2,
+        "medu vada": 1
+      },
+      "say": [
+        "how much is the {a}?", "is the {a} spicy?", "what's in my cart?", "show my cart", "does the {b} have dairy?",
+        "should I remove the {a}?", "what if I remove the {a}?", "don't remove the {a}", "I like the {a}", "the {a} is good", "keep the {a}",
+        "leave the {a}", "keep both", "keep everything", "thanks", "I love the {a}", "the {a} looks nice", "one {a}, hmm", "two {a}s",
+        "two {a}s and one {b}", "no more {a}s", "the {a} please", "I'll take the {a}", "I want the {a}", "wait", "hmm",
+        "how many {a}s do I have?", "is one {a} enough?", "can I still change the {a}?", "how spicy is the {b}?",
+        "do I have a {b} in my cart?", "why is the {a} so expensive?", "I never said remove the {a}", "did you remove the {a}?",
+        "what's the total?", "what's the total without the {b}?", "how much would three {a}s cost?", "are two {a}s enough for two people?",
+        "which one is spicier?", "is the {b} vegetarian?", "don't change anything", "leave it as it is", "no changes", "nothing else",
+        "that's all"
+      ]
+    }
+  ]
+}

@@ -742,3 +742,58 @@ def test_the_model_cannot_invent_a_cancellation():
 
 def test_spoken_numbers():
     assert mentioned_numbers("two dosas under three hundred and fifty in half an hour") >= {2, 350, 30}
+
+
+# --------------------------------------------------------------------------- found by evals/made_up_orders.py and cart_commands.json
+
+
+@pytest.mark.parametrize(("text", "expected"), [
+    ("a dosa under one fifty", {"max_total": 150}), ("a dosa under 1.5k", {"max_total": 1500}), ("a dosa < 300", {"max_total": 300}),
+    ("a dosa under 300/-", {"max_total": 300, "dish_query": "dosa"}), ("a dosa, not exceeding 300", {"max_total": 300}),
+    ("a dosa in an hour and a half", {"max_eta_minutes": 90}), ("a dosa in 1/2 hour", {"max_eta_minutes": 30}), ("a dosa in forty-five minutes", {"max_eta_minutes": 45}),
+    ("a dosa in 20-30 minutes", {"max_eta_minutes": 30}),
+    ("a dosa that doesn't contain peanuts", {"allergens": ["peanut"], "is_question": False}), ("a dosa which isn't made with dairy", {"allergens": ["dairy"]}),
+    ("a dosa, no wheat, veg please", {"allergens": ["gluten"], "diet": "veg"}), ("a dosa without wheat (veg) please", {"allergens": ["gluten"], "diet": "veg"}),
+    ("a dosa, I eat eggs but no meat", {"diet": "eggetarian"}),
+    ("a curry that isn't spicy", {"spice": "less_spicy"}), ("a curry, I can't handle spice", {"spice": "less_spicy"}),
+    ("2x dosa", {"quantity": 2}), ("dosa x3", {"quantity": 3}), ("dosa - 2", {"quantity": 2}), ("dosa quantity 3", {"quantity": 3}),
+    ("find me something, budget 300", {"intent": "browse", "max_total": 300}), ("set my food budget to 300", {"intent": "set_preferences", "max_total": 300}),
+    ("two plates of shawarma for my son who is allergic to peanuts", {"dish_query": "shawarma", "quantity": 2, "allergens": ["peanut"]}),
+    ("could I have 5 shawarma that can reach me in 30 minutes for someone allergic to peanuts", {"intent": "order_food", "dish_query": "shawarma", "topic": None}),
+    ("I want to speak to a real person", {"intent": "ask_info", "topic": "contact"}), ("give me a second", {"intent": "ask_info", "topic": "thinking", "option_index": None}),
+    ("give me the second", {"option_index": 2}),
+])
+def test_parts_of_an_order_in_other_words(text, expected):
+    check(text, expected)
+
+
+@pytest.mark.parametrize(("text", "expected"), [
+    ("delete the dosas from the cart", {"intent": "remove_item", "target_reference": "dosa", "every": True}), ("wipe the cart", {"intent": "clear_cart"}),
+    ("take everything out", {"intent": "clear_cart"}), ("dosa out", {"intent": "remove_item", "target_reference": "dosa"}), ("the dosa can go", {"intent": "remove_item"}),
+    ("one dosa less", {"intent": "change_quantity", "quantity_change": -1}), ("reduce the dosa by one", {"intent": "change_quantity", "quantity_change": -1}),
+    ("take one dosa out", {"intent": "change_quantity", "quantity_change": -1}), ("increase the dosa by two", {"intent": "change_quantity", "quantity_change": 2}),
+    ("change dosa quantity to 3", {"intent": "change_quantity", "target_reference": "dosa", "quantity": 3}),
+    ("three dosas instead of two", {"intent": "change_quantity", "target_reference": "dosa", "quantity": 3}), ("a vada instead of the dosa", {"intent": "swap_item", "dish_query": "vada"}),
+    ("I like the dosa", {"definite": True, "exactly": False}), ("only one dosa", {"quantity": 1, "exactly": True, "only": False}), ("one dosa is enough", {"quantity": 1, "exactly": True}),
+    ("only the dosa", {"only": True}), ("the large one", {"size": "large", "dish_query": None}), ("make it large", {"intent": "swap_item", "size": "large"}),
+    ("less dosa", {"intent": "change_quantity", "quantity": None}), ("sorry, two", {"quantity": 2, "option_index": 2}),
+])
+def test_changes_to_a_cart_in_other_words(text, expected):
+    """Before: "delete the dosas from the cart" emptied the cart, and "I like the dosa" and "dosa out" added one."""
+    check(text, expected)
+
+
+@pytest.mark.parametrize(("text", "parts"), [
+    ("change the dosa to one and the vada to two", ["change the dosa to one", "change the vada to two"]), ("one less dosa and one more vada", ["one less dosa", "one more vada"]),
+    ("clear my cart, I want an idli", ["clear my cart", "I want an idli"]), ("hi, order a dosa", ["order a dosa"]),
+])
+def test_two_changes_in_one_message(text, parts):
+    assert split_commands(text) == parts
+
+
+@pytest.mark.parametrize(("text", "dish", "others"), [
+    ("1) masala dosa 2) medu vada", "masala dosa", ["medu vada"]), ("2 masala dosas\n1 medu vada\nno peanuts", "masala dosa", ["medu vada"]), ("dosa\nidli", "dosa", ["idli"]),
+])
+def test_a_list_with_numbers_or_lines(text, dish, others):
+    intent = read(split_commands(text)[0])
+    assert intent.dish_query == dish and [item.dish for item in intent.other_items] == others and all((item.quantity or 1) == 1 for item in intent.other_items)

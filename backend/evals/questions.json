@@ -366,6 +366,35 @@
       ["paneer butter masala", {"cart": {}, "pending": "choose_option", "has": ["contains dairy"]}],
       ["add a peanut chikki", {"cart": {}, "has": ["contains peanuts"]}],
       ["what can I eat?", {"cart": {}, "pending": "choose_option"}]
+    ]},
+    {"id": "Q54", "title": "Nothing fits: say what is closest and ask", "each": [
+      ["a dosa under 20", {"cart": {}, "pending": "clarify", "has": ["cheapest dosa", "₹272", "above ₹20", "different limit?"]}],
+      ["is there anything under 50?", {"cart": {}, "pending": "clarify", "has": ["cheapest", "₹92"]}],
+      ["a masala dosa within 5 minutes", {"cart": {}, "pending": "clarify", "has": ["No masala dosa near you arrives within 5 minutes"]}],
+      ["a pizza under 100", {"cart": {}, "pending": "choose_option", "has": ["No open restaurant in Bengaluru serves pizza"], "options_max_price": 100}],
+      ["2x shawarma under 400, spicy please", {"cart": {}, "pending": "choose_option", "has": ["serves shawarma"], "options_max_price": 200, "options_min_spice": 3}],
+      ["something crunchy", {"cart": {}, "pending": "choose_option", "has": ["The menus say nothing about \"crunchy\""]}]
+    ]},
+    {"id": "Q55", "title": "After \"the cheapest dosa is above your limit\"", "setup": ["a dosa under 20"], "each": [
+      ["300", {"cart": {"masala dosa": 1}, "pending": "purchase_confirmation", "has": ["now ₹300"], "limit_is": 300}],
+      ["no limit", {"cart": {"masala dosa": 1}, "pending": "purchase_confirmation", "limit_is": null}],
+      ["yes", {"cart": {}, "pending": "clarify", "has": ["What should the new limit be"]}],
+      ["no", {"cart": {}, "orders": 0}]
+    ]},
+    {"id": "Q56", "title": "Two dosas are in the cart: more, or in total?", "setup": ["two masala dosas"], "each": [
+      ["one dosa", {"cart_same": true, "pending": "clarify", "has": ["Do you want 1 in total, or 1 more?"]}],
+      ["a dosa", {"cart_same": true, "has": ["in your cart already"]}],
+      ["three dosas", {"cart_same": true, "pending": "budget_approval", "has": ["₹1,029"]}],
+      ["just one dosa", {"cart": {"masala dosa": 1}}],
+      ["one more dosa", {"cart_same": true, "pending": "budget_approval"}],
+      ["less dosa", {"cart_same": true, "pending": "clarify", "has": ["How many portions"]}],
+      ["clear my cart, I want an idli", {"cart": {"idli sambar": 1}, "pending": "purchase_confirmation"}]
+    ]},
+    {"id": "Q57", "title": "Several rules in one message", "profile": {"diet": "nonveg"}, "each": [
+      ["order two masala dosas (max 700), I'm allergic to peanuts - quickly please", {"cart": {"masala dosa": 2}, "max_total": 700, "no_allergen": "peanut", "pending": "purchase_confirmation"}],
+      ["hi, a dosa in 20-30 minutes, no wheat, veg please", {"cart": {"masala dosa": 1}, "no_allergen": "gluten", "no_nonveg": true}],
+      ["find me something (jain), limit 300", {"cart": {}, "pending": "choose_option", "options_max_price": 300}],
+      ["a dosa. I'm vegetarian, nothing spicy", {"cart": {"masala dosa": 1}, "max_spice": 2, "no_nonveg": true}]
     ]}
   ]
 }

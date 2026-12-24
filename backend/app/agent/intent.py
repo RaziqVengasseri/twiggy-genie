@@ -73,6 +73,8 @@ class Intent(BaseModel):
     other_items: list[ItemWish] = Field(default_factory=list)  # "a dosa AND two idlis"
     one_of: bool = False  # "a dosa OR an idli"
     only: bool = False  # "only the dosa please"
+    definite: bool = False  # "THE dosa": one the user knows, perhaps from the cart
+    exactly: bool = False  # "just one dosa", "one dosa is enough"
     cuisine: str | None = None
     meal_type: Literal["breakfast", "lunch", "dinner", "snack", "dessert"] | None = None
     spice: Spice | None = None
@@ -175,6 +177,14 @@ class Intent(BaseModel):
                 for name in ("max_total", "limit_scope", "max_eta_minutes")}
         diets = {name: strictest(*(getattr(f, name) for f in facts)) for name in ("diet", "my_diet")}
         return self.model_copy(update=lists | last | diets | ({"limit_wish": None} if others else {}))  # keeping a limit is no news
+
+    def described_by(self, more: Intent) -> Intent | None:
+        """"Two dosas, make them mild" is one wish. "Make it a vada" and "something cheaper" are not a description."""
+        another = more.model_copy(update={"qualities": []}).has_food_signal()
+        if self.intent not in ("order_food", "add_item", "browse", "recommend") or self.other_items or self.one_of or another or more.compare or more.option_index:
+            return None
+        said = {"spice": more.spice, "size": more.size, "quantity": more.quantity, "qualities": [*self.qualities, *more.qualities] if more.qualities else None}
+        return self.joined([more]).model_copy(update={name: value for name, value in said.items() if value}) if any(said.values()) else None
 
     def has_hard_constraints(self) -> bool:
         return bool(self.max_total or self.min_rating or self.max_eta_minutes or self.spice or self.diet or self.allergens)
@@ -423,7 +433,7 @@ def merge_intents(llm_intent: Intent | None, rules_intent: Intent) -> Intent:
     # 2. Details. Only the rules fill these in; the model is not asked for them.
     for name in ("held", "limit_scope", "limit_wish", "unchecked", "avoid_dishes", "relax", "special_requests", "size",
                  "quantity_change", "too_many", "pick", "other_restaurant", "goes_with_cart", "keep", "every", "asked_allergens", "asked_diet",
-                 "recommendation_requested", "unread", "one_of", "only", "min_rating", "options", "side_topic"):
+                 "recommendation_requested", "unread", "one_of", "only", "definite", "exactly", "min_rating", "options", "side_topic"):
         setattr(merged, name, getattr(rules, name))
     # Both read these. After a clear command the rules' value wins, otherwise it only fills gaps.
     for name in ("dish_query", "quantity", "other_items", "cuisine", "meal_type", "spice", "qualities",

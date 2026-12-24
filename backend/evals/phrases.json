@@ -1,0 +1,143 @@
+{
+  "about": "Parts of an order and what each one means. made_up_orders.py puts them together at random and checks that Genie understands every part.",
+  "limit": {
+    "300": [
+      " under 300", " under ₹300", " under Rs. 300", " under rs.300", " under Rs 300", " under INR 300", " under ₹ 300",
+      " under 300 rupees", " under 300 rs", " under 300/-", " under 300 bucks", " below 300", " below ₹300", " less than 300",
+      " for less than 300 rupees", " that costs less than 300", " which costs under 300", " costing under 300", " priced below 300",
+      " max 300", " max ₹300", " 300 max", " 300 rupees max", " (max 300)", " (under 300)", " at most 300", " upto 300", " up to 300",
+      " up to ₹300", " not more than 300", " no more than 300", " not over 300", " not above 300", " cheaper than 300",
+      " within 300 rupees", " within ₹300", " within 300", " for under 300", " in under 300 rupees", " in 300 rupees", " for ₹300",
+      " for 300 rupees", " that is under 300", " with a budget of 300", ", budget 300", ", my budget is 300", ", budget is ₹300",
+      ", I have only 300", ", I only have 300 rupees", ", don't go above 300", ", don't spend more than 300",
+      ", I can't spend more than 300", ", I don't want to spend more than 300", " and keep it under 300", ", total under 300",
+      ", keep the total below 300", " under three hundred", " under three hundred rupees", " below three hundred", " < 300", " <300",
+      " <= 300", " for 300 or less", " 300 or less", " maximum 300", " max. 300", ", not exceeding 300", ", it should cost less than 300",
+      ", must be under 300", ", nothing above 300", ", limit 300", ", limit of 300", ", price under 300", " with price below 300",
+      " at 300 max", " for a maximum of 300", " around 300 max", " under 300 total", " under 300 in total", " under 300 only",
+      " for max 300"
+    ],
+    "1200": [" under 1200", " under 1,200", " under ₹1,200", " below 1200 rupees"],
+    "1500": [" under 1.5k", " under 1500"],
+    "1000": [" under 1k", " under a thousand", " under one thousand rupees", " under 1000"],
+    "250": [" under two hundred fifty", " under two fifty", " under 250"],
+    "150": [" under one fifty", " under a hundred and fifty"]
+  },
+  "minutes": {
+    "30": [
+      " in 30 minutes", " in 30 mins", " in 30 min", " in 30mins", " within 30 minutes", " within 30 min", " under 30 minutes",
+      " in under 30 minutes", " in less than 30 minutes", " that arrives in 30 minutes", " that arrives within 30 minutes",
+      " delivered in 30 minutes", " delivered within 30 mins", " in half an hour", " within half an hour", " in max 30 minutes",
+      " 30 minutes max", " within the next 30 minutes", " in the next 30 minutes", ", delivery under 30 minutes",
+      ", delivery within 30 minutes", " that takes at most 30 minutes", " and it should arrive in 30 minutes", " in thirty minutes",
+      " within thirty minutes", " that can reach me in 30 minutes", " that gets here in 30 minutes", " 30 minute delivery",
+      " with 30-minute delivery", " no longer than 30 minutes", " in at most 30 minutes", " faster than 30 minutes",
+      ", not more than 30 minutes", " by 30 minutes", " in about 30 minutes", " in 1/2 hour", ", I need it in 30 minutes",
+      ", must arrive in 30 minutes", ", ETA under 30 minutes", " that comes in 30 minutes", " that takes less than 30 minutes"
+    ],
+    "60": [
+      " in an hour", " within an hour", " in 1 hour", " within 1 hour", " within one hour", " in less than an hour", " in 60 minutes"
+    ],
+    "45": [" in 45 minutes", " within 45 mins", " in forty five minutes", " in forty-five minutes"],
+    "20": [" in 20 minutes", " within twenty minutes"],
+    "90": [" in an hour and a half", " within 1.5 hours", " in 90 minutes"]
+  },
+  "allergy": {
+    "peanut": [
+      " without peanuts", ", no peanuts", " with no peanuts", ", I'm allergic to peanuts", ", im allergic to peanuts",
+      ". I am allergic to peanuts", ", allergic to peanuts", " peanut free", " peanut-free", " (no peanuts)", " but no peanuts",
+      " that has no peanuts", " that doesn't have peanuts", " that does not contain peanuts", " which doesn't contain peanuts",
+      ", avoid peanuts", " excluding peanuts", " free of peanuts", ", peanut allergy", ", I have a peanut allergy",
+      ", I've got a peanut allergy", " and no peanuts", ", definitely no peanuts", ", absolutely no peanuts please",
+      ", my son is allergic to peanuts", ", peanuts are dangerous for me", ", I can't eat peanuts", ", I cannot have peanuts",
+      ", I don't eat peanuts", ", nothing with peanuts", ", not containing peanuts", " minus the peanuts", ", no groundnuts",
+      ", peanuts give me a rash", ", keep it peanut free", ", make sure there are no peanuts", ", without any peanuts",
+      " with zero peanuts", ", please no peanuts", " - no peanuts", "; no peanuts", ", peanuts make me sick", ", skip the peanuts",
+      ", I react to peanuts", ", and I'm allergic to peanuts", " for someone allergic to peanuts",
+      " for my son who is allergic to peanuts", ", no peanuts at all"
+    ],
+    "dairy": [
+      ", no dairy", " without dairy", " dairy free", " without milk", ", no milk products", ", I'm lactose intolerant",
+      ". I am lactose intolerant", ", no lactose", ", no cheese", " without butter or cream", ", I can't have dairy", " with no dairy"
+    ],
+    "egg": [" without egg", ", no eggs", " eggless", " egg free", ", egg allergy", " but no egg"],
+    "gluten": [
+      " gluten free", " gluten-free", ", no gluten", ", I'm coeliac", ", I have celiac disease", " without wheat", ", no wheat"
+    ],
+    "peanut, tree_nut": [
+      ", no nuts", " without nuts", " nut free", " nut-free", ", I'm allergic to nuts", " (no nuts)", ", nut allergy"
+    ],
+    "shellfish": [", no shellfish", ", allergic to prawns", ", no crab or prawns", ", shellfish allergy"],
+    "soy": [", no soy", " soy free", ", no soya"],
+    "dairy, peanut": [
+      ", no dairy or peanuts", ", no peanuts and no dairy", ", allergic to peanuts and dairy", ", without dairy and peanuts",
+      ", I'm allergic to dairy, peanuts"
+    ],
+    "dairy, egg, gluten": [", no dairy, egg or gluten", ", allergic to dairy, eggs and gluten"]
+  },
+  "diet": {
+    "veg": [
+      ", I'm vegetarian", ", im vegetarian", ". I am a vegetarian", ", veg only", ", only veg", ", pure veg", ", I'm veg",
+      ", vegetarian please", ", I don't eat meat", ", no meat", ", without meat", ", we are vegetarians", ", must be vegetarian",
+      ", strictly vegetarian", " (veg)", ", vegetarian only"
+    ],
+    "jain": [
+      ", I'm Jain", ", I am jain", ", jain please", ", jain food only", ", no onion no garlic", ", no onion or garlic",
+      ", without onion and garlic", ", it must be Jain", ", make it jain", ", I follow a Jain diet", " (jain)"
+    ],
+    "eggetarian": [", I'm eggetarian", ", I eat eggs but no meat", ", eggetarian please"]
+  },
+  "spice": {
+    "mild": [
+      ", not spicy", ", not too spicy", ", less spicy", ", nothing spicy", ", mild please", ", no spice", ", very mild",
+      ", not very spicy", ", low spice", ", without too much spice", ", I can't handle spice", ", not hot", " that isn't spicy",
+      " that is not spicy", ", less spice"
+    ],
+    "hot": [", extra spicy", ", very spicy", ", spicy please", ", make it spicy", ", really hot", " that is spicy"]
+  },
+  "quantity": {
+    "1": ["a ", "one ", "a plate of "],
+    "2": ["two ", "2 ", "two plates of ", "2x ", "a couple of "],
+    "3": ["3 ", "three "],
+    "4": ["four "],
+    "5": ["5 "]
+  },
+  "dish": {
+    "masala dosa": "masala dosa",
+    "dosa": "dosa",
+    "biryani": "biryani",
+    "paneer butter masala": "paneer butter masala",
+    "chicken biryani": "chicken biryani",
+    "veg hakka noodles": "veg hakka noodles",
+    "idli": "idli",
+    "fried rice": "fried rice",
+    "butter chicken": "butter chicken",
+    "gulab jamun": "gulab jamun",
+    "vada pav": "vada pav",
+    "dal makhani": "dal makhani",
+    "pav bhaji": "pav bhaji",
+    "noodle": "noodles",
+    "lemon rice": "lemon rice",
+    "jeera rice": "jeera rice",
+    "quinoa salad": "quinoa salad",
+    "prawn curry": "prawn curry",
+    "aloo paratha": "aloo paratha",
+    "pizza": "pizza",
+    "burger": "burger",
+    "sushi": "sushi",
+    "momo": "momos",
+    "shawarma": "shawarma",
+    "pasta": "pasta",
+    "ice cream": "ice cream",
+    "sandwich": "sandwich",
+    "coffee": "coffee"
+  },
+  "any_dish": ["something", "food", "lunch", "dinner", "a snack"],
+  "no_plural": ["sushi", "pasta", "coffee", "ice cream", "noodles", "momos"],
+  "opener": ["I'm hungry, ", "hello! ", "hey genie, ", "hi, ", "ok ", "please ", "so "],
+  "verb": [
+    "I need ", "I want ", "I would love ", "I'd like ", "I'll have ", "book ", "can I get ", "can you order ", "could I have ",
+    "find me ", "get me ", "give me ", "i wanna have ", "let's have ", "order ", "please get ", "send me ", "we want "
+  ],
+  "end": [" asap", " please", " thanks", "!", ", thank you", "."]
+}

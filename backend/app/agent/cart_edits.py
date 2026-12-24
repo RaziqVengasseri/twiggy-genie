@@ -175,6 +175,10 @@ class CartSteps(OrderingSteps):
         line = self.target_line(cart, intent, "change")
         if line is None:
             return
+        if intent.restaurant_name and intent.restaurant_name.lower() != cart["restaurant_name"].lower():  # "one more from Dosa Co 25"
+            await self.order(Intent(intent="add_item", dish_query=base_name(line["name"]).lower(), quantity=intent.quantity or max(intent.quantity_change or 1, 1),
+                                    restaurant_name=intent.restaurant_name, certain=True))
+            return
         quantity = _new_quantity(intent, line["quantity"])
         if quantity is None or quantity > MAX_PER_DISH:
             self.ask_quantity(intent.model_copy(update={"target_reference": line["name"].lower()}), line["name"], too_many=quantity is not None)
@@ -318,6 +322,12 @@ class CartSteps(OrderingSteps):
 
     async def swap_named(self, cart: dict[str, Any], line: dict[str, Any], intent: Intent) -> None:
         quantity = intent.quantity or line["quantity"]
+        there = [ln for ln in self.lines_matching(cart, intent.dish_query) if ln["dish_id"] != line["dish_id"]] if intent.dish_query and not intent.size else []
+        if len(there) == 1:  # "two vadas instead of the dosa", with a vada in the cart: that one counts, and not a second kind of vada
+            total = intent.quantity or there[0]["quantity"] + line["quantity"]
+            await self.run_steps([{"intent": {"intent": "remove_item", "target_reference": line["name"].lower(), "certain": True}},
+                                  {"intent": {"intent": "change_quantity", "target_reference": there[0]["name"].lower(), "quantity": total, "certain": True}}])
+            return
         wish = self._as_order(intent, line["name"], quantity)
         menu = await self.read_menu(cart["restaurant_id"])
         if menu is None:
@@ -343,7 +353,7 @@ class CartSteps(OrderingSteps):
             if alone and await self.offer_elsewhere(wish, quantity, True, question, line["dish_id"]):
                 return
             if not self.keep_waiting():
-                self.offer_from_menu(menu, quantity, True, unlike=line["name"], replace=line["dish_id"])
+                self.offer_from_menu(menu, quantity, True, wish, unlike=line["name"], replace=line["dish_id"])
 
     async def replace_line(self, cart: dict[str, Any], line: dict[str, Any], new: dict[str, Any], quantity: int) -> None:
         elsewhere = new["restaurant_id"] != cart["restaurant_id"]
@@ -467,8 +477,9 @@ class CartSteps(OrderingSteps):
             self.say(f"I couldn't find anything {wanted}{place} that still fits" + (f" ({', '.join(rules)})" if rules else "")
                      + ". Nothing has changed.")
             if self.previous and self.previous.asks == "limit":  # "something cheaper" is not a choice any more
-                self.previous.question = "Would you like a new limit, or shall I leave the cart as it is?"
-                self.previous.data["choices"] = ["A new limit", "Leave the cart as it is"]
+                filled = bool((self.state.cart or {}).get("items"))
+                self.previous.question = "Would you like a new limit, or shall I leave the cart as it is?" if filled else "Would you like a new limit?"
+                self.previous.data["choices"] = ["A new limit", "Leave the cart as it is"] if filled else ["A new limit", "No"]
             self.keep_waiting()
             return
         order.compared = {name: value for name, value in wishes.items() if name not in ("spice", "price_upto")}  # those are in the request
@@ -666,6 +677,8 @@ class CartSteps(OrderingSteps):
             await self.edit({k: v for k, v in stopped["args"].items() if k != "max_total"}, stopped["done_text"], stopped.get("dish"))
         elif stopped.get("option"):
             await self.add(stopped["option"], stopped["quantity"], preview=stopped.get("preview", True))
+        elif stopped.get("intent"):  # nothing was below the limit
+            await self.run_steps([{"intent": {k: v for k, v in stopped["intent"].items() if k not in ("max_total", "limit_scope")}}])
         elif had_limit and waiting and waiting.kind == "choose_option" and self.state.order.request:
             await self.search_again(None, buy=False)
         elif had_limit and cart and cart["items"]:
@@ -836,7 +849,8 @@ class CartSteps(OrderingSteps):
             self.say(f"I can't pass on special requests such as {join_words(intent.special_requests)}. Dishes come as listed on the menu.")
         if intent.unread and intent.source == "rules" and not intent.special_requests:
             words = join_words([f'"{w}"' for w in intent.unread[:3]])
-            self.say(f"I didn't understand {words}, so I haven't used that part.")
+            self.say(f"The menus say nothing about {words}, so I haven't used that." if intent.intent == "recommend"
+                     else f"I didn't understand {words}, so I haven't used that part.")
 
 
 # --------------------------------------------------------------------------- helpers

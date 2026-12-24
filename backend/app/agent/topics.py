@@ -93,7 +93,7 @@ TOPICS: dict[str, Topic] = {
         r"\bfree delivery\b|\bdelivery (?:is )?(?:free|included)\b|\bmin(?:imum)? (?:order|amount|value|bill)\b|\bpay (?:anything )?extra\b|\ball[- ]inclusive\b",
         "The menu price is all you pay: no taxes, no delivery fee, no other charges and no minimum order.", with_food=True),
     "offers": Topic(
-        r"\b(?:discounts?|coupons?|vouchers?|promo\w*|cash ?back|loyalty|reward(?:s| points)|bogo|freebies?|happy hours?|offers|(?:any|an|some|the|special|current|today's|good|best) (?:offer|deal)s?)\b|"
+        r"\b(?:discounts?|coupons?|vouchers?|promo\w*|cash ?back|loyalty|reward(?:s| points)|bogo|freebies?|happy hours?|offers|deals|(?:any|an|some|the|special|current|today's|good|best) (?:offer|deal)s?)\b|"
         r"\bfor free\b|(?:^\W*|\b(?:any|some|get|got|for|a|the|have|me|us|want|need|give|giving|win|offer|offering|with|like|is|are|there) )free (?:food|meals?|dish(?:es)?|items?|desserts?)\b|"
         r"\d+ ?% off\b|\bhalf price\b|\b(?:reduce|lower|drop|negotiate|bargain)\b[^.?!]*\bprices?\b|\bbuy one get one\b",
         "There are no discounts, coupons or offers on Twiggy, so the menu price is the price. "
@@ -118,7 +118,7 @@ TOPICS: dict[str, Topic] = {
         "I can only order for now, not for a later time: an order goes to the kitchen as soon as you confirm it.", with_food=True,
         before_ordering="Would you like it now?"),
     "contact": Topic(
-        r"\b(?:call|phone|ring|contact|reach|message|text|speak (?:to|with)|talk (?:to|with)|connect (?:me )?(?:to|with)|chat with)\b[^.?!]*\b(?:restaurant|rider|driver|delivery \w+|kitchen|chef|human|person|"
+        r"\b(?:call|phone|ring|contact|reach(?! (?:me|us|here|home|my)\b)|message|text|speak (?:to|with)|talk (?:to|with)|connect (?:me )?(?:to|with)|chat with)\b(?:,? [\w']+){0,4} (?:restaurant|rider|driver|delivery \w+|kitchen|chef|human|person|"
         r"agent|someone|somebody|manager|support|staff|them|twiggy)\b|\b(?:phone|contact|mobile|helpline|support|whatsapp)(?: number| no\b)|\bcustomer (?:care|service|support)\b|\bhelpline\b|\bneed (?:a )?(?:real )?(?:human|agent|person)\b",
         "I can't call anyone or connect you to a person, and I have no phone numbers. I can show where your order is, change your cart, "
         "and cancel an order until the kitchen starts.", with_food=True),
@@ -181,6 +181,13 @@ TOPICS: dict[str, Topic] = {
     "why_not": Topic(r"\bwhy (?:can't|cannot|can not|won't|couldn't|didn't|don't|aren't) (?:i|you|we)\b(?=.*\b(?:order|add|get|have|buy|show|find|give|place|see)\w*\b)", with_food=True),
     "why_this": Topic(
         rf"\bwhy (?:this|that|did you|do you|are you|have you)\b(?! (?:ask|need|want))|\bwhy {_IT}{_ENDS}|\bhow (?:did|do) you (?:choose|pick|decide|select|rank|recommend)\b|\bwhat makes {_IT}\b", with_food=True),
+    "diet_words": Topic(
+        r"\bwhat(?:'s| is| are| does| do) (?:an? |the )?(?:jain|eggetarian)(?:[- ]friendly)?(?: (?:foods?|diet|dish|meal|people))?(?: means?)?" + _ENDS + r"|"
+        r"\bwhat does [^?.!]*\b(?:jain|eggetarian|vegetarian|veg|non-?veg|vegan)\b[^?.!]*\bmean\b|\bmeaning of (?:jain|eggetarian|vegan)\b|"
+        r"\bdifference between (?:jain|vegetarian|veg|eggetarian|vegan)(?: (?:food|diet|dishes))? and (?:jain|vegetarian|veg|eggetarian|vegan)\b|"
+        r"\bis (?:jain|eggetarian)(?: food| diet)? (?:the same|vegetarian|veg)\b",
+        "Vegetarian means no meat, fish or egg. Eggetarian adds egg, vegan also leaves out dairy, and Jain food also leaves out onion, garlic and other "
+        "root vegetables. I go by the menu: for a Jain diet I only offer dishes that are marked Jain-friendly there.", with_food=True),
     "details": Topic(
         r"\btell me (?:more|everything|something) about\b|\bmore (?:info|information|details?)\b|\bdescribe\b|\bdetails? (?:of|about|on|for)\b|\b(?:difference|compare|comparison)\b(?!.*\b(?:large|regular|combo|special)\b)|\btell me more\b|\btell me about\b|\bwhat about (?:the )?(?:first|second|third|fourth|last|number|option)\b", with_food=True),
     # ----------------------------------------------------------------- what there is
@@ -237,7 +244,7 @@ TOPICS: dict[str, Topic] = {
         "I'm sorry that I wasn't helpful. Please tell me in a few words what you'd like, for example \"a masala dosa under ₹300\"."),
     "off_topic": Topic(
         r"\b(?:jokes?|poems?|stor(?:y|ies)|songs?|sing|weather|temperature|news|cricket|football|ipl|match score|movies?|films?|prime minister|president|politic\w*|elections?|stocks?|bitcoin|capital of|translate|homework|essay|python|javascript|"
-        r"math\w*|meaning of life|marry me|girlfriend|boyfriend|horoscope|riddle|fun fact|chess|flights?|hotels?|taxi|cab|uber|train tickets?|bus tickets?|medicines?|pharmacy|grocer(?:y|ies))\b|\bwhat (?:time|day|date) is (?:it|today)\b|\bwhat(?:'s| is) (?:the |today's )?(?:time|date|day)\b|"
+        r"math\w*|meaning of life|marry me|(?<!for my )(?:girlfriend|boyfriend)|horoscope|riddle|fun fact|chess|flights?|(?<!my )(?<!the )(?<!our )hotels?|taxi|cab|uber|train tickets?|bus tickets?|medicines?|pharmacy|grocer(?:y|ies))\b|\bwhat (?:time|day|date) is (?:it|today)\b|\bwhat(?:'s| is) (?:the |today's )?(?:time|date|day)\b|"
         r"\bwhat(?:'s| is) \d+ ?[+*/x-] ?\d+|\bwrite (?:me )?(?:a|an|some)\b|\bhow are you\b",
         "I can only help with food from Twiggy: finding dishes, answering questions about them, your cart and your orders."),
 }
