@@ -13,6 +13,7 @@ rule-based checks in `evals/run_evals.py`. Numbers are copied from the runner's 
 | 6 | 2026-12-24 | **real** `gpt-oss-20b` | 40/40, but **33/40** with better checks (see below) | 0 | 3.62 | 1.8 s (median with a model call) | first run with a key: 34 calls, 0 failed, 44,000 tokens, $0.009 |
 | 7 | 2026-12-24 | rules only | 40/40 with the better checks | 0 | 3.83 | 156 ms | a cuisine is never a dish; a wish for food is never only a preference |
 | 8 | 2026-12-24 | **real** `gpt-oss-20b` | 40/40 with the better checks | 0 | 3.83 | 540 ms | the model is asked only about what the rules cannot explain: 9 calls, $0.0015. One call was refused (daily quota) and the second model answered |
+| 9 | 2026-12-24 | rules only | 40/40 with the better checks | 0 | 3.83 | 225 ms (the code of run 7 on the same evening: 230 to 248 ms) | "don't", "if" and "I might" are no commands; a second wish is no filter for the first |
 
 **Run 6 is why the checks changed.** The total was 40/40, but a comparison with run 5, answer by answer, showed seven worse ones:
 "jain food, gluten free" got no food (5 times), and "chinese food, I am allergic to soy" got a false reason (2 times: "no restaurant
@@ -24,8 +25,8 @@ Run 6 has a median instead of an average, because its average also contained the
 ## Multi-turn conversations (since 24 December)
 
 `python -m evals.run_conversations`; the latest numbers are in `conversations.md`. The set grew with every bug found: 45, then
-63, 78, 82, now 88 conversations. Latest run: 88/88 without a model, with a helpful one and with a failing one; 0 unsafe turns in all
-six situations, also with three hostile models. The 12 design scenarios went from 4 to 12.
+63, 78, 82, 88, now 96 conversations. Latest run: 96/96 without a model, with a helpful one and with a failing one; 0 unsafe turns in all
+seven situations, also with four hostile models. The 12 design scenarios went from 4 to 12.
 
 With the real models (`--modes live`, details in `conversations-live-*.md`):
 
@@ -55,6 +56,33 @@ With the real models (`--modes live`, details in `conversations-live-*.md`):
 | "Cancel the first order" cancelled the latest one | Reading my own changes | Genie cancels only what is clearly the latest order, and otherwise says how to cancel the others |
 | "Remove the second one" removed the newest dish; "remove everything with gluten" emptied the cart | Playing edits with three dishes (C87, C88) | Descriptions are looked up in the real cart; if nothing fits, nothing changes. An allergen becomes a rule for this order |
 | "No broccoli" was read as an order for broccoli | Trying sentences | A food that no table knows can be avoided too, and Genie says that it cannot check it |
+| "No, keep the limit" took the limit away | Playing the question "keep it, or set a new limit?" (C89 to C91) | Removing a limit needs clear words. "Keep", "change" and "remove" are three different wishes |
+| "Yes" to Genie's own suggestion got "nothing is waiting" | The same chats (C92) | A suggestion is a waiting question too. A yes shows the food and buys nothing |
+| **"Don't cancel my order" cancelled the order**, "don't clear my cart" emptied it, "I might cancel my order" and "if it takes too long, cancel my order" cancelled it | Trying every command with "don't", "if" and "I might". **The evaluation had said 0 unsafe turns**, because it only looked for the word "cancel" | The evaluation first: a stricter check and C93 to C95 (old code: 0 of 3 as expected, 3 unsafe turns). Then `agent/mood.py`: is it a request at all? |
+| "Don't forget I'm allergic to nuts" did not store the allergy; "don't make it spicy" asked for spicy food | The same list of sentences | A reminder is a fact, and "don't" turns the word after it around |
+| "A masala dosa and something sweet": "no restaurant serves masala dosa". "Swap the dosa for something sweet" put an idli into the cart | Playing chats by hand (C96) | A second wish is its own wish, not a filter. A dish is swapped only for the kind of food that was asked |
+
+## A real MCP client and the real database (24 December)
+
+Until then, only our own programs had called the server. MCP Inspector 2.13.0 knows nothing about them: it reads `tools/list` and
+calls what it finds there.
+
+| Check | Result |
+|---|---|
+| Tool list with `--strict` | 9 tools, no schema problems, with the older and the newer version of the protocol |
+| 111 searches, 10 at a time | 0 errors, half of them within about 0.5 s, the slowest 1% took about 1 s |
+| An order from search to cancel, wrong inputs, traps, another user, both approvals: 33 checks | first run 28 passed; after the fixes 33 |
+| The same 33 checks with the app on the Neon database, through the pooled address | 33 passed |
+| Four conversations (`--ids C01 C09 C30 C41`) with the app on Neon | 4 as expected, 0 unsafe turns |
+| The database sleeps after 5 idle minutes, although the app holds open connections | yes; waking took 2.3 s, and the app reconnected by itself |
+
+| Problem found | How it was found | What changed |
+|---|---|---|
+| The description promised a `high_value_approval_id`, but the answer has `approval.approval_id` | A script written only from the descriptions failed (5 of 33 checks) | Descriptions and messages name the exact field |
+| Quantity "two" got a plain text with a link to another website, not our JSON error | Reading the raw answers | `INVALID_ARGUMENT` with the names of the wrong fields |
+| A cancelled order said that it was never placed, and still listed a delivery time | Reading the raw answers. Our own page hides that list | The timeline keeps the steps that happened and ends with `CANCELLED` |
+| The server forgot the user's limit when the last dish was taken out | Reading the raw answers | A limit ends only with the order, a cleared cart or the user's word |
+| In a second chat, "no limit" was confirmed but not done: the next dish was refused again | Looking for the same mistake in Genie | A new chat starts with the limit of the unfinished order, and `set_limit` lifts it on the server |
 
 ## Run 1 failure analysis
 

@@ -50,7 +50,7 @@ flowchart TB
 | Genie agent | `backend/app/agent/` | Hybrid controller: the model fills in a form, Python decides and calls MCP. Remembers rules and wishes for as long as they apply |
 | REST API | `backend/app/api/` | Browser endpoints, the eval-token contract, chat (JSON and SSE), voice |
 | Frontend | `frontend/src/` | React 19 + Vite + Tailwind 4 |
-| Evals | `backend/evals/` | The 40 supplied intents end to end, 88 multi-turn conversations with six kinds of model, 12 design checks; graded with rules |
+| Evals | `backend/evals/` | The 40 supplied intents end to end, 96 multi-turn conversations with seven kinds of model, 12 design checks; graded with rules |
 
 ## 3. Ordering flow and the three approvals
 
@@ -121,6 +121,8 @@ flowchart TD
 - **Python role:** picks one row of `WORKFLOWS` (`agent/workflows.py`), chooses filters, decides whether to ask or act,
   handles every tool error, and builds replies from tool results. `Turn.call` refuses a tool that is not in the row, so a
   wrong guess by the model cannot turn a question into a cart change. `place_order` is in no row; only a clear yes unlocks it.
+- **A command word is not yet a command:** "don't cancel my order", "if it is late, cancel it" and "I might cancel it" change nothing
+  (`agent/mood.py`). What cannot be undone needs the user's own clear words; a cancellation that only the model reads is ignored.
 - **Memory with an end date:** saved profile, this chat, this order, this question. Follow-ups such as "cheaper" and then
   "less spicy" are stored as values, so earlier wishes still count (`agent/state.py`, `agent/policy.py`).
 - **Exact answers:** the search returns only a few dishes per restaurant, so filtering and sorting ("the cheapest dosa")
@@ -200,6 +202,7 @@ Integrity enforced by the database itself:
 | Shape | Modular monolith (FastAPI) | Microservices | One deploy and one place for invariants vs independent scaling |
 | Agent | Hybrid controller | Autonomous tool-calling loop | Predictable, 0–1 model calls per turn vs flexibility for novel plans |
 | Memory | Named fields with an end date | The whole chat in every prompt; a vector store | Exact limits and allergies, few tokens; only what we defined is remembered |
+| Spending limit | Stored with the cart; ends with the order, a cleared cart or the user's word | Only in the chat's memory | Every assistant and every new chat meets the same limit; an old one can surprise, so Genie always shows it |
 | Restrictions told in chat | They only add up | Let the newest sentence win | A misunderstanding can hide a dish, never serve a forbidden one; undoing a mistake needs "start over" |
 | LLM | Groq gpt-oss-20b via OpenAI-compatible HTTP | Vendor SDK | Provider swap by configuration; we parse and validate JSON ourselves |
 | Rules | Python functions on every write | Prompt instructions | Deterministic and testable; cannot be talked out of |
@@ -217,8 +220,8 @@ Integrity enforced by the database itself:
 Vercel serves the built React app as static files and runs `api/index.py` (the FastAPI app) as one Python
 function; Neon provides Postgres. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
-- **Same region.** One chat message runs about 28 small SQL statements. `vercel.json` pins the app to Singapore (`sin1`), and
-  the Neon project should be there too. With the default (Washington), every statement would cross half the world.
+- **Same region.** One chat message talks to the database 45 to 105 times. `vercel.json` pins the app to Singapore (`sin1`), and
+  the Neon database is there too. With the default (Washington), every statement would cross half the world.
 - **Connections.** `DB_POOL=queue` reuses connections. Neon's pooled address may move statements between server
   connections, so prepared statements are switched off.
 - **Framework preset.** `"framework": null` is set on purpose. Otherwise Vercel detects FastAPI and ignores `api/`.

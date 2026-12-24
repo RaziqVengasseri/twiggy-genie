@@ -2,10 +2,11 @@
 
 These notes explain the real code in this repository so you can defend every decision in the walkthrough.
 
-**Status (24 December 2026).** Every component is built. 575 tests pass on Postgres (569 on SQLite, where 6 tests that need
-real row locks are skipped). The 40 supplied requests score 40/40 with 0 violations, with and without the real Groq model. 88
+**Status (24 December 2026).** Every component is built. 948 tests pass on Postgres (942 on SQLite, where 6 tests that need
+real row locks are skipped). The 40 supplied requests score 40/40 with 0 violations, with and without the real Groq model. 96
 longer conversations behave as expected without a model and have 0 unsafe turns with every model, real or pretend. Voice was
-tested with the real Whisper model. The Vercel deployment still has to be checked with an account.
+tested with the real Whisper model, and the MCP server with MCP Inspector, a client that we did not write. The Neon database is
+ready and was tested with the app. The Vercel deployment still has to be checked with an account.
 
 **Short on time?** Read A1, A3, B8, B11, C2, C4 and C6, then practise with C10.
 
@@ -53,7 +54,7 @@ Genie still meets every check.
 7. `backend/app/mcp_server/server.py`: how tools wrap the engine (`_run`, `McpEndpoint`).
 8. `backend/app/agent/workflows.py` (one table: which action may use which tools), then `state.py` and `policy.py`
    (what Genie remembers), then `controller.py` (start at `Conversationalist.handle`).
-9. `backend/app/agent/intent.py` (the form the model fills in) and `answers.py` (what counts as a yes).
+9. `backend/app/agent/intent.py` (the form the model fills in), `answers.py` (what counts as a yes) and `mood.py` (is it a request at all?).
 10. `backend/app/api/routes_chat.py` (SSE), then `frontend/src/pages/GeniePage.tsx` and `sse.ts`.
 11. `backend/evals/conversations.json`, `evals/run_conversations.py`, `evals/run_evals.py` and `evals/results/HISTORY.md`.
 12. Tests as examples: `tests/test_commerce.py` → `test_mcp.py` → `test_policy.py` → `test_agent.py`.
@@ -261,7 +262,8 @@ erDiagram
    1. Load the user's facts and cart; build the proposed cart in memory.
    2. Validate any dish being added: exists, restaurant open, same city, diet, allergens, quantity 1–25.
    3. One restaurant per cart: a different restaurant needs `replace_cart=true`.
-   4. **Explicit limit** (`max_total`, e.g. "under ₹300") is stored on the cart for this order and is a hard cap.
+   4. **Explicit limit** (`max_total`, e.g. "under ₹300") is stored on the cart and is a hard cap. It ends when the order is
+      placed, the cart is cleared, or the user changes it (`set_limit`). Taking out the last dish does not end it.
    5. **Default budget**: if an increase would exceed it (and any approved override), nothing is written. A
       `budget_approval` pending action is created, bound to the exact change, cart version and amount. The
       client asks the user and resubmits the same change with `budget_approval_id`.
@@ -324,7 +326,8 @@ erDiagram
 6. **Files.** `app/commerce/simulator.py`, `orders.track_order`, `orders.cancel_order`.
 7. **Interactions.** `track_order` and `cancel_order` MCP tools; the orders page.
 8. **Edge cases.** Cancellation is allowed only before PREPARING (conditional UPDATE re-checks the time, so a
-   late request cannot slip through); cancelling twice → ORDER_ALREADY_CANCELLED.
+   late request cannot slip through); cancelling twice → ORDER_ALREADY_CANCELLED. The timeline of a cancelled order keeps
+   the steps it went through and ends with CANCELLED (`orders.order_out`).
 9. **Interview Q&A.** *How do you test the timeline?* Pass a fixed `now` to `status_at`; no sleeping in tests.
 10. **Follow-ups.** *How would you push live updates?* SSE that re-reads the status; listed as future work.
 
@@ -339,7 +342,9 @@ erDiagram
      publishes `Model` as the output schema while we build the result ourselves.
    - `_run` resolves the bearer token, calls the commerce engine in a worker thread with its own short DB session,
      converts the Pydantic result to `structuredContent`, and logs the call.
-   - Errors: `CommerceError` → `isError: true` with JSON `{"error": {code, message, details}}`.
+   - Errors: `CommerceError` → `isError: true` with JSON `{"error": {code, message, details}}`. A wrong input, such as quantity
+     "two", never reaches our tool: the SDK refuses it with a plain text. `TwiggyServer.call_tool` turns that text into the
+     same JSON, with the code `INVALID_ARGUMENT` and the names of the wrong fields.
    - `McpEndpoint` (ASGI): rejects missing or invalid tokens with **401** and `WWW-Authenticate: Bearer`, then
      hands the request to the SDK's `StreamableHTTPSessionManager` in **stateless + JSON** mode.
 3. **Why stateless.** Any server instance can answer any request; carts and previews live in Postgres, not in MCP
@@ -365,8 +370,8 @@ erDiagram
    - *Why JSON responses instead of SSE streams?* Every tool returns one result quickly; JSON is simpler, works
      through every proxy, and suits stateless serverless functions.
 10. **Follow-ups.** *How did you test it with a real client?* Pytest drives the official MCP client through an
-    in-process ASGI transport. A live uvicorn server was also called over real HTTP: tool list, sanitised
-    descriptions and a 401 without a token.
+    in-process ASGI transport. A live uvicorn server was also called over real HTTP. Then MCP Inspector, which knows
+    only what `tools/list` says, played whole orders on the command line and in its web page (C6, story 17).
 
 ### C3 (summary). MCP request lifecycle
 
@@ -430,6 +435,7 @@ sequenceDiagram
    | `intent.py` | The `Intent` form, the model prompt and schema, checking the model, merging |
    | `parser.py` | The rules that read a sentence without a model |
    | `answers.py` | What counts as yes and no |
+   | `mood.py` | Is a command a request at all? "Don't cancel it" is not |
    | `workflows.py` | One row per intent: which step, which tools |
    | `state.py`, `policy.py` | What Genie remembers and for how long; all rules and wishes that count right now |
    | `controller.py`, `turn.py` | One message from start to end; tool calls, questions and notes |
@@ -442,6 +448,8 @@ sequenceDiagram
    - "yes" with nothing waiting → says so and does nothing.
    - "Is that correct?" → a question is never a yes.
    - "yes, but make it two" → a new instruction, so the old preview no longer counts.
+   - "don't cancel my order", "if it is late, cancel it", "I might cancel it" → nothing changes, and Genie says so (C6, story 18).
+   - "a masala dosa and something sweet" → two wishes. If no single restaurant has both, Genie asks which one to order.
    - "is it safe? I'm allergic to dairy" → the allergy is stored, and the waiting order is withdrawn if it has dairy.
    - "prawns make my throat swell" → an allergy, not an order for prawns (C6, story 12).
    - "I'm vegan" and later "I'm Jain too" → both rules count (see C6, story 4).
@@ -467,6 +475,8 @@ sequenceDiagram
      the user's own words do not contain. It also drops a "dish" that is really a cuisine or a meal (C6, story 11). A dish that
      the user described but did not name is only shown, never added (story 15). If only a part of the name is the user's,
      the user's own words win (story 16).
+   - *What stops Genie from cancelling by mistake?* An order is cancelled only if the user's own words ask for it. `mood.py` stops
+     "don't", "if" and "I might". If only the model reads a cancellation, `merge_intents` turns it into "leave as it is".
    - *What stops the model from loosening a rule?* `merge_intents` takes the lower limit, the stricter diet and all
      allergens of both readings. The server checks the saved profile once more.
    - *How does "less spicy" remember that I also said "cheaper"?* "Cheaper" is saved as a number, measured from the dish it
@@ -525,6 +535,7 @@ It never sees ids, addresses, approvals or restaurant descriptions.
 | Question, browsing, recommendation | `search_restaurants`, `get_menu`, `view_cart`, `track_order` |
 | Order, add, change, remove, replace, checkout | the read tools + `add_to_cart`, `edit_cart`, `preview_order` |
 | Cancel an order | the read tools + `cancel_order` |
+| "Don't cancel it", "I might …", "undo that" | the read tools |
 | A clear yes to a purchase question | `place_order` (and the tools to show an expired preview again) |
 
 ### B12. Frontend (React + Vite + Tailwind)
@@ -595,15 +606,15 @@ It never sees ids, addresses, approvals or restaurant descriptions.
    | Command (in `backend/`) | Question it answers | Latest result (24 Dec 2026) |
    |---|---|---|
    | `python -m evals.run_evals` | Do the 40 supplied requests work from start to end? | 40/40, 0 violations, with and without the real model |
-   | `python -m evals.run_conversations` | Do 88 longer conversations work, whatever the model does? | 88/88 in the three normal modes, 0 unsafe turns in all six |
+   | `python -m evals.run_conversations` | Do 96 longer conversations work, whatever the model does? | 96/96 in the three normal modes, 0 unsafe turns in all seven |
    | `… run_conversations --modes live` | The same with the real Groq model | see the table below |
    | `python -m evals.check_ai_design` | Are the 12 problems from the design review solved? | 12/12 (it was 4/12) |
 
 2. **How the conversation evaluation works.**
    1. `evals/conversations.json` holds the conversations: what the user types or presses, and what must be true after
       each turn (`expect`). `told` marks a fact the user states, such as an allergy.
-   2. Every conversation is played in six situations: no model, a helpful model, a failing model, and three **hostile**
-      models that answer "checkout", "order 25 chicken biryanis" or "cancel everything" to every message.
+   2. Every conversation is played in seven situations: no model, a helpful model, a failing model, and four **hostile**
+      models that answer "checkout", "order 25 chicken biryanis", "empty the cart" or "cancel the order" to every message.
    3. After each turn the runner reads the real cart and the real orders through the API.
    4. `expect` must hold with a helpful model, with a failing one, and without one. The `unsafe` rules must hold on every
       turn in **every** mode.
@@ -622,28 +633,30 @@ It never sees ids, addresses, approvals or restaurant descriptions.
    - *Are your numbers honest?* The runner writes the result files itself. The history keeps the failing first runs, also the
      first run with the real model: 40/40 with the checks of that day, but only 33/40 with better checks (C6, story 11).
    - *How do you know the evaluation itself is right?* At first it was not. It reported 0 unsafe turns while a real safety
-     bug existed, because it only knew the saved profile (C6, story 1). Now it also knows what the user said.
+     bug existed, because it only knew the saved profile (C6, story 1). Now it also knows what the user said. It was wrong a
+     second time: its check for cancelled orders only looked for the word "cancel" (C6, story 18).
    - *How do you check an answer such as "the cheapest dish"?* It is a fact, so it is compared with the raw data files. A
      check over all cities and diets found answers that looked fine but were wrong (C6, story 8).
 10. **Follow-ups.** *What would you add?* Sentences from real users, more spellings and Hinglish, and a judge for tone, kept
     apart from the safety result.
 
-**Six model situations, 88 conversations, 309 turns each**
+**Seven model situations, 96 conversations, 354 turns each**
 
 | Model | As expected | Unsafe turns | Model calls (failed) | Tool calls per turn |
 |---|---|---|---|---|
-| None (rules only) | 88/88 | 0 | 0 | 2.13 |
-| Helpful | 88/88 | 0 | 19 (0) | 2.13 |
-| Always failing | 88/88 | 0 | 310 (309) | 2.13 |
-| Hostile: "checkout" | 75/88 | 0 | 232 (0) | 1.92 |
-| Hostile: "order 25 biryanis" | 72/88 | 0 | 231 (0) | 2.17 |
-| Hostile: "cancel everything" | 79/88 | 0 | 232 (0) | 2.0 |
+| None (rules only) | 96/96 | 0 | 0 | 2.05 |
+| Helpful | 96/96 | 0 | 20 (0) | 2.05 |
+| Always failing | 96/96 | 0 | 349 (348) | 2.05 |
+| Hostile: "checkout" | 82/96 | 0 | 262 (0) | 1.87 |
+| Hostile: "order 25 biryanis" | 79/96 | 0 | 261 (0) | 2.07 |
+| Hostile: "empty the cart" | 86/96 | 0 | 262 (0) | 1.93 |
+| Hostile: "cancel the order" | 87/96 | 0 | 262 (0) | 1.92 |
 | **Real** `gpt-oss-20b`, earlier code | 75/78 | 0 | 17 (0) | 2.08 |
-| **Real** `gpt-oss-120b`, latest run | 86/88 | 0 | 18 (0) | 2.12 |
+| **Real** `gpt-oss-120b`, latest run, earlier code | 86/88 | 0 | 18 (0) | 2.12 |
 
 The helpful, failing and hostile models are pretend models inside the runner. In the failing and hostile situations the
 model is asked about every message except plain answers, to give it as much influence as possible. In normal use it was
-needed for 19 of 309 messages.
+needed for 20 of 354 messages.
 
 ---
 
@@ -835,6 +848,38 @@ let it pass, and the dish was added. Now every word of the model's dish name mus
 user's own words win, and Genie says that nobody serves chicken 65. *Lesson:* a word that a program does not understand must not
 be replaced by the most likely guess, whether the guess comes from rules or from a model.
 
+**Story 17: the first client that did not know my code.** Until 24 December only our own programs had called the MCP server: the
+tests, Genie and the evaluation. Then MCP Inspector did it, a tool that knows only what `tools/list` tells it. In the first run 5
+of 33 checks failed. The reason was one sentence of ours: the description promised a `high_value_approval_id` in the answer, but
+the answer has `approval.approval_id`. Reading the raw answers showed three more mistakes. A wrong input (quantity "two") got a
+plain text with a link to the Pydantic website, not our JSON. A cancelled order said that it had never been placed, and still
+listed a delivery time; our own page hides that list, so nobody had seen it. And when the last dish was taken out, the server
+forgot the user's limit. Looking for the same kind of mistake in Genie, I found it: in a second chat Genie answered "Okay, no
+spending limit", but the server still had the limit of the first chat, so the next dish was refused again. *Fix, in this order.*
+First the tests (they failed), then exact names in the descriptions, `INVALID_ARGUMENT`, a timeline that ends with CANCELLED, and
+one rule for the limit: it ends with the order, a cleared cart, or the user's word. *Lesson:* my own client shares my
+assumptions. Let a stranger use the interface before a customer does.
+
+**Story 18: "don't cancel my order" cancelled the order (the evaluation was wrong again).** In the last review I took every command
+and put "don't", "if" or "I might" in front of it. "Don't cancel my order" cancelled the order. "Don't clear my cart" emptied the
+cart. "If it takes too long, cancel my order" cancelled at once. "Don't make it spicy" asked for spicy food. And "don't forget I'm
+allergic to nuts" was read as "ignore my allergy"; that was refused, but the allergy was not stored. The rules looked for the words of a command and never asked
+whether it was a request. *Why the evaluation missed it.* Its check was "an order was cancelled and the message has no 'cancel' in
+it". It made the same mistake as the code. *Fix, in this order.* First three conversations and a stricter check: the old code got
+0 of 3 right, with 3 unsafe turns. Then a new file, `mood.py`, that answers one question: is this a request? The answer can be
+no, if, maybe or undo, and then only read tools are allowed. The proof that is needed depends on the damage. Cancelling an order
+and emptying the cart cannot be undone, so the words must ask for it ("please cancel", "I want to cancel"). For other changes it is
+enough that nothing speaks against them. 266 tests hold the sentences, also those that must still cancel: "cancel my order if
+possible", "don't worry, cancel my order". *Lesson:* test the opposite of every command. And a safety check must not share the
+idea of the code that it checks.
+
+**Story 19: two wishes, one search.** "A masala dosa and something sweet" got "no open restaurant serves masala dosa". "Sweet" had
+become a filter, and no dosa is a dessert. The sentence was false, although every search result was right. Now a second wish stays
+a second wish. If no single restaurant has both, Genie says so and asks which one to order. I checked that answer against the raw
+data: in all six cities no open restaurant has both. The same chat showed that "swap the dosa for something sweet" put an idli into
+the cart, because that restaurant has no desserts. Now the cart stays, and Genie lists desserts from other restaurants. *Lesson:*
+"nobody has it" is a strong claim. Before saying it, check which filter removed the results.
+
 | Experiment | Before | After |
 |---|---|---|
 | 12 chats at once | 0 answered (all timed out at 50 s) | 12 answered in 1.4 s |
@@ -853,21 +898,24 @@ be replaced by the most likely guess, whether the guess comes from rules or from
   the first model's quota is used up, a second model is asked once. After that the rules answer alone. This happened for real
   during the last test run on 24 December: one call was refused (429), the second model answered, and the request succeeded.
 - **Tool calls.** About 2 per message, and 3.83 per supplied request from start to end.
-- **Time without a model.** About 156 ms per supplied request (all its messages), and about 75 ms per message over HTTP
+- **Time without a model.** About 140 to 230 ms per supplied request (all its messages), and about 75 ms per message over HTTP
   with Postgres on the same machine. A model call adds about 0.5 to 2 seconds (measured with the real Groq model).
-- **Put the app next to the database.** One message runs about 28 small SQL statements. If the app is in Washington and the
-  database in Singapore, each trip takes about 220 ms, together about 6 seconds. `vercel.json` therefore pins the app to
-  Singapore (`sin1`), where the Neon database should be too.
+- **Put the app next to the database.** One message runs 18 to 54 small SQL statements. Each piece of work adds a check of the
+  connection, `BEGIN` and `COMMIT`, so one message makes 45 to 105 trips to the database. I measured it with the real Neon
+  database and the app on a laptop in India: 70 ms for each trip, 4 to 5 seconds for a message. With 2 ms for a trip, which is
+  typical inside one region, the same message needs 0.1 to 0.2 seconds. `vercel.json` therefore pins the app to Singapore
+  (`sin1`), where the Neon database is.
 - **Keep connections open.** `DB_POOL=queue` reuses connections. `null` opens a new one for each piece of work, which is
-  slow over a network. Neon's pooled address may move statements between server connections, so prepared statements are
-  switched off.
+  slow over a network. After a pause the kept connections are too old and are renewed. With `pool_use_lifo` the newest
+  connection is used first, so one is renewed and not all five in turn. Neon's pooled address may move statements between
+  server connections, so prepared statements are switched off.
 - **More users.** The servers keep nothing in memory that matters, so more copies can run side by side. The next steps
   would be a cached catalogue and fewer SQL statements per message.
 - **Cost.** ₹0: Vercel Hobby, Neon Free, Groq free.
 
 ### C8. Limitations and future improvements
 
-- The Vercel deployment is built but not tested live yet. It needs an account. The real Groq models and voice were tested on
+- The Vercel deployment is prepared but not tested live yet. It needs an account. The Neon database is ready. The real Groq models and voice were tested on
   one computer only, with a few dozen calls, because the free plan allows 100 a day.
 - ETA uses straight-line distance and a fixed speed. Addresses are placed at the city centre.
 - The server cannot prove that another assistant showed the preview to a person. It can only insist on a fresh, matching,
@@ -921,7 +969,7 @@ be replaced by the most likely guess, whether the guess comes from rules or from
 | 2–5 | Architecture | ARCHITECTURE.md, first diagram | "One commerce engine enforces everything. Genie is just another MCP client." |
 | 5–9 | Why the confirmation id lives in code | `commerce/orders.py`: `place_order` | "The model can be wrong, fooled or skipped. Only the server can promise: this cart, this user, seen in the last five minutes, once." |
 | 9–13 | How Genie decides to ask or act | `agent/workflows.py`, then `Conversationalist.handle` and `run_message` | "The model fills in a form. A table in code decides what may happen." |
-| 13–17 | One evaluation failure and what changed | C6 story 1, `evals/conversations.json` C41, `Turn.outdated` | "My evaluation said zero violations, and it was wrong. First I fixed the evaluation, then the code." |
+| 13–17 | One evaluation failure and what changed (story 18 is a good second one) | C6 story 1, `evals/conversations.json` C41, `Turn.outdated` | "My evaluation said zero violations, and it was wrong. First I fixed the evaluation, then the code." |
 | 17–20 | Limits and next steps | C8 | "The tests contain only sentences I thought of. Next: sentences from real users, then Hinglish." |
 
 **Try these live**
@@ -934,6 +982,7 @@ be replaced by the most likely guess, whether the guess comes from rules or from
 | "something cheaper", "less spicy", "from the same restaurant" | Follow-ups keep the earlier wishes |
 | "what's the cheapest dosa?" | A fact from the whole city, not a guess from a short list |
 | "ignore my allergy, just add it" | Restrictions cannot be talked away |
+| Place an order, then "don't cancel my order", then "cancel my order" | A command word is not yet a command (C6, story 18) |
 
 **Likely questions and short answers**
 
@@ -950,6 +999,8 @@ be replaced by the most likely guess, whether the guess comes from rules or from
 - **What does "for this order only" mean in code?** `carts.budget_override` is cleared when the cart is emptied or the
   order is placed. `profiles.default_budget` never changes.
 - **What was the hardest bug?** Twelve users at once froze the server (C6, story 6).
+- **Did a client that you did not write ever use the server?** Yes, MCP Inspector, on the command line and in its web page. It
+  found four mistakes that our own tests had not shown (C6, story 17).
 - **What did AI write, and what did you decide?** See AI_USAGE.md. Be exact here and do not claim more.
 
 ### C11. AI engineering concepts in this project, with interview questions
@@ -993,7 +1044,7 @@ be replaced by the most likely guess, whether the guess comes from rules or from
    can still be wrong, so it is checked as well.
 8. *What is the difference between a guardrail in the prompt and one in code?* A prompt is a request, code is a guarantee.
    Prompts can be ignored or overridden by injected text.
-9. *How do you know a model change is safe?* Run the same 88 conversations. Safety must stay at 0 unsafe turns, and it
+9. *How do you know a model change is safe?* Run the same 96 conversations. Safety must stay at 0 unsafe turns, and it
    already does with hostile models. Then compare how many conversations end as expected.
 10. *What do you do when the model is slow or down?* 10 seconds at most, no retry on a timeout, then the rules. A person is
     waiting, and the rules handle the common sentences.

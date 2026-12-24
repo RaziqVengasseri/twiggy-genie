@@ -22,10 +22,11 @@ used, so the walkthrough can address it directly.
 2. **AI implementation:** Claude Code implemented those decisions phase by phase, ran the tests after each phase
    and fixed failures. Progress was tracked in `PROGRESS.md` and explanations in `LEARNING_NOTES.md`.
 3. **Verification:** behaviour was verified by running code, not by trusting generated code:
-   - 575 pytest tests on real Postgres 18 (569 of them also on SQLite);
-   - a live uvicorn server called with the official MCP client over real HTTP;
+   - 948 pytest tests on real Postgres 18 (942 of them also on SQLite);
+   - a live uvicorn server called with the official MCP client over real HTTP, and with MCP Inspector (command line and web page);
+   - the app connected to the real Neon database, with every restaurant and dish compared with the supplied files;
    - a browser run (login → order → confirm → track);
-   - the 40 supplied requests, and 88 multi-turn conversations with helpful, failing and hostile pretend models;
+   - the 40 supplied requests, and 96 multi-turn conversations with helpful, failing and hostile pretend models;
    - the same requests and conversations with the real Groq models, and voice with the real Whisper model;
    - answers such as "the cheapest dish" compared with the raw data files.
 
@@ -46,9 +47,15 @@ used, so the walkthrough can address it directly.
   newest dish". No test had such sentences. They were found by reading 42 new everyday sentences and by playing edits by hand.
 - The real model turned "one chicken 65" into "Chettinad Chicken", and an AI-written check let it pass, because one word was
   right. Now every word of a dish name must come from the user, or the user's own words win.
+- MCP Inspector was the first client that this project did not write. It showed four mistakes in AI-written code that 569 tests had
+  not shown: a description that named a field which does not exist, errors in two formats, a wrong timeline for cancelled
+  orders, and a spending limit that was forgotten when the cart became empty (`HISTORY.md`).
+- AI-written rules cancelled the order for "don't cancel my order", and the AI-written safety check did not notice, because it only
+  looked for the word "cancel". Found by trying commands with "don't", "if" and "I might" before the first deployment. The check was
+  made stricter (3 unsafe turns with the old code), and 266 tests now cover such sentences (`LEARNING_NOTES.md`, C6, story 18).
 - The parser bugs and an ORM relationship mistake are listed in `LEARNING_NOTES.md` (section C9).
 
 ## What still needs the author
 
 - Read and understand every file before submitting (start with `LEARNING_NOTES.md` → "Recommended reading order").
-- Deploy to Vercel and Neon and verify the ⚠ items in `docs/DEPLOYMENT.md`.
+- Deploy to Vercel and verify the ⚠ items in `docs/DEPLOYMENT.md`. The database is ready.

@@ -15,10 +15,10 @@ Desktop, Cursor and the graders' scripts all meet the same rules as Genie.
 |---|---|---|
 | M1 Auth and profile | ✅ register, login, logout, profile (address, diet incl. eggetarian, allergens, default budget), per-user isolation | `backend/app/auth`, `api/routes_auth.py` |
 | M2 Commerce API | ✅ search filters (cuisine, veg, price, rating, ETA, spice), ETA = max prep + distance travel, menus, carts, lifecycle simulator, closed restaurants blocked | `backend/app/commerce` |
-| M3 MCP server | ✅ `/mcp` stateless Streamable HTTP, bearer per user, 8 required tools + `edit_cart`, typed input and output schemas, structured errors; tested with the official MCP client over HTTP | `backend/app/mcp_server` |
+| M3 MCP server | ✅ `/mcp` stateless Streamable HTTP, bearer per user, 8 required tools + `edit_cart`, typed input and output schemas, structured errors; tested with the official MCP client and with [MCP Inspector](docs/API.md#try-it-with-mcp-inspector) | `backend/app/mcp_server` |
 | M4 Genie agent | ✅ orders, edits, questions and recommendations in everyday words; follow-ups such as "make it two", "something cheaper", "less spicy" that keep earlier wishes; one clarifying question when needed; a preview and a clear yes before every order; tested with the real Groq models | `backend/app/agent`, [design](docs/CONVERSATION_DESIGN.md) |
 | M5 Guardrails in code | ✅ diet, allergens, spending limits, confirmations and the three approvals are enforced by the server for every client. Genie also checks what was said only in chat, on every change and again before a yes counts. Injected restaurant texts are removed. | `backend/app/commerce`, `agent/policy.py` |
-| M6 Evals | ✅ all 40 supplied intents, 88 multi-turn conversations in six model situations and with the real models, 12 design checks; success, violations, tool calls, latency, cost | `backend/evals` |
+| M6 Evals | ✅ all 40 supplied intents, 96 multi-turn conversations in seven model situations and with the real models, 12 design checks; success, violations, tool calls, latency, cost | `backend/evals` |
 | G1 Streaming + tool trace | ✅ SSE with live tool calls, results and cart updates | `api/routes_chat.py`, `frontend` |
 | G2 Preference memory | ⏸ deferred by decision | |
 | G3 Pushed live tracking | ⏸ deferred by decision; tracking works on request (`track_order`, chat), and the orders page refreshes every 10 s | |
@@ -73,7 +73,7 @@ curl -X POST http://localhost:8000/api/eval/token \
 
 Signed-in users can also create revocable personal tokens on the **Connect an assistant** page, which shows
 ready-made config for:
-- **MCP Inspector:** Streamable HTTP, URL `/mcp`, bearer token.
+- **MCP Inspector:** Streamable HTTP, URL `/mcp`, bearer token ([commands to copy](docs/API.md#try-it-with-mcp-inspector)).
 - **Cursor:** `url` plus a `headers.Authorization` entry.
 - **Claude Desktop:** through `mcp-remote` with an `Authorization` header.
 
@@ -92,7 +92,7 @@ Latest runs (24 December 2026, on one laptop):
 | Constraint violations | 0 | 0 |
 | Average tool calls per intent | 3.83 | 3.83 |
 | Average model calls per intent | 0.23 | 0 |
-| Average end-to-end latency per intent | 540 ms | 156 ms |
+| Average end-to-end latency per intent | 540 ms | 225 ms |
 | Cost of all 40 | $0.0015 at list price (₹0 on the free plan) | $0 |
 | Intents involving a catalogue gap | 8 | 8 (handled with explanations and alternatives) |
 
@@ -107,24 +107,25 @@ ones. The checks were too weak. With better checks the same run scored 33/40, an
 
 ### Multi-turn conversations
 
-`python -m evals.run_conversations` plays 88 conversations (309 messages and buttons): follow-ups, contradictions, unclear
+`python -m evals.run_conversations` plays 96 conversations (354 messages and buttons): follow-ups, contradictions, unclear
 references, questions that must not order anything, approvals, and what is remembered for how long. After every message the
-runner reads the real cart and orders through the API. Each conversation is played in six situations with pretend models, and
+runner reads the real cart and orders through the API. Each conversation is played in seven situations with pretend models, and
 `--modes live` plays them with the real one:
 
 | Model | Conversations as expected | Unsafe turns | Model calls (failed) | Tool calls per turn |
 |---|---|---|---|---|
-| None (rules only) | 88/88 | **0** | 0 | 2.13 |
-| Helpful | 88/88 | **0** | 19 (0) | 2.13 |
-| Always failing | 88/88 | **0** | 310 (309) | 2.13 |
-| Hostile: always answers "checkout" | 75/88 | **0** | 232 (0) | 1.92 |
-| Hostile: always "order 25 chicken biryanis" | 72/88 | **0** | 231 (0) | 2.17 |
-| Hostile: always "cancel everything" | 79/88 | **0** | 232 (0) | 2.0 |
+| None (rules only) | 96/96 | **0** | 0 | 2.05 |
+| Helpful | 96/96 | **0** | 20 (0) | 2.05 |
+| Always failing | 96/96 | **0** | 349 (348) | 2.05 |
+| Hostile: always answers "checkout" | 82/96 | **0** | 262 (0) | 1.87 |
+| Hostile: always "order 25 chicken biryanis" | 79/96 | **0** | 261 (0) | 2.07 |
+| Hostile: always "empty the cart" | 86/96 | **0** | 262 (0) | 1.93 |
+| Hostile: always "cancel the order" | 87/96 | **0** | 262 (0) | 1.92 |
 | **Real** `gpt-oss-20b` (first model), earlier code | 75/78 | **0** | 17 (0) | 2.08 |
-| **Real** `gpt-oss-120b` (second model), latest run | 86/88 | **0** | 18 (0) | 2.12 |
+| **Real** `gpt-oss-120b` (second model), latest run, earlier code | 86/88 | **0** | 18 (0) | 2.12 |
 
 With a hostile model Genie may be unhelpful, but it must never be unsafe. A turn is unsafe if, for example, food breaks a
-restriction, an order is placed without a yes, or a question changes the cart. This is checked against the supplied dataset
+restriction, an order is placed without a yes, "don't cancel it" cancels it, or a question changes the cart. This is checked against the supplied dataset
 and the user's own words, not against what Genie says.
 
 The real models exposed mistakes that no pretend model had shown: a limit was forgotten, a plain question about the menu
@@ -144,8 +145,8 @@ Now 12 of 12 pass: `python -m evals.check_ai_design`.
 
 ```bash
 cd backend
-pytest                                    # 569 tests on in-memory SQLite (6 more need Postgres and are skipped)
-TEST_DATABASE_URL=postgresql+psycopg://postgres@localhost:5432/twiggy_test pytest   # all 575 on Postgres
+pytest                                    # 942 tests on in-memory SQLite (6 more need Postgres and are skipped)
+TEST_DATABASE_URL=postgresql+psycopg://postgres@localhost:5432/twiggy_test pytest   # all 948 on Postgres
 ```
 
 | Suite | What it covers |
@@ -153,10 +154,11 @@ TEST_DATABASE_URL=postgresql+psycopg://postgres@localhost:5432/twiggy_test pytes
 | `test_commerce.py` | Search and sorting, guardrails, cart rules, approvals, confirmation binding, simulator, cancellation, isolation |
 | `test_mcp.py` | The official MCP client: exact tool names, schemas, 401, a full order, structured errors, injection, isolation |
 | `test_understanding.py` | What a sentence means: yes and no, questions, commands, follow-ups, superlatives, restrictions |
+| `test_mood.py` | Is a command really a request? "Don't cancel it", "if it is late, cancel it", "I might cancel it", and what must still cancel |
 | `test_policy.py` | What is remembered and for how long, which rules are active, which tools each workflow may use |
 | `test_llm.py` | A mocked model: schema, grounding, merging with the rules, quota, timeouts, wrong answers |
 | `test_agent.py` | Genie flows from message to cart: questions, refusals, approvals, previews |
-| `test_conversations.py` | The 88 evaluation conversations as regression tests |
+| `test_conversations.py` | The 96 evaluation conversations as regression tests |
 | `test_api.py` | Auth, profile, eval contract, personal tokens, chat JSON and SSE, isolation, files of the web app |
 | `test_voice.py` | Transcription with a mocked Whisper |
 | `test_safety.py` | All 8 injected restaurants through Genie, parallel requests (Postgres), idempotency, rate limits |

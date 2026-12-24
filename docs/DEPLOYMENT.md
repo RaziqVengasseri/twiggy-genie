@@ -1,14 +1,20 @@
 # Deployment (Vercel + Neon, ₹0)
 
-Status: the configuration is written and the Vercel entry point imports correctly locally. **It has not yet been
-deployed**; the steps below still need a live run. Items marked ⚠ must be verified on the real deployment.
+Status (24 December 2026):
+
+- **Database: ready.** Tables, 120 restaurants, 3,000 dishes and the demo logins are on Neon in Singapore. Every row was
+  compared with the supplied files. The app on a laptop worked with it through the pooled address: the demo logins, the order
+  test with MCP Inspector (33 checks) and four evaluation conversations.
+- **App: not deployed yet.** The configuration is written, and the Vercel entry point imports correctly locally. Part 2 still needs
+  a live run. Items marked ⚠ must be verified on the real deployment.
 
 ## 1. Database: Neon
 
 1. Create a Neon project (free plan) in the region **AWS Asia Pacific (Singapore)**. The app runs in Singapore too
-   (`"regions": ["sin1"]` in `vercel.json`). One chat message runs about 28 small SQL statements, so app and database must
-   be close to each other. The region of a Neon project cannot be changed later.
-2. Copy two connection strings:
+   (`"regions": ["sin1"]` in `vercel.json`). One chat message talks to the database 45 to 105 times (18 to 54 small
+   statements, each piece of work with its own begin and end), so app and database must be close to each other. From a laptop in
+   India, 70 ms away, one message took 4 to 5 seconds. The region of a Neon project cannot be changed later.
+2. Copy two connection strings. The app accepts them exactly as Neon shows them:
    - **pooled** (host contains `-pooler`) for the app;
    - **direct** for migrations.
 3. From your machine, in `backend/`:
@@ -17,7 +23,7 @@ deployed**; the steps below still need a live run. Items marked ⚠ must be veri
    # Windows PowerShell
    python -m venv .venv
    .venv\Scripts\pip install -r requirements.txt
-   $env:DATABASE_URL = "postgresql+psycopg://USER:PASSWORD@DIRECT_HOST/neondb?sslmode=require"
+   $env:DATABASE_URL = "postgresql://USER:PASSWORD@DIRECT_HOST/neondb?sslmode=require&channel_binding=require"
    .venv\Scripts\python -m alembic upgrade head
    .venv\Scripts\python -m app.seed          # 120 restaurants, 3,000 dishes (validated)
    .venv\Scripts\python -m app.seed_demo     # optional demo logins
@@ -40,7 +46,7 @@ deployed**; the steps below still need a live run. Items marked ⚠ must be veri
 
 | Variable | Value |
 |---|---|
-| `DATABASE_URL` | Neon **pooled** URL, `postgresql+psycopg://...-pooler.../neondb?sslmode=require` |
+| `DATABASE_URL` | the **pooled** connection string, exactly as Neon shows it (`postgresql://…-pooler…/neondb?…`) |
 | `DB_POOL` | `queue` (keeps a few connections open and reuses them) |
 | `GROQ_API_KEY` | your Groq key (free tier). Without it, Genie uses the rule parser and voice is disabled |
 | `PUBLIC_BASE_URL` | `https://<your-app>.vercel.app` |
@@ -53,7 +59,8 @@ deployed**; the steps below still need a live run. Items marked ⚠ must be veri
    - `GET /api/health` → `{"status":"ok","llm_configured":true,...}` (does not use the database)
    - `GET /api/health/database` → `{"status":"ok","restaurants":120,"dishes":3000}`
    - `POST /api/eval/token` → `{"token": ...}`
-   - MCP Inspector against `https://<app>/mcp` with the token: the 9 tools are listed, and calls work.
+   - MCP Inspector against `https://<app>/mcp` with the token ([commands to copy](API.md#try-it-with-mcp-inspector)): the 9 tools
+     are listed, and calls work.
    - ⚠ SSE: the chat should stream tool calls and text. If Vercel buffers the stream, the UI still works (events
      arrive together at the end of the turn).
    - ⚠ Lifespan: if Vercel does not run ASGI lifespan events, `McpEndpoint` creates a per-request session manager
@@ -71,9 +78,12 @@ deployed**; the steps below still need a live run. Items marked ⚠ must be veri
      ```
 
 5. Keep it up until 31 January:
-   - Neon's free plan stops the database after 5 idle minutes and wakes it on the next request, which is then slower. It
-     includes 100 compute hours a month. If you use an uptime monitor, point it at `/api/health`, never at
-     `/api/health/database`, or the database stays awake and uses up its hours.
+   - Neon's free plan stops the database after 5 idle minutes and wakes it on the next request. Tested on 24 December: it stops
+     although the app still holds open connections, and the app then reconnects by itself. Waking took 2.3 seconds from a laptop in
+     India, and the first chat message 9 seconds instead of 4 to 5. On Vercel this is not measured yet ⚠.
+   - The free plan includes 100 compute hours a month. When they are used up, the database stops until the next month, so an idle
+     app must let it sleep. If you use an uptime monitor, point it at `/api/health`, never at `/api/health/database`, or the
+     database stays awake.
    - Groq's free plan allows 100 requests a day and 8,000 tokens a minute for each model. One reading uses about 1,700 tokens,
      so about 4 messages a minute can use the model. Above that Genie asks the second model, and then works with its rules
      alone. Do not run a live evaluation on the day of the walkthrough.

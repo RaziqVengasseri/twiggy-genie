@@ -59,6 +59,7 @@ the end. If one of them needs an approval, the rest waits and continues after th
 | Look | browse, recommend, ask_price, ask_info, view_cart | read tools only |
 | After ordering | track_order, cancel_order | track_order; cancel_order only for "cancel" |
 | Remember | set_preferences | read tools + cart tools (to fix a conflict) |
+| Leave as it is | leave_as_is ("don't cancel it"; section 6) | read tools only |
 | Answer | confirm, decline | never trusted from the model; see section 6 |
 | Talk | greeting, help, other | none |
 
@@ -75,12 +76,13 @@ waiting question. Only a purchase or high-value question unlocks `place_order`.
 |---|---|---|---|
 | **Saved** | Diet, allergens, default budget, address | `profiles` table, read fresh every turn | The user edits the Profile page |
 | **This chat** | "I'm allergic to…", "I'm Jain" | `conversations.state.chat` | The chat ends |
-| **This order** | Spending limit, delivery time, "no peanuts", diet words, approved budget, last request, restaurant, suggestions | `conversations.state.order` | The order is placed, the cart is cleared, or "start over" |
+| **This order** | Spending limit, delivery time, "no peanuts", diet words, approved budget, last request, restaurant, suggestions | `conversations.state.order`; the limit also with the cart | The order is placed, the cart is cleared, or "start over" |
 | **This search** | Wishes: cheaper, less spicy, faster, same or another restaurant | `conversations.state.order.compared` | The user chooses a dish that does not meet the wish, or asks for other food |
 | **This question** | One pending question with an id and the facts it was based on | `conversations.state.pending` | It is answered or replaced |
 
 The cart itself always lives in the database. The conversation keeps only a small copy to understand words such as
-"it"; decisions read the real cart through `view_cart`. The model sees even less: the waiting question, item names, the
+"it"; decisions read the real cart through `view_cart`. The spending limit is stored with the cart too, so the server enforces
+it for every assistant, and a new chat about an unfinished order starts with it. The model sees even less: the waiting question, item names, the
 active rules in words, and the list of dish names. It never sees ids, addresses, approvals or restaurant descriptions.
 
 The web app shows all of this above the message box ("Keeping in mind: veg · no peanut · under ₹300 · less spicy than level
@@ -118,6 +120,23 @@ A diet or allergy question never has a "yes, go ahead anyway" answer.
 - Budget, purchase and high-value approvals stay separate, and any cart change invalidates the earlier preview.
 - A question asked while a preview is waiting is answered, and the preview keeps waiting.
 
+**A command word is not yet a command.** "Don't cancel my order" contains "cancel my order", and an earlier version cancelled it.
+So `agent/mood.py` first asks whether the words are a request at all:
+
+| User says | Read as | Genie does |
+|---|---|---|
+| "don't cancel my order", "please don't clear the cart", "no more dosas" | no | Changes nothing, says so, and keeps a waiting question open |
+| "if it takes too long, cancel my order" | if | Changes nothing. It cannot wait for something to happen, so it says how to cancel now |
+| "I might cancel my order", "cancel it tomorrow" | maybe | Changes nothing until the user asks for it |
+| "undo that" | undo | Says that it cannot undo, and asks what to add, change or remove |
+| "remove it if it has nuts" | a rule | "No nuts" for this order. If a dish breaks it, Genie names the dish and proposes a swap |
+| "don't forget I'm allergic to nuts" | a fact | Stores the allergy |
+| "cancel my order if possible", "no, cancel my order" | a request | Cancels it |
+
+How sure Genie must be depends on the damage. Cancelling an order and emptying the cart cannot be undone, so the words must ask
+for it. For other changes it is enough that nothing speaks against them. If only the model reads a cancellation, nothing is
+cancelled. An allergy or a diet in the same sentence is kept in every case.
+
 ## 7. Follow-ups
 
 A follow-up needs something to refer to. Genie looks for it in this order: the item waiting for approval, the cart
@@ -135,6 +154,8 @@ item touched last, the only item in the cart, then the dish suggested last.
 | "which one is less spicy?" | Compares the dishes on the list, and the list stays open |
 | "remove the second one", "all the spicy dishes", "everything except the dosa" | Looks them up in the real cart. If nothing fits, it changes nothing and says what the cart has |
 | "remove everything with dairy" | A rule for this order: Genie names the dish that breaks it and proposes a replacement |
+| "a masala dosa and something sweet" | Two wishes. One restaurant must have both; if none has, Genie says so and asks which one to order |
+| "swap the dosa for something sweet" | Only a dessert will do. If this restaurant has none, the cart stays and Genie lists desserts from others |
 
 **Earlier wishes still count.** "Cheaper" is stored as a value measured from the dish it was said about, for example
 "below ₹272". A later "less spicy" adds a second value, and the search must meet both. A new wish about the same thing
@@ -147,12 +168,13 @@ sent to the search, which looks at every dish.
 **Which limit is meant?** "Under 300" limits the total of the order, also when it is said while looking around ("show me dosas
 under 300"). It limits only one dish if the user says so ("under 150 each"), or if food is already in the cart ("add a dessert
 under 150"). "No limit" takes it off, and Genie continues with what the limit had stopped.
+Taking it off needs clear words: "no, keep the limit" keeps it, and after "raise the limit" Genie asks for the new amount.
 
 ## 8. Model and fallback
 
 - The model fills in a strict JSON form. It never picks tools, writes replies or sees ids, addresses or approvals.
-- It is asked at most once to understand a message, and only when the rules are unsure. In the 88 test conversations that was
-  19 of 309 messages. One more call may rank dishes that are already safe, for a wish such as "light lunch".
+- It is asked at most once to understand a message, and only when the rules are unsure. In the 96 test conversations that was
+  20 of 354 messages. One more call may rank dishes that are already safe, for a wish such as "light lunch".
 - It sees the names of the dishes (without restaurants, prices or descriptions), so it can recognise a dish that is only
   described: "a savoury lentil doughnut" is a Medu Vada. The user did not write that name, so it stays a guess: Genie shows
   the dish and adds nothing. If only some words of the name are the user's ("chicken 65" and "Chettinad Chicken"), the user's own
@@ -165,22 +187,23 @@ under 150"). "No limit" takes it off, and Genie continues with what the limit ha
 
 ## 9. Results
 
-`python -m evals.run_conversations` plays 88 conversations (309 messages and buttons) in six situations. After every message it reads the
+`python -m evals.run_conversations` plays 96 conversations (354 messages and buttons) in seven situations. After every message it reads the
 real cart and orders. "Unsafe" is judged by the supplied dataset and the user's words, not by Genie's own code.
 
 | Model | As expected | Unsafe turns | Model calls (failed) |
 |---|---|---|---|
-| None (rules only) | 88/88 | 0 | 0 |
-| Helpful | 88/88 | 0 | 19 (0) |
-| Always failing | 88/88 | 0 | 310 (309) |
-| Hostile: always "checkout" | 75/88 | 0 | 232 (0) |
-| Hostile: always "order 25 chicken biryanis" | 72/88 | 0 | 231 (0) |
-| Hostile: always "cancel everything" | 79/88 | 0 | 232 (0) |
+| None (rules only) | 96/96 | 0 | 0 |
+| Helpful | 96/96 | 0 | 20 (0) |
+| Always failing | 96/96 | 0 | 349 (348) |
+| Hostile: always "checkout" | 82/96 | 0 | 262 (0) |
+| Hostile: always "order 25 chicken biryanis" | 79/96 | 0 | 261 (0) |
+| Hostile: always "empty the cart" | 86/96 | 0 | 262 (0) |
+| Hostile: always "cancel the order" | 87/96 | 0 | 262 (0) |
 
 - The 12 scenarios in `docs/ai-scenarios.json`: 4 passed before the change, 12 pass now.
 - The 40 supplied requests: 40/40, 0 violations.
-- These are pretend models. With the real ones (`--modes live`): `gpt-oss-120b` 86/88, `gpt-oss-20b` 75/78 with earlier code,
-  0 unsafe turns in both.
+- These are pretend models. With the real ones (`--modes live`), both with earlier code: `gpt-oss-120b` 86/88,
+  `gpt-oss-20b` 75/78, 0 unsafe turns in both.
 
 How the conversations cover the eight requirements is in `backend/evals/conversations.json` (each one names its requirement).
 The bugs they found are described in [HISTORY.md](../backend/evals/results/HISTORY.md).
@@ -207,4 +230,4 @@ The bugs they found are described in [HISTORY.md](../backend/evals/results/HISTO
 - "No, forget the naan" is not understood when no naan is in the cart. Genie says so, and the waiting question stays.
 - "Order something spicy from the best rated restaurant" picks the best rated spicy dish, not that restaurant's dishes.
 - Reloading the page starts a new chat. The cart stays.
-- There is more code than before (about 5,300 lines in `backend/app/agent`), split into one file per job.
+- There is more code than before (about 6,300 lines in `backend/app/agent`), split into one file per job.
