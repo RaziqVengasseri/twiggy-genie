@@ -461,6 +461,117 @@ def test_a_dish_without_something():
     assert intent.intent == "order_food" and intent.dish_query == "paneer tikka salad" and intent.unchecked == ["olive"]
 
 
+@pytest.mark.parametrize(("text", "keep"), [
+    ("remove everything except the dosa", ["dosa"]), ("clear the cart but keep the idli", ["idli"]), ("keep only the dosa", ["dosa"]),
+    ("can you delete all items apart from the egg fried rice?", ["egg fried rice"]), ("just keep the dosa and the idli", ["dosa", "idli"]),
+    ("remove everything but the first one", ["first dish"]), ("remove everything except 2 dosas", ["dosa"]), ("leave only the dosa", ["dosa"]),
+])
+def test_everything_except_something(text, keep):
+    """Without this, "remove everything except the dosa" emptied the cart and remembered "no dosa"."""
+    check(text, {"intent": "remove_item", "keep": keep, "avoid_dishes": [], "allergens": [], "restaurant_name": None})
+
+
+@pytest.mark.parametrize("text", [
+    "remove the dosa but keep the idli", "remove the dosa and leave the idli", "keep the idli, but remove the dosa", "remove all the dosas but keep the idli",
+])
+def test_the_dish_to_keep_is_not_removed(text):
+    [only] = split_commands(text)
+    check(only, {"intent": "remove_item", "target_reference": "dosa", "other_items": [], "keep": []})
+
+
+@pytest.mark.parametrize(("text", "keep"), [
+    ("keep the dosa and remove the rest", ["dosa"]), ("keep the dosa and the vada, then remove everything else", ["dosa", "vada"]),
+    ("remove everything else", ["it"]), ("remove the others", ["it"]),
+])
+def test_the_rest_is_what_was_not_named(text, keep):
+    [only] = split_commands(text)
+    check(only, {"intent": "remove_item", "keep": keep})
+
+
+@pytest.mark.parametrize(("text", "expected"), [
+    ("just keep it under 400", {"intent": "set_preferences", "max_total": 400}), ("keep only the total under 500", {"max_total": 500}),
+    ("remove the dosa, keep the whole order under 400", {"intent": "remove_item", "target_reference": "dosa", "max_total": 400}),
+    ("delete the last item but leave the others", {"intent": "remove_item", "target_reference": "last dish"}),
+    ("just leave the dosa at the door", {}), ("cancel all my orders except the last one", {"intent": "cancel_order", "every": True}),
+    ("cancel my order", {"intent": "cancel_order", "every": False}), ("cancel my last order", {"intent": "cancel_order", "every": False}),
+])
+def test_keep_is_not_always_about_dishes(text, expected):
+    check(text, expected | {"keep": []})
+
+
+@pytest.mark.parametrize(("text", "expected"), [
+    ("clear my cart", {"intent": "clear_cart"}), ("remove all items", {"intent": "clear_cart"}), ("delete all of them please", {"intent": "clear_cart"}),
+    ("remove everything", {"intent": "clear_cart"}), ("remove all the dosas", {"intent": "remove_item", "target_reference": "dosa"}),
+    ("remove all my allergies", {"intent": "set_preferences", "relax": True}), ("empty the cart but not my allergies", {"intent": "clear_cart"}),
+    ("clear the cart, but keep my limit", {"intent": "clear_cart"}),
+])
+def test_only_a_clear_wish_empties_the_cart(text, expected):
+    check(text, expected | {"keep": []})
+
+
+@pytest.mark.parametrize(("text", "expected"), [
+    ("remove the second one", {"intent": "remove_item", "target_reference": "second dish", "every": False}),
+    ("remove the last item", {"intent": "remove_item", "target_reference": "last dish"}),
+    ("remove the cheaper one", {"intent": "remove_item", "target_reference": "cheapest dish"}),
+    ("remove the most expensive item", {"intent": "remove_item", "target_reference": "most expensive dish"}),
+    ("remove all the spicy dishes", {"intent": "remove_item", "target_reference": "spicy dish", "every": True}),
+    ("take out the desserts", {"intent": "remove_item", "target_reference": "dessert", "every": True}),
+    ("remove all the dosas", {"intent": "remove_item", "target_reference": "dosa", "every": True}),
+    ("remove the dosa", {"intent": "remove_item", "target_reference": "dosa", "every": False}),
+    ("remove one of the dosas", {"intent": "change_quantity", "target_reference": "dosa", "quantity_change": -1}),
+    ("take the idli off", {"intent": "remove_item", "target_reference": "idli"}),
+    ("make the first one two", {"intent": "change_quantity", "target_reference": "first dish", "quantity": 2}),
+    ("make the dosa one", {"intent": "change_quantity", "target_reference": "dosa", "quantity": 1}),
+    ("make the second one less spicy", {"intent": "refine", "target_reference": "second dish", "spice": "less_spicy"}),
+    ("make the first one cheaper", {"intent": "refine", "target_reference": "first dish", "compare": "cheaper", "option_index": None}),
+    ("one more of the first", {"intent": "change_quantity", "target_reference": "first dish", "quantity_change": 1}),
+    ("make the last one large", {"intent": "swap_item", "target_reference": "last dish", "size": "large", "dish_query": None}),
+    ("make the dosa a large one", {"intent": "swap_item", "target_reference": "dosa", "size": "large", "dish_query": None}),
+    ("the second one", {"intent": "order_food", "option_index": 2, "target_reference": None}),
+    ("remove it", {"intent": "remove_item", "target_reference": "it"}),
+    ("get rid of it all", {"intent": "clear_cart"}), ("remove both", {"intent": "remove_item", "target_reference": "both dishes", "every": True}),
+])
+def test_a_description_is_not_it(text, expected):
+    """"The second one" was read as "it", so the newest item was removed instead of the second one."""
+    check(text, expected)
+
+
+@pytest.mark.parametrize("text", ["remove everything with gluten", "drop the dishes that contain gluten", "take out anything containing gluten"])
+def test_removing_everything_with_an_allergen_is_a_rule_for_this_order(text):
+    """This emptied the whole cart before. Now it is "no gluten", and Genie proposes a fix for the dish that breaks it."""
+    check(text, {"intent": "set_preferences", "allergens": ["gluten"], "keep": []})
+
+
+@pytest.mark.parametrize(("text", "dish", "quantity"), [("one chicken 65", "chicken 65", 1), ("2 paneer 65 please", "paneer 65", 2)])
+def test_65_belongs_to_the_name(text, dish, quantity):
+    """No menu has it. Before, the 65 was dropped and any chicken was added."""
+    intent = read(text)
+    assert intent.dish_query == dish and intent.quantity == quantity and intent.needs_model
+    assert read("chicken under 65").max_total == 65 and read("chicken under 65").dish_query == "chicken"
+
+
+@pytest.mark.parametrize(("text", "pick"), [
+    ("which one is less spicy?", "mildest"), ("and which is cheaper?", "cheapest"), ("which of them is more spicy?", "spiciest"),
+    ("which one arrives first?", "fastest"),
+])
+def test_which_one_compares_the_dishes_on_the_list(text, pick):
+    check(text, {"intent": "browse", "pick": pick, "target_reference": "one", "compare": None, "spice": None})
+
+
+@pytest.mark.parametrize("text", [
+    "do you have dosas under 280?", "any biryani under 200?", "what desserts do you have under 150", "got any chinese?",
+    "do you have any vegan desserts?", "do you have anything with paneer?",
+])
+def test_a_plain_question_about_the_menu_needs_no_model(text):
+    """Common sentences must not use up the free calls. A model once read the first one as a question about the price."""
+    assert read(text).intent == "browse" and not read(text).needs_model
+
+
+@pytest.mark.parametrize("text", ["do you have dosas that are crispy?", "do you have something for a sore throat?", "do you serve momos"])
+def test_an_unusual_question_about_the_menu_is_worth_a_model_call(text):
+    assert read(text).intent == "browse" and read(text).needs_model
+
+
 @pytest.mark.parametrize(("text", "intent", "wants"), [
     ("show me a dessert to go with it", "browse", {"meal_type": "dessert"}), ("something to go with my dosa", "recommend", {}),
     ("add something to go with that", "recommend", {}), ("add a dessert that goes with it", "add_item", {"meal_type": "dessert"}),
@@ -539,6 +650,15 @@ def test_a_guessed_cuisine_does_not_hide_a_dish():
     got = by_model("chicken biryani like grandma's", intent="order_food", dish_query="chicken biryani", cuisine="North Indian")
     assert got.dish_query == "chicken biryani" and got.cuisine is None
     assert by_model("a taste of Punjab", intent="recommend", cuisine="North Indian").cuisine == "North Indian"  # nothing else to go by
+
+
+def test_half_of_a_name_is_not_the_name():
+    """Seen with the real model: for "one chicken 65" it answered "Chettinad Chicken", and Genie added that dish."""
+    got = by_model("one chicken 65", intent="order_food", dish_query="Chettinad Chicken", quantity=1)
+    assert (got.intent, got.dish_query) == ("order_food", "chicken 65")  # Genie then says that no restaurant serves it
+    got = by_model("one vada for me and one gobi 65 for my friend", intent="order_food", dish_query="vada", other_items=[{"dish": "Gobi Manchurian"}])
+    assert [item.dish for item in got.other_items] == ["gobi 65"]
+    assert by_model("masla dosa like my mum makes it", intent="order_food", dish_query="Masala Dosa").dish_query.lower() == "masala dosa"
 
 
 def test_a_wish_for_food_is_not_only_a_preference():

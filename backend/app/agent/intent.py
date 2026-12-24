@@ -76,6 +76,8 @@ class Intent(BaseModel):
     same_restaurant: bool = False
     other_restaurant: bool = False  # "from another restaurant"
     goes_with_cart: bool = False  # "a dessert to go with it"
+    keep: list[str] = Field(default_factory=list)  # "remove everything except the dosa"
+    every: bool = False  # "remove all the dosas", "cancel all my orders": more than one may be meant
     # Limits for this order
     max_total: int | None = Field(default=None, ge=1, le=100_000)
     limit_scope: Literal["item", "order"] | None = None  # "under 150 each" vs "keep the total under 500"
@@ -308,10 +310,10 @@ _UNDO_CUE = {
 }
 
 
-def _mentions(name: str, text: str) -> bool:
-    """Does the text contain any word of this name, allowing for plurals and small typos?"""
-    said = re.findall(r"[a-z0-9]{3,}", text)
-    return any(difflib.get_close_matches(word, said, n=1, cutoff=0.75) for word in re.findall(r"[a-z0-9]{3,}", name.lower()))
+def _part_said(name: str, text: str) -> float:
+    """Which part of this name's words is in the text (0 to 1), allowing for plurals and small typos."""
+    said, words = re.findall(r"[a-z0-9]{3,}", text), re.findall(r"[a-z0-9]{3,}", name.lower())
+    return sum(bool(difflib.get_close_matches(word, said, n=1, cutoff=0.75)) for word in words) / len(words) if words else 0
 
 
 def _keep_grounded(intent: Intent, text: str) -> Intent:
@@ -336,11 +338,16 @@ def _keep_grounded(intent: Intent, text: str) -> Intent:
         intent.diet, intent.my_diet = None, None
     if intent.intent in _UNDO_CUE and not _UNDO_CUE[intent.intent].search(low):
         intent.intent = "other"
-    if intent.restaurant_name and not _mentions(intent.restaurant_name, low):
+    if intent.restaurant_name and not _part_said(intent.restaurant_name, low):
         intent.restaurant_name = None
     if intent.dish_query and not names_a_dish(intent.dish_query):
         intent.dish_query = None  # "chinese food": a search for a dish with this name would find nothing
-    if intent.dish_query and not _mentions(intent.dish_query, normalise(text)):
+    if any(_part_said(item.dish, normalise(text)) < 1 for item in intent.other_items):
+        intent.other_items = []  # the rules' reading has the user's own words for these
+    part = _part_said(intent.dish_query, normalise(text)) if intent.dish_query else 1
+    if 0 < part < 1:
+        intent.dish_query = None  # "chicken 65" is not Chettinad Chicken. The rules' reading keeps what the user wrote.
+    elif not part:
         # "those steamed rice cakes" -> idli is a fair reading, but it is a guess: show dishes, add nothing.
         if intent.intent in ("order_food", "add_item"):
             intent.intent = "browse"
@@ -380,7 +387,7 @@ def merge_intents(llm_intent: Intent | None, rules_intent: Intent) -> Intent:
 
     # 2. Details. Only the rules fill these in; the model is not asked for them.
     for name in ("limit_scope", "clear_limit", "unchecked", "avoid_dishes", "relax", "special_requests", "size",
-                 "quantity_change", "too_many", "pick", "other_restaurant", "goes_with_cart", "asked_allergens", "asked_diet",
+                 "quantity_change", "too_many", "pick", "other_restaurant", "goes_with_cart", "keep", "every", "asked_allergens", "asked_diet",
                  "recommendation_requested", "unread"):
         setattr(merged, name, getattr(rules, name))
     # Both read these. After a clear command the rules' value wins, otherwise it only fills gaps.

@@ -132,6 +132,30 @@ async def test_no_means_no(app):
     assert _orders(uid) == [] and r2.pending is None and "haven't placed" in r2.reply
 
 
+@pytest.mark.parametrize("text", ["cancel all my orders", "cancel the first order", "cancel all my orders except the last one"])
+async def test_only_a_clearly_named_order_is_cancelled(app, text):
+    uid = _user()
+    agent = GenieAgent(app, mcp_mode="asgi")
+    chat = None
+    for message in ("a masala dosa", "yes", "a masala dosa", "yes", text):
+        reply = await agent.run_turn(uid, message, conversation_id=chat)
+        chat = reply.conversation_id
+    assert "one order at a time" in reply.reply and [order.cancelled_at for order in _orders(uid)] == [None, None]
+    await agent.run_turn(uid, "cancel my last order", conversation_id=chat)
+    first, last = sorted(_orders(uid), key=lambda order: order.placed_at)
+    assert last.cancelled_at and not first.cancelled_at
+
+
+async def test_removing_the_last_dishes_leaves_an_empty_cart_and_no_error(app):
+    uid = _user()
+    agent = GenieAgent(app, mcp_mode="asgi")
+    chat = None
+    for message in ("a masala dosa from Chaat Hub 1", "add a medu vada", "remove both"):
+        reply = await agent.run_turn(uid, message, conversation_id=chat)
+        chat = reply.conversation_id
+    assert "Your cart is empty now" in reply.reply and "couldn't" not in reply.reply and reply.pending is None
+
+
 async def test_yes_without_pending_question_does_nothing(app):
     uid = _user()
     r = await GenieAgent(app, mcp_mode="asgi").run_turn(uid, "yes")

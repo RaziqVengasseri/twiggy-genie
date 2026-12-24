@@ -557,13 +557,14 @@ class OrderingSteps(Turn):
             self.say(done_text)
         wants_preview = bool((preview or self.state.order.previewed) and cart.get("items"))
         if self.more_to_come:
-            self.preview_due = self.preview_due or wants_preview
+            self.preview_due = bool(cart.get("items")) and (self.preview_due or wants_preview)
             return
         if wants_preview:
             await self.preview_and_ask(cart)
             return
         self.cards.append({"type": "cart", "cart": cart})
         if not cart.get("items"):
+            self.preview_due = False  # an earlier step of this message may have asked for one
             self.ask(f"Your cart is empty now. {WHAT_NEXT}")
         elif not await self.ask_about_conflict(cart):
             self.say(f"Your cart total is {money(cart['total'])}. Say \"checkout\" when you're ready to review the order.")

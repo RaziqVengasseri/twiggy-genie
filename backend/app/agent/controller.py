@@ -286,7 +286,9 @@ class Conversationalist(EnquirySteps):
         if intent.goes_with_cart and intent.intent in ("browse", "recommend") and (self.state.cart or {}).get("items"):
             intent = intent.model_copy(update={"same_restaurant": True})  # one cart holds one restaurant
         steps_before = len(self.trace)
-        await getattr(self, workflow.step)(intent)
+        known = await self.name_the_described(intent) if intent.intent in ("remove_item", "change_quantity", "swap_item", "refine") else intent
+        if known:
+            await getattr(self, workflow.step)(known)
         if workflow.keeps_question:
             if waiting is not None and self.state.pending is waiting:
                 self.repeat_question()

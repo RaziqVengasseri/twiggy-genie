@@ -28,8 +28,8 @@ _NUMBER_WORDS = {
 }
 _TENS = {"ten": 10, "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80,
          "ninety": 90}
-_ORDINALS = {"first": 1, "1st": 1, "second": 2, "2nd": 2, "third": 3, "3rd": 3, "fourth": 4, "4th": 4, "fifth": 5,
-             "5th": 5, "last": -1}
+ORDINALS = {"first": 1, "1st": 1, "second": 2, "2nd": 2, "third": 3, "3rd": 3, "fourth": 4, "4th": 4, "fifth": 5, "5th": 5,
+            "last": -1}
 _NUM = r"(?:\d{1,2}|" + "|".join(_NUMBER_WORDS) + r")"
 
 
@@ -103,6 +103,7 @@ _ALIASES = {"idly": "idli", "idlie": "idli", "wada": "vada", "jamoon": "jamun", 
             "briyani": "biryani", "biriani": "biryani", "panneer": "paneer", "chowmein": "noodle", "nan": "naan",
             # English names
             "shrimp": "prawn", "chickpea": "chole", "chana": "chole", "channa": "chole", "lentil": "dal", "daal": "dal", "dhal": "dal"}
+_MADE_65 = {"chicken", "paneer", "gobi", "gobhi", "fish", "mushroom", "egg", "prawn", "mutton", "veg", "corn", "aloo", "potato"}
 # Ordinary words that can stand next to a dish without being part of its name.
 _STOP = set("""
 a an the this that these those some any every each all both either neither other others another more most less least few many much enough
@@ -161,7 +162,7 @@ def _index(vocab: tuple[str, ...]) -> tuple[list[tuple[list[str], str]], set[str
 
 
 def _on_a_menu(name: str, vocab: list[str]) -> bool:
-    words = {_singular(w) for w in re.findall(r"[a-z]+", name.lower())}
+    words = {_singular(w) for w in re.findall(r"[a-z]+|65", name.lower())}
     return any(words <= set(tokens) for tokens, _ in _index(tuple(vocab))[0])
 
 
@@ -188,6 +189,9 @@ def _find_dishes(food: str, vocab: list[str], *, allow_unknown: bool) -> list[_F
     names, tokens = _index(tuple(vocab))
     words = [(m.group(), m.start(), m.end()) for m in re.finditer(r"[a-z']+|\d+|[,.;!?&+/]", food)]
     read = [_food_token(w, tokens) for w, _, _ in words]
+    for i in range(1, len(words)):  # "chicken 65" is a dish of its own, not 65 portions and not any chicken
+        if words[i][0] == "65" and words[i - 1][0] in _MADE_65 and not re.match(r"\s*(?:rs|rupee|inr|/-|min)", food[words[i][2]:]):
+            read[i] = "65"
     used = [False] * len(words)
     found: list[_Found] = []
 
@@ -203,7 +207,7 @@ def _find_dishes(food: str, vocab: list[str], *, allow_unknown: bool) -> list[_F
     i = 0
     while i < len(words):
         run: list[int] = []
-        while i < len(words) and not used[i] and re.match(r"[a-z]", words[i][0]) and (read[i] or not _is_stop(words[i][0])):
+        while i < len(words) and not used[i] and (read[i] or re.match(r"[a-z]", words[i][0]) and not _is_stop(words[i][0])):
             run.append(i)
             i += 1
         i += 1
@@ -240,6 +244,9 @@ def _quantity_near(food: str, dish: _Found) -> int | None:
 
 
 _SIZE = r"(large|regular|combo|special)"
+
+
+_MAKE_SIZE = re.compile(rf"\bmake ((?:the|my) .+?)\s+(?:an? |the |into |to )*{_SIZE}\b")  # "make the dosa large"
 
 
 def _size_near(food: str, dish: _Found) -> str | None:
@@ -374,7 +381,7 @@ breakfast lunch dinner snack snacks brunch supper meal meals dish dishes restaur
 
 def _unknown_food(food: str, start: int) -> re.Match[str] | None:
     """One or two words that can only be a food nobody listed: "olives", "olive oil"."""
-    not_food = _NOT_FOOD | _KNOWN_VERBS | _ORDINALS.keys() | _NUMBER_WORDS.keys() | {*QUALITIES, "spicy", "mild", "hot"}
+    not_food = _NOT_FOOD | _KNOWN_VERBS | ORDINALS.keys() | _NUMBER_WORDS.keys() | {*QUALITIES, "spicy", "mild", "hot"}
     for words in (r"[a-z]{3,} [a-z]{3,}", r"[a-z]{3,}"):
         m = re.compile(words).match(food, start)
         if m and _THOUGHT_ENDS.match(food, m.end()) and not any(
@@ -736,8 +743,14 @@ def _question_kind(body: str, rest: str, data: dict[str, Any], dish: bool, asked
 # --------------------------------------------------------------------------- commands
 
 _START_OVER = re.compile(r"\bstart (?:over|again|afresh|fresh|from scratch|a new order)\b|^\s*(?:reset|new order)\b")
-_CANCEL_ORDER = re.compile(r"\b(?:cancel|call off|abort)\b.*\b(?:order|delivery)\b")
-_CLEAR = re.compile(r"\b(?:clear|empty|delete|discard)\b.*\b(?:cart|basket)\b|\b(?:remove|delete) (?:everything|all(?: of (?:it|them))?(?: items)?)\b")
+_CANCEL_ORDER = re.compile(r"\b(?:cancel|call off|abort)\b.*\b(?:orders?|delivery)\b")
+_WHICH_ORDER = re.compile(r"\b(?:orders|all|both|every|each|except|first|second|third|old(?:er|est)?|other)\b")  # not simply the latest one
+# "Remove all" and "remove all items", but not "remove all the dosas" or "remove all my allergies".
+_CLEAR = re.compile(
+    r"\b(?:clear|empty|delete|discard)\b.*\b(?:cart|basket)\b|"
+    r"\b(?:remove|delete|drop|scrap|get rid of|throw (?:out|away)) (?:(?:it |them )?everything\b|(?:it|them) all\b|"
+    r"all(?: of)?(?: (?:it|them|this|that))?(?: (?:the|my|these|those))?(?: (?:items?|dish(?:es)?|food|things?|stuff))?"
+    r"(?= *(?:$|[.,!;]|(?:please|pls|from|in|now|and|then)\b)))")
 _SWAP_FOR = re.compile(r"\b(?:swap|replace|switch|exchange|substitute|trade)\s+(?:out\s+)?(.+?)\s+(?:for|with|to|by)\s+(.+)")
 _CHANGE_TO = re.compile(r"\bchange\s+(.+?)\s+(?:to|into|for)\s+(.+)")
 _INSTEAD_OF = re.compile(r"^(.*?)\s*\binstead of\s+(.+)")
@@ -746,14 +759,21 @@ _SWAP_BARE = re.compile(r"\b(?:swap|replace|switch|exchange)\s+(it|that|this|the
 _MAKE = re.compile(r"\bmake (?:it|that|this|them|those)\s+(?:just |only |a |an |the |into |for |up to |to )*(.+)")
 _MAKE_THE = re.compile(r"\bmake (?:the|my|that|this|our)\b")
 _QTY_SET = re.compile(
-    rf"\bmake (?:it|that|this|them|those|the .+?)\s+(?:just |only |up to |to |for )*({_NUM})\b(?!\s*(?:min|rs|rupee|₹))|"
+    rf"\bmake (?:it|that|this|them|those|the .+? one|the .+?)\s+(?:just |only |up to |to |for )*({_NUM})\b"
+    rf"(?!\s*(?:min|rs|rupee|₹|less|mild|spic|cheap|{_SIZE}))|"
     rf"\b(?:quantity|qty|count|number)\b.*?\b(?:to|is|as|=)\s*({_NUM})\b|"
     rf"\b(?:change|set|update|increase|raise|bump|reduce|decrease|lower|cut|bring|take)\b.*?\b(?:to|at)\s+({_NUM})\b(?!\s*(?:min|rs|rupee|₹|\d))")
 _MORE = re.compile(rf"\b({_NUM}|another|an extra|a)\s+(?:more|extra|additional)\b|\banother(?: one)?\b(?! (?:option|dish|suggestion|choice|idea|restaurant|place))|\bplus one\b|\bsame again\b")
 _FEWER = re.compile(rf"\b({_NUM})\s+(?:less|fewer)\b(?! (?:spic|expensive))|\b(?:remove|take (?:off|out|away)|drop|delete)\s+(?:just |only )?({_NUM})\b(?! ?(?:st|nd|rd|th))")
 _REMOVE = re.compile(
-    r"\b(?:remove|delete|take (?:out|off|away)|get rid of|drop|scrap|lose)\b\s*(.*)|^\s*(?:please )?cancel\s+(the .+|my .+|it|that)|"
-    r"\b(?:don't|do not|no longer) (?:want|need)\s+((?:the|my|that)\s+.+)")
+    r"\b(?:remove|delete|take (?:out|off|away)|throw (?:out|away)|get rid of|drop|scrap|lose)\b\s*(.*)|"
+    r"^\s*(?:please )?cancel\s+(the .+|my .+|it|that)|\b(?:don't|do not|no longer) (?:want|need)\s+((?:the|my|that)\s+.+)|"
+    r"\b(?:take|throw)\s+((?:the|my|that)\s+.+?|it|that|them)\s+(?:out|off|away)\b")
+# "Remove everything with dairy" is "no dairy": the rule is kept for this order, and Genie proposes a fix for the cart.
+_REMOVE_WITH = re.compile(
+    r"\b(?:remove|delete|drop|get rid of|take (?:out|off|away))\s+(?:everything|anything|whatever|all(?: the| my)?(?: items?| dish(?:es)?| food| things?)?|"
+    r"the (?:items?|dish(?:es)?|ones?))\s+(?:with|containing|having|made (?:with|from|of)|(?:that|which) (?:has|have|contains?|includes?))"
+    rf"\s+(?=(?:any |the )?(?:{_A})\b)")
 _CHECKOUT = re.compile(
     r"\bcheck ?out\b|\bthat'?s (?:all|it|everything)\b|\bplace (?:(?:the |my |an |this )?order|it|that)\b|\bready to order\b|\bpreview\b|"
     r"\border (?:it|this|that|now)\b|\bi'?m done\b|\bfinali[sz]e\b|\bcomplete (?:the|my) order\b|\bbuy (?:it|now)\b|\bbook it\b|\bproceed\b")
@@ -786,11 +806,68 @@ _GOES_WITH = re.compile(
     r"(?:it|this|that|them|these|those|(?:my|the|our)(?: (?!(?:under|below|for|from|and|or|please|within|in|that|which)\b)[a-z']+){1,3})\b")
 
 
+# "Remove everything except the dosa", "clear the cart but keep the idli", "keep only the dosa", "remove the rest": the others go.
+_REMOVES = r"\b(?:remove|delete|drop|discard|clear|empty|cancel|take (?:out|off|away)|get rid of)\b"
+_IN_THE_CART = (r"(?:[\s,]|\b(?:of|the|my|our|these|those|it|them|this|that|items?|dish(?:es)?|food|things?|stuff|from|in|cart|basket|please|just|"
+                r"i|we|added|ordered|picked|put)\b)*")
+_ALL_BUT = re.compile(
+    rf"{_REMOVES}{_IN_THE_CART}\b(?:everything|all|items|cart|basket)\b{_IN_THE_CART}"
+    r"\b(?:except(?: for)?|but(?: not| (?:please |just )?(?:keep|leave))?|apart from|other than|besides|keep(?:ing)?|leav(?:e|ing))\s+([^.!?]+)")
+_THE_OTHERS = re.compile(rf"{_REMOVES}\s+(?:everything else|all (?:the )?others?|(?:all )?(?:of )?the (?:rest|others|other (?:items|dishes|ones)))\b")
+_ONLY_KEEP = re.compile(r"\b(?:only|just) (?:want to )?(?:keep|leave)\s+([^.!?]+)|\b(?:keep|leave) (?:only|just)\s+([^.!?]+)|"
+                        r"\b(?:keep|leave)\s+([^.!?]+?)\s+only\b")
+_NOT_AN_ITEM = re.compile(r"\b(?:allerg\w*|restrictions?|preferences?|limit|budget|total|diet|orders?|door|gate|desk|reception|security)\b")
+# "Remove the dosa but keep the idli", "keep the idli, but remove the dosa": nothing to do for the idli.
+_AND_KEEP = re.compile(r"(?:,|\b(?:but|and))\s*(?:please |just )?(?:keep|leave) (?:the|my|both) "
+                       r"(?!(?:whole|entire|total|bill|cost|price|limit|budget|order)\b)[a-z' ]+")
+_KEEPS_ONE = re.compile(r"(?:please )?(?:keep|leave) (?:the|my|both) (?!(?:total|bill|cost|price)\b)[a-z' ]+$", re.IGNORECASE)
+
+
+def _what_stays(body: str, vocab: list[str]) -> tuple[list[str], tuple[int, int]] | None:
+    """What stays in the cart after "remove everything except the dosa", and where the message says it."""
+    others = _THE_OTHERS.search(body)
+    if others:
+        return ["it"], others.span()
+    all_but = _ALL_BUT.search(body)
+    found = all_but or _ONLY_KEEP.search(body)
+    named = next(g for g in found.groups() if g) if found else ""
+    if not found or _NOT_AN_ITEM.search(named):
+        return None
+    dishes = [d.name for d in _find_dishes(named, vocab, allow_unknown=bool(all_but))]
+    if not all_but and not (dishes or _nth(named)) or not all_but and re.search(r"\d", named):
+        return None  # "just keep it under 400" is a limit
+    return dishes or [_target(named, vocab) or "it"], found.span()
+
+
+# "The second one", "all the spicy dishes", "the desserts": not a name, but it does not mean "it" either. The cart decides.
+_DESCRIPTIONS = (
+    (r"(?:less|least) expensive|cheap(?:er|est)", "cheapest dish"),
+    (r"(?:(?:more|most) )?expensive|costl(?:y|ier|iest)|pric(?:e?y|ier|iest)", "most expensive dish"),
+    (r"(?:less|least) spicy|mild(?:er|est)", "mildest dish"), (r"(?:more|most) spicy|spici(?:er|est)|hott(?:er|est)", "spiciest dish"),
+    (r"spicy|hot", "spicy dish"), (r"mild", "mild dish"),
+    (r"non[- ]?veg(?:etarian)?", "non-veg dish"), (r"veg(?:etarian)?", "vegetarian dish"), (r"desserts?|sweets?", "dessert"),
+    (r"both", "both dishes"),
+)
+_EVERY = re.compile(r"\b(?:all|both|every|each|ones|dishes|items|things|desserts|sweets)\b")
+
+
+def _nth(text: str) -> str | None:
+    ordinal = re.search(rf"\b({'|'.join(ORDINALS)})\b", text)
+    return f"{ordinal.group(1)} dish" if ordinal else None
+
+
+def _described(text: str) -> str | None:
+    return _nth(text) or next((name for words, name in _DESCRIPTIONS if re.search(rf"\b(?:{words})\b", text)), None)
+
+
 def _target(text: str, vocab: list[str]) -> str | None:
-    """The cart item an edit is about: a dish name if there is one, else "it"."""
+    """The cart item an edit is about: a dish name, a description such as "second dish", or "it"."""
     dishes = _find_dishes(text, vocab, allow_unknown=False)
     if dishes:
         return dishes[0].name
+    described = _described(text)
+    if described:
+        return described
     left = [w for w in _words(text) if not _is_stop(w)]
     return " ".join(left[:4]) if left else "it"
 
@@ -812,6 +889,8 @@ def _read_new_dish(text: str, vocab: list[str], data: dict[str, Any]) -> None:
 def _command(body: str, food: str, rest: str, data: dict[str, Any], vocab: list[str]) -> str | None:
     """A clear command, or None. Adds the details the command needs to `data`."""
     dish = data.get("dish_query")
+    if data.get("keep"):
+        return "remove_item"
     if _START_OVER.search(body) and not dish:
         return "clear_cart"
     if _CLEAR.search(body):
@@ -819,6 +898,7 @@ def _command(body: str, food: str, rest: str, data: dict[str, Any], vocab: list[
     if _TRACK.search(body):
         return "track_order"
     if _CANCEL_ORDER.search(body) and not dish:
+        data["every"] = bool(_WHICH_ORDER.search(body))
         return "cancel_order"
     if data.get("relax"):
         return "set_preferences"
@@ -845,18 +925,23 @@ def _command(body: str, food: str, rest: str, data: dict[str, Any], vocab: list[
         data["qualities"] = [*data.get("qualities", []), "double"]
         data["target_reference"] = dish or "it"
         return "change_quantity"
+    m = _MAKE_SIZE.search(food)
+    if m:
+        data["target_reference"] = _target(m.group(1), vocab)
+        _read_new_dish(m.group(2), vocab, data)
+        return "swap_item"
     m = _QTY_SET.search(body)
     if m and "max_total" not in data:
         number = to_number(next(g for g in m.groups() if g))
         if number:
             data["quantity"] = number
-            data["target_reference"] = dish or "it"
+            data["target_reference"] = dish or _described(m.group()) or "it"
             return "change_quantity"
     m = _FEWER.search(body)
     if m:
         number = to_number(next(g for g in m.groups() if g))
         if number:
-            data["quantity_change"], data["target_reference"] = -number, dish or "it"
+            data["quantity_change"], data["target_reference"] = -number, dish or _nth(body) or "it"
             data.pop("quantity", None)
             return "change_quantity"
 
@@ -894,7 +979,9 @@ def _command(body: str, food: str, rest: str, data: dict[str, Any], vocab: list[
     m = _REMOVE.search(food)
     if m:
         named = next((g for g in m.groups() if g), "") or ""
-        data["target_reference"] = _target(named, vocab)
+        data["target_reference"] = target = _target(named, vocab) or "it"
+        plural = re.search(rf"\b{re.escape(target.split()[-1])}s\b", named) and not re.search(rf"\b(?:one|{_NUM}) of\b", named)
+        data["every"] = bool(_EVERY.search(named) or plural)  # "all the dosas", "the spicy dishes"
         more = _find_dishes(named, vocab, allow_unknown=False)[1:4]
         for key in ("dish_query", "exact_dish", "size", "quantity"):
             data.pop(key, None)
@@ -912,7 +999,7 @@ def _command(body: str, food: str, rest: str, data: dict[str, Any], vocab: list[
     m = _MORE.search(body)
     if m and not data.get("cuisine") and not data.get("meal_type") and data.get("compare") is None:
         data["quantity_change"] = to_number(m.group(1)) or 1
-        data["target_reference"] = dish or "it"
+        data["target_reference"] = dish or _nth(body) or "it"
         data.pop("quantity", None)
         return "change_quantity"
     if _CHECKOUT.search(body) and not dish:
@@ -933,15 +1020,16 @@ def _command(body: str, food: str, rest: str, data: dict[str, Any], vocab: list[
     if m and not dish:
         data["target_reference"], data["quantity"] = "it", to_number(m.group(1))
         return "add_item"
-    if not dish and not data.get("cuisine") and not data.get("meal_type"):
+    changes_nth = _nth(body) if _MAKE_THE.search(body) and (data.get("compare") or data.get("spice")) else None
+    if not dish and not data.get("cuisine") and not data.get("meal_type") and not changes_nth:
         numbered, ordinal, bare = _NUMBERED.search(body), _ORDINAL.search(body), _BARE_NUMBER.search(body)
-        portions = re.search(rf"\b({_NUM})\s*(?:x|of|plates? of|portions? of)\s+(?:the\s+)?(?:{'|'.join(_ORDINALS)}|option|number)\b", body)
+        portions = re.search(rf"\b({_NUM})\s*(?:x|of|plates? of|portions? of)\s+(?:the\s+)?(?:{'|'.join(ORDINALS)}|option|number)\b", body)
         if portions:
             data["quantity"] = to_number(portions.group(1))
         if numbered:
             data["option_index"] = to_number(next(g for g in numbered.groups() if g))
         elif ordinal:
-            data["option_index"] = _ORDINALS[ordinal.group(1)]
+            data["option_index"] = ORDINALS[ordinal.group(1)]
         elif bare and to_number(bare.group(1)):
             data["option_index"] = data["quantity"] = to_number(bare.group(1))
         if data.get("option_index"):
@@ -956,6 +1044,9 @@ def _command(body: str, food: str, rest: str, data: dict[str, Any], vocab: list[
     bare_wish = not (dish or data.get("cuisine") or data.get("meal_type") or data.get("restaurant_name"))
     changes_spice = data.get("spice") and (_MAKE.search(body) or _CORRECTS.search(body))  # "actually, something spicy"
     if bare_wish and (data.get("compare") or data.get("other_restaurant") or _RELATIVE_SPICE.search(rest) or changes_spice):
+        data["asks_for_food"] = bool(_ANY_FOOD.search(body))
+        if changes_nth:  # "make the second one less spicy"
+            data["target_reference"] = changes_nth
         return "refine"
     # "make the dosa less spicy", "a cheaper dosa": compared with the dosa. "Add a cheaper dosa" is one more.
     better = (data.get("compare") in ("cheaper", "faster") or data.get("other_restaurant") or _RELATIVE_SPICE.search(rest)
@@ -981,6 +1072,11 @@ _NEXT_COMMAND = re.compile(
 _CLAUSE_END = re.compile(r"(?<=[?!;,])\s+|(?<=\.)\s+(?=[A-Za-z])|\n+")
 
 
+_KEEP_AND_REMOVE = re.compile(
+    r"\b(?:keep|leave) ((?:only |just )?(?:the|my|both) [a-z' ]+?),?\s+(?:(?:and|but|then|please) )*(?:remove|delete|drop|clear|cancel|take out|get rid of) "
+    r"(?:everything else|(?:all )?the (?:rest|others|other (?:items|dishes|ones)))\b", re.IGNORECASE)
+
+
 def split_commands(text: str) -> list[str]:
     """"Remove the dosa and add two idlis" is two commands, done one after the other. So is "two, but I can't have dairy".
 
@@ -988,9 +1084,12 @@ def split_commands(text: str) -> list[str]:
     """
     if "?" in text:
         return [text]
+    text = _KEEP_AND_REMOVE.sub(r"remove everything except \1", text)  # one command, not two
     parts = [part for part in (part.strip(" ,.;") for part in _NEXT_COMMAND.split(text)) if part]
     while parts and classify_answer(parts[0]) != "other":
         parts = parts[1:]
+    if len(parts) > 1:
+        parts = [part for part in parts if not _KEEPS_ONE.match(part)] or parts
     return parts or [text]
 
 
@@ -1014,7 +1113,13 @@ def extract_with_rules(text: str, dish_vocab: list[str], restaurant_names: Itera
     beside = _GOES_WITH.search(body)
     if beside:
         body, data["goes_with_cart"] = _blank(body, *beside.span()), True
-    name, same, food = _read_restaurant(raw, body, restaurant_names)
+    body = _REMOVE_WITH.sub(lambda m: "no".ljust(len(m.group())), body)
+    stays = None if question else _what_stays(body, dish_vocab)
+    if stays:
+        data["keep"], body = stays[0], _blank(body, *stays[1])
+    elif re.search(_REMOVES, body):
+        body = _AND_KEEP.sub(lambda m: " " * len(m.group()), body)
+    name, same, food = _read_restaurant(body if stays else raw, body, restaurant_names)  # "apart from the fried rice" is no place
     other = None if name or same else _OTHER_PLACE.search(food)
     if other:
         food = _blank(food, *other.span())
@@ -1048,6 +1153,9 @@ def extract_with_rules(text: str, dish_vocab: list[str], restaurant_names: Itera
     named = dishes or data.get("cuisine") or data.get("meal_type") or name or same
     if data.get("pick") and not named and not _ANY_FOOD.search(body):  # "which one is the cheapest?": of the list just shown
         data["target_reference"] = "it" if _IS_IT_THE.search(body) else "one"
+    better = _better_of_these(body, data) if question and not named and _WHICH_ONE.search(body) else None
+    if better:
+        data["pick"], data["target_reference"], data["compare"], data["spice"] = better, "one", None, None
     places = not (dishes or name or same or data.get("other_restaurant")) and bool(_PLACES.search(body))
     if re.search(r"\b(?:nearest|closest)\b", body) and (places or data.get("target_reference") or _WHICH_ONE.search(body)):
         data["pick"], data["target_reference"] = "nearest", None if places else "one"
@@ -1083,9 +1191,11 @@ def extract_with_rules(text: str, dish_vocab: list[str], restaurant_names: Itera
         listed = _NUMBERED.search(body) or _ORDINAL_ONE.search(body)
         if listed and not dishes:  # "how spicy is the second one?"
             word = next(g for g in listed.groups() if g)
-            data["option_index"] = _ORDINALS.get(word) or to_number(word)
+            data["option_index"] = ORDINALS.get(word) or to_number(word)
         data["unread"] = _not_the_dish(_unread(rest), data)
-        data["certain"] = topic != "general" and (kind != "browse" or topic == "places" or bool(data.get("pick")))
+        plain = _on_a_menu(data["dish_query"], dish_vocab) if data.get("dish_query") else data.get("cuisine") or data.get("meal_type")
+        plain = plain and not data["unread"] and _says_nothing_more(_without_limits(rest), _ASKING)  # "do you have dosas under 280?"
+        data["certain"] = topic != "general" and (kind != "browse" or topic == "places" or bool(data.get("pick") or plain))
         return _build(data)
 
     data["unread"] = _unread(rest)
@@ -1148,8 +1258,23 @@ food foods meal dish dishes something anything item items people persons person 
 """.split())  # noqa: SIM905 - like _STOP
 
 
-def _says_nothing_more(rest: str) -> bool:
-    return all(w in _ADDS_NOTHING or re.fullmatch(_NUM, w) for w in re.findall(r"[a-z0-9][a-z0-9']*", _without_wishes(rest)))
+_ASKING = set("""
+do does did you u we have has got get is are there what what's which can could any show see us serve sell offer available kind kinds
+sort sorts type types near nearby around here options choices menu
+""".split())  # noqa: SIM905 - like _STOP
+
+
+def _says_nothing_more(rest: str, also: Iterable[str] = ()) -> bool:
+    words = re.findall(r"[a-z0-9][a-z0-9']*", _without_wishes(rest))
+    return all(w in _ADDS_NOTHING or w in also or re.fullmatch(_NUM, w) for w in words)
+
+
+def _better_of_these(body: str, data: dict[str, Any]) -> str | None:
+    """"Which one is less spicy?" compares the dishes on the list. It does not ask for another dish."""
+    if re.search(r"\b(?:first|soonest|earliest)\b", body) and re.search(r"\b(?:arriv|com|get|reach|deliver)", body):
+        return "fastest"
+    return {"cheaper": "cheapest", "faster": "fastest", "less_spicy": "mildest", "more_spicy": "spiciest"}.get(
+        data.get("compare") or data.get("spice") or "")
 
 
 def _use_dishes(data: dict[str, Any], dishes: list[_Found], food: str) -> None:
@@ -1175,7 +1300,7 @@ def _without_limits(rest: str) -> str:
 
 def _without_wishes(rest: str) -> str:
     known = "|".join(pattern for pattern, _ in _CUISINE_WORDS + _MEAL_WORDS)
-    return re.sub(rf"\b(?:{known}|{'|'.join(QUALITIES)}|{'|'.join(_NUMBER_WORDS)}|{'|'.join(_ORDINALS)})\b", " ", rest)
+    return re.sub(rf"\b(?:{known}|{'|'.join(QUALITIES)}|{'|'.join(_NUMBER_WORDS)}|{'|'.join(ORDINALS)})\b", " ", rest)
 
 
 def _unread(rest: str) -> list[str]:

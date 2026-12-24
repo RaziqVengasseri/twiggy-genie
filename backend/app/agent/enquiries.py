@@ -180,9 +180,15 @@ class EnquirySteps(CartSteps):
 
     async def subjects(self, intent: Intent) -> list[dict[str, Any]]:
         """The dishes a question is about: named, "the second one", or what is being discussed. May say why there are none."""
-        if intent.option_index and self.state.last_options:
-            position = len(self.state.last_options) if intent.option_index == -1 else intent.option_index
-            return self.state.last_options[position - 1:position]
+        if intent.option_index:  # on the list, or else in the cart
+            shown = self.state.last_options
+            if not shown:
+                cart = await self.cart_in_progress()
+                shown = [line_as_option(line, cart) for line in cart["items"]] if cart else []
+            position = len(shown) if intent.option_index == -1 else intent.option_index
+            if shown and position > len(shown):
+                self.say(f"I only see {len(shown)}: {join_words([o['name'] for o in shown], 'and')}.")
+            return shown[position - 1:position]
         if not intent.dish_query:
             if intent.restaurant_name:
                 return []
@@ -449,12 +455,17 @@ class EnquirySteps(CartSteps):
             self.say("Okay, I haven't placed this order. Your cart is still there if you change your mind.")
             return  # they mean the order being prepared here, not one that was placed earlier
         order_id = self.state.last_order_id
-        if not order_id:
+        if not order_id or intent.every:
             latest = await self.call("track_order", {})
             if not latest.ok:
                 self.say("You don't have an order to cancel.")
                 return
             order_id = latest.data["order_id"]
+            if intent.every:  # "all my orders", "the first order": it can't be undone, so the wrong one must never go
+                self.cards.append({"type": "order", "order": latest.data})
+                self.say(f"I can cancel one order at a time. Your latest one is from {latest.data['restaurant_name']}: say \"cancel my "
+                         'last order" to cancel it. You find the others on the Orders page.')
+                return
         outcome = await self.call("cancel_order", {"order_id": order_id})
         if not outcome.ok:
             self.say(friendly_error(outcome, "I couldn't cancel the order"))

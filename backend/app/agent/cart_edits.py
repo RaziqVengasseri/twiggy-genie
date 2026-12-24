@@ -11,8 +11,9 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.agent import policy
-from app.agent.intent import Intent
+from app.agent.intent import Intent, ItemWish
 from app.agent.ordering import MAX_PER_DISH, OrderingSteps, _different_dishes, _meals_first, _one_dish
+from app.agent.parser import ORDINALS
 from app.agent.replies import (
     flatten,
     friendly_error,
@@ -31,6 +32,34 @@ PRONOUNS = {"it", "that", "this", "them", "those", "these", "one", "ones"}
 _WORTH_IT = 0.1  # "cheaper" should save at least a tenth, if any dish does
 _WANTED = {"cheaper": "cheaper", "faster": "faster", "different": "different", "less_spicy": "less spicy", "more_spicy": "spicier",
            "spicy": "spicy", "mild": "mild", "medium": "medium spicy"}
+
+
+def _with_lowest(value: Callable[[dict[str, Any]], int]) -> Callable[[list[dict[str, Any]]], list[dict[str, Any]]]:
+    return lambda lines: [line for line in lines if value(line) == min(map(value, lines))]
+
+
+# What the parser's descriptions mean in a real cart.
+_DESCRIBED: dict[str, Callable[[list[dict[str, Any]]], list[dict[str, Any]]]] = {
+    "cheapest dish": _with_lowest(lambda line: line["unit_price"]), "most expensive dish": _with_lowest(lambda line: -line["unit_price"]),
+    "mildest dish": _with_lowest(lambda line: line["spice_level"]), "spiciest dish": _with_lowest(lambda line: -line["spice_level"]),
+    "spicy dish": lambda lines: [line for line in lines if line["spice_level"] >= 3],
+    "mild dish": lambda lines: [line for line in lines if line["spice_level"] <= 1],
+    "non-veg dish": lambda lines: [line for line in lines if line["veg_type"] == "nonveg"],
+    "vegetarian dish": lambda lines: [line for line in lines if line["veg_type"] == "veg"],
+    "dessert": lambda lines: [line for line in lines if cuisine_of(base_name(line["name"])) == "Desserts"],
+    "both dishes": lambda lines: lines,
+}
+
+
+def _described_lines(lines: list[dict[str, Any]], words: str | None) -> list[dict[str, Any]] | None:
+    """The cart items that "second dish" or "spicy dish" describes. None if the words are a name, or just "it"."""
+    if words in _DESCRIBED:
+        return _DESCRIBED[words](lines) if lines else []
+    ordinal = ORDINALS.get((words or "").removesuffix(" dish"))
+    if ordinal is None:
+        return None
+    place = ordinal - 1 if ordinal > 0 else ordinal
+    return [lines[place]] if -len(lines) <= place < len(lines) else []
 
 
 def _is_named(reference: str | None) -> bool:
@@ -72,7 +101,8 @@ class CartSteps(OrderingSteps):
     def lines_matching(self, cart: dict[str, Any], reference: str | None) -> list[dict[str, Any]]:
         lines = cart["items"]
         if _is_named(reference):
-            return [ln for ln in lines if names_match(ln["name"], reference or "")]
+            exactly = [ln for ln in lines if ln["name"].lower() == reference]
+            return exactly or [ln for ln in lines if names_match(ln["name"], reference or "")]
         focus = self.state.focus or {}
         touched = [ln for ln in lines if focus.get("where") == "cart" and ln["dish_id"] == focus["dish_id"]]
         return touched or lines  # one line is clear; several without a focus are not
@@ -81,15 +111,40 @@ class CartSteps(OrderingSteps):
         matches = self.lines_matching(cart, intent.target_reference)
         if len(matches) == 1:
             return matches[0]
+        self.which_line(cart, matches, intent, verb)
+        return None
+
+    def which_line(self, cart: dict[str, Any], matches: list[dict[str, Any]], intent: Intent, verb: str) -> None:
+        """Several items fit, or none: ask or say so, and change nothing."""
         if matches:
             names = [ln["name"] for ln in matches]
             self.ask(f"Which one should I {verb}: {join_words(names, 'or')}?", Pending(kind="clarify", data={
                 "slot": "target", "choices": names, "intent": intent.model_dump(exclude_none=True)}))
-            return None
+            return
         self.say(f"There's no {intent.target_reference} in your cart, so I haven't changed anything. "
                  f"It has {items_text(cart['items'])}.")
         self.keep_waiting()
-        return None
+
+    async def name_the_described(self, intent: Intent) -> Intent | None:
+        """"The second one", "all the spicy dishes": from here on, the edit works with the real names of these items."""
+        if _described_lines([], intent.target_reference) is None:
+            return intent
+        cart = await self.read_cart()
+        if not cart or not cart.get("items"):
+            return intent  # the step itself says that the cart is empty
+        lines = _described_lines(cart["items"], intent.target_reference) or []
+        several = intent.every and (intent.target_reference != "both dishes" or len(lines) == 2)
+        if len(lines) != 1 and not (lines and several):
+            verb = {"remove_item": "remove", "swap_item": "swap"}.get(intent.intent, "change")
+            self.which_line(cart, lines, intent, verb)
+            return None
+
+        def called(line: dict[str, Any]) -> str:
+            dish = base_name(line["name"]).lower()  # "idli sambar" is enough, unless it could mean another line too
+            return dish if len(self.lines_matching(cart, dish)) == 1 else line["name"].lower()
+
+        first, *more = map(called, lines)
+        return intent.model_copy(update={"target_reference": first, "other_items": [ItemWish(dish=name) for name in more] or intent.other_items})
 
     # ------------------------------------------------------------------------- change_quantity
 
@@ -150,8 +205,8 @@ class CartSteps(OrderingSteps):
     # ------------------------------------------------------------------------- remove_item, clear_cart
 
     async def remove(self, intent: Intent) -> None:
-        if self.proposal(intent) and not (self.state.cart and self.lines_matching(self.state.cart, intent.target_reference)
-                                          and _is_named(intent.target_reference)):
+        named = _is_named(intent.target_reference) and self.state.cart and self.lines_matching(self.state.cart, intent.target_reference)
+        if self.proposal(intent) and not (named or intent.keep):
             self.settled = True
             self.say("Okay, I won't add it. Your cart is unchanged.")
             return
@@ -161,15 +216,17 @@ class CartSteps(OrderingSteps):
             self.say(f"Your cart is already empty.{hint}")
             self.keep_waiting()
             return
+        if intent.keep:
+            await self.remove_the_rest(cart, intent.keep)
+            return
         found, missing = [], []
         for reference in [intent.target_reference, *(item.dish for item in intent.other_items)]:
             matches = self.lines_matching(cart, reference)
-            if len(matches) > 1:
+            if len(matches) > 1 and not intent.every:
                 self.target_line(cart, intent.model_copy(update={"target_reference": reference}), "remove")
                 return
-            if matches and matches[0] not in found:
-                found.append(matches[0])
-            elif not matches:
+            found += [line for line in matches if line not in found]
+            if not matches:
                 missing.append(reference or "")
         if missing and found:
             self.say(f"There's no {join_words(missing, 'or')} in your cart.")
@@ -177,6 +234,24 @@ class CartSteps(OrderingSteps):
             self.target_line(cart, intent, "remove")  # says what the cart does have
             return
         await self.run_steps([{"remove": line["dish_id"], "name": line["name"]} for line in found])
+
+    async def remove_the_rest(self, cart: dict[str, Any], keep: list[str]) -> None:
+        """"Everything except the dosa": the dosa stays. If there is no dosa, everything stays."""
+        stays = []
+        for name in keep:
+            described = _described_lines(cart["items"], name)
+            stays += self.lines_matching(cart, name) if described is None else described
+        if len(stays) > 1 and keep == ["it"]:  # "remove everything else", and it is not clear else than what
+            self.ask(f"Which one should stay: {join_words([line['name'] for line in stays], 'or')}?")
+            return
+        kept = [line["dish_id"] for line in stays]
+        rest = [line for line in cart["items"] if line["dish_id"] not in kept]
+        if kept and rest:
+            await self.run_steps([{"remove": line["dish_id"], "name": line["name"]} for line in rest])
+            return
+        self.say(f"Your cart has nothing else: {items_text(cart['items'])}." if kept else
+                 f"There's no {join_words(keep, 'or')} in your cart, so I haven't changed anything. It has {items_text(cart['items'])}.")
+        self.keep_waiting()
 
     async def remove_step(self, step: dict[str, Any]) -> None:
         await self.edit({"action": "remove", "dish_id": step["remove"]}, f"Removed {step['name']}.")
@@ -320,11 +395,13 @@ class CartSteps(OrderingSteps):
             await self.improve(focus, intent, None, None, intent.quantity or 1, name=name)
         elif shown := [o for o in self.state.last_options if meant(o)]:
             await self.improve(_extremes(shown, intent), intent, None, None, intent.quantity or 1, name=name)
+        elif intent.asks_for_food:
+            await self.nothing_to_compare(intent)
         else:
             await self.not_understood(intent)
 
     async def nothing_to_compare(self, intent: Intent) -> None:
-        """"a cheaper dosa" without any dosa so far: then it means a cheap one."""
+        """"a cheaper dosa" without any dosa so far: then it means a cheap one. "Something not too spicy" is a wish too."""
         mood = {"cheaper": "cheap", "faster": "quick"}.get(intent.compare or "")
         wish = intent.model_copy(update={"intent": "browse" if intent.is_question else "order_food", "target_reference": None,
                                          "compare": None, "qualities": [*intent.qualities, *([mood] if mood else [])]})
