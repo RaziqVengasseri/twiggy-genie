@@ -80,10 +80,12 @@ def _own_name(name: str) -> str:
 
 
 class TwiggyServer(MCPServer):
-    """The library, with two differences for inputs.
+    """The library, with three differences for inputs.
 
     - It drops an input name it does not know. An order for "at most 100 rupees" would then go through without its limit.
       Here a tool that changes something refuses the call, and a tool that only reads answers and says what it did not use.
+    - Some models fill in every field, so an empty one counts as not given. But a tool that changes something needs a real
+      number or text where the field asks for one: MCP Inspector sends the quantity "two" as null, and that is not one portion.
     - It reports a wrong input in plain text. Here it is JSON, like every other error.
     """
 
@@ -98,20 +100,20 @@ class TwiggyServer(MCPServer):
         if tool is None:
             return await super().call_tool(name, arguments, context)
         inputs = tool.input_schema.get("properties", {})
+        reads_only = bool(tool.annotations and tool.annotations.read_only_hint)
         given: dict[str, Any] = {}
         unknown: list[str] = []
         for written, value in arguments.items():
             own = written if written in inputs else _own_name(written)
-            if value in (None, ""):
-                continue  # some models fill in every field: this one was left empty
-            if own not in inputs or own in given:
+            kinds = {kind.get("type") for kind in inputs[own].get("anyOf", [inputs[own]])} if own in inputs else set()
+            if value in (None, "") and (reads_only or not kinds or kinds & {"null", "boolean"}):
+                continue
+            if not kinds or own in given:
                 unknown.append(written)
                 continue
-            is_list = any(kind.get("type") == "array" for kind in inputs[own].get("anyOf", [inputs[own]]))
-            words = is_list and isinstance(value, str) and not value.lstrip().startswith("[")
+            words = "array" in kinds and isinstance(value, str) and not value.lstrip().startswith("[")
             given[own] = [word.strip() for word in value.split(",")] if words else value
         takes = f"{name} takes {', '.join(inputs) or 'no inputs'}."
-        reads_only = bool(tool.annotations and tool.annotations.read_only_hint)
         if unknown and not reads_only:
             log.info("tool_input_unknown tool=%s names=%s", name, [u[:40] for u in unknown])
             return _error("INVALID_ARGUMENT", f"Nothing was changed, because this input is unknown: {', '.join(unknown)}. {takes}",

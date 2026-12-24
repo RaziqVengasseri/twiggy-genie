@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
 
-from app.agent.mcp_client import TwiggyMCPClient
+from app.agent.mcp_client import ToolOutcome, TwiggyMCPClient, _to_outcome
 from app.db import in_session
 from app.main import create_app
 from app.mcp_server.server import REQUIRED_TOOLS
@@ -218,12 +218,24 @@ async def test_an_input_name_we_do_not_know_is_never_dropped_in_silence(app):
 async def test_inputs_that_were_left_empty_count_as_not_given(app):
     """Many models fill in every field, with null or an empty text for what they do not need."""
     async with connect(_eval_token(app), app) as client:
-        found = await client.call("search_restaurants", {"query": "dosa", "cuisine": "", "max_price": None, "sort_by": None, "limit": None,
-                                                         "exclude_allergens": "Milk, cashews"})
+        async def send(tool: str, args: dict) -> ToolOutcome:
+            """Exactly these values. Genie's own client leaves out the empty ones before it sends anything; others do not."""
+            return _to_outcome(tool, args, await client._client.call_tool(tool, args))  # noqa: SLF001
+
+        found = await send("search_restaurants", {"query": "dosa", "cuisine": "", "max_price": None, "sort_by": None, "limit": None,
+                                                  "exclude_allergens": "Milk, cashews"})
         assert found.ok and found.data["constraints"]["filters"] == {"query": "dosa"}
         assert found.data["constraints"]["excluded_allergens"] == ["dairy", "tree_nut"]
-        assert (await client.call("track_order", {"order_id": ""})).error_code == "ORDER_NOT_FOUND"
-        assert (await client.call("place_order", {"confirmation_id": ""})).error_code == "INVALID_ARGUMENT"
+        assert (await send("track_order", {"order_id": ""})).error_code == "ORDER_NOT_FOUND"
+        assert (await send("place_order", {"confirmation_id": None})).error_code == "INVALID_ARGUMENT"
+        assert (await send("place_order", {"confirmation_id": ""})).error_code == "CONFIRMATION_NOT_FOUND"
+        for quantity in (None, "", "two"):  # MCP Inspector sends "two" as null. That must not become one portion
+            refused = await send("add_to_cart", {"dish_id": "D0018", "quantity": quantity})
+            assert refused.error_code == "INVALID_ARGUMENT" and "quantity" in refused.error_message
+        assert (await send("view_cart", {})).data["item_count"] == 0
+        assert (await send("add_to_cart", {"dish_id": "D0018", "max_total": None, "replace_cart": None})).data["status"] == "applied"
+        assert not (await send("edit_cart", {"action": "set_quantity", "dish_id": "D0018", "quantity": None})).ok
+        assert (await send("view_cart", {})).data["item_count"] == 1  # no number is not zero
         for tool, args, code, hint in (("add_to_cart", {"dish_id": "Masala Dosa"}, "DISH_NOT_FOUND", "search_restaurants"),
                                        ("place_order", {"confirmation_id": "yes"}, "CONFIRMATION_NOT_FOUND", "preview_order")):
             refused = await client.call(tool, args)
