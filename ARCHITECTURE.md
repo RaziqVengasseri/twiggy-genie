@@ -42,15 +42,15 @@ flowchart TB
 | Component | Code | Responsibility |
 |---|---|---|
 | Configuration | `backend/app/config.py` | Every threshold and secret comes from environment variables |
-| Data model | `backend/app/models.py`, `alembic/` | 15 tables, constraints that protect money and orders |
+| Data model | `backend/app/models.py`, `alembic/` | 16 tables, constraints that protect money and orders |
 | Seeding | `backend/app/seed.py` | Validates and loads 120 restaurants and 3,000 dishes with original ids; cleans injected text |
 | Identity | `backend/app/auth/` | scrypt passwords; opaque tokens (session, personal, eval, agent) stored as SHA-256 hashes |
 | Commerce engine | `backend/app/commerce/` | Search and ETA, diet and allergen rules, cart, budget approvals, previews, placement, simulator |
 | MCP server | `backend/app/mcp_server/server.py` | 9 typed tools (8 required + `edit_cart`), structured errors, 401 without a valid token |
-| Genie agent | `backend/app/agent/` | Hybrid controller: LLM extracts intent, Python decides and calls MCP |
+| Genie agent | `backend/app/agent/` | Hybrid controller: the model fills in a form, Python decides and calls MCP. Remembers rules and wishes for as long as they apply |
 | REST API | `backend/app/api/` | Browser endpoints, the eval-token contract, chat (JSON and SSE), voice |
 | Frontend | `frontend/src/` | React 19 + Vite + Tailwind 4 |
-| Evals | `backend/evals/run_evals.py` | Runs the 40 intents end to end and grades them with rules |
+| Evals | `backend/evals/` | The 40 supplied intents end to end, 88 multi-turn conversations with six kinds of model, 12 design checks; graded with rules |
 
 ## 3. Ordering flow and the three approvals
 
@@ -89,35 +89,48 @@ sequenceDiagram
 | Purchase | `preview_order` | user, cart version, contents hash, total, address hash; 5-minute expiry; single use | `place_order` |
 | High value | first `place_order` when total > ₹2,000 | the preview id and the amount | second `place_order` |
 
-Genie adds one more check in code: it only calls `place_order` when the user's latest message is a plain
-yes, or a press of the Confirm button, answering the preview it showed. The model is not involved.
+Genie adds two more checks in code. It calls `place_order` only when the user's latest message is a clear yes, or the button
+of the preview on screen. And before any yes counts, the waiting action is compared with every rule known by now, also
+rules told only in this chat. The model is not involved in either.
 
 ## 4. Genie: the hybrid workflow controller
 
 ```mermaid
 flowchart TD
-    A[Message or button] --> B{Question pending?}
-    B -- plain yes/no --> C[Execute or drop that action: no LLM call]
-    B -- otherwise --> D[Rule parser + one LLM JSON extraction]
-    D --> E[Merge: hard constraints only get stricter]
-    E --> F{Something to act on?}
-    F -- no --> G[One clarifying question]
-    F -- yes --> H[MCP: search / get_menu]
-    H --> I{Exact, safe match?}
-    I -- no --> J[Explain why + numbered safe alternatives]
-    I -- yes --> K[MCP: add_to_cart]
-    K --> L{status}
-    L -- pending_approval --> M2[Ask budget approval]
-    L -- applied --> N[MCP: preview_order → ask to confirm]
+    A[Message or button] --> B{Is a question waiting?}
+    B -- "clear yes or no, read by code" --> R{Does a newer rule forbid it?}
+    R -- yes --> Q[Ask a different question]
+    R -- no --> C["Do or drop only that action: no model call"]
+    B -- "the missing detail" --> D[Fill it in and continue]
+    B -- "anything else" --> E[Split into facts and commands]
+    E --> F[Store the facts first: allergy, diet, limit]
+    F --> G["Rules read each command. Only if they are unsure: one model call"]
+    G --> H[Merge and check: rules only get stricter]
+    H --> I{Workflow table: one step, only the tools it needs}
+    I -- "question or browsing" --> J[Read-only tools. The waiting question stays]
+    I -- "cart change" --> K[Cart tools]
+    I -- "track or cancel" --> L[Order tools]
+    K --> M{Conflict or over budget?}
+    M -- yes --> N[Explain and ask ONE question]
+    M -- no --> O["preview_order: Shall I place it?"]
+    C -- "yes to a preview" --> P[place_order with the confirmation id]
 ```
 
-- **Model role:** language understanding only, as a JSON `Intent`. It never writes replies, never sees
-  restaurant descriptions, and never decides whether an action is allowed.
-- **Python role:** chooses filters, ranks candidates, decides whether to ask or act, handles every tool
-  error, and builds replies from tool results.
-- **Calls per turn:** one LLM call for an ordinary instruction, zero for confirmations, and at most one extra
-  bounded call to rank already-safe candidates for qualitative requests ("light lunch").
-- **Degradation:** without a key, or if the model fails, the rule parser alone handles the turn.
+- **Model role:** language understanding only, as a JSON `Intent`. It never picks tools, never writes replies, never sees
+  restaurant descriptions, ids or addresses, and never decides whether an action is allowed.
+- **Python role:** picks one row of `WORKFLOWS` (`agent/workflows.py`), chooses filters, decides whether to ask or act,
+  handles every tool error, and builds replies from tool results. `Turn.call` refuses a tool that is not in the row, so a
+  wrong guess by the model cannot turn a question into a cart change. `place_order` is in no row; only a clear yes unlocks it.
+- **Memory with an end date:** saved profile, this chat, this order, this question. Follow-ups such as "cheaper" and then
+  "less spicy" are stored as values, so earlier wishes still count (`agent/state.py`, `agent/policy.py`).
+- **Exact answers:** the search returns only a few dishes per restaurant, so filtering and sorting ("the cheapest dosa")
+  happen inside the search tool, which sees every dish.
+- **Calls per message:** zero for a yes, a no, a button, or a sentence the rules are sure about. Otherwise one, and at most
+  one more to rank dishes that are already safe ("light lunch").
+- **Degradation:** when the first model's quota is used up, a second one is asked once. Without a key, or if the model fails,
+  the rules handle the message alone.
+
+The full design, with alternatives and known limits, is in [docs/CONVERSATION_DESIGN.md](docs/CONVERSATION_DESIGN.md).
 
 ## 5. Data model
 
@@ -151,25 +164,34 @@ Integrity enforced by the database itself:
 
 | Risk | Protection |
 |---|---|
-| Two edits to the same cart | `carts.version` is SQLAlchemy's `version_id_col`; a stale writer gets CART_CONFLICT |
+| Two edits to the same cart (assistants often send tool calls together) | Every change first locks the user's cart row (`SELECT … FOR UPDATE`), so they run one after another. `carts.version` is checked as well, and previews are tied to it |
+| Two first requests of a new user | Carts and rate-limit counters are created with one statement, `INSERT … ON CONFLICT`, instead of "look, then insert" |
 | Two placements with one confirmation | Conditional `UPDATE ... SET used_at WHERE used_at IS NULL`, then `UNIQUE(confirmation_id)`; tested with 4 parallel threads on Postgres → exactly 1 order |
 | Retry after a timeout | A used confirmation returns the existing order (`already_placed`) |
 | Cancelling as preparation starts | The cancel `UPDATE` also checks `preparing_at > now` |
 | Holding locks across the network | The agent never keeps a DB transaction open while calling a tool |
+| Many users at once | A request borrows a database connection for one piece of work and gives it back before it waits for anything. 40 chats at the same moment all succeed; before this change, 12 were enough to freeze the server |
+| An answer that is faster than the database | Work is committed before the reply is sent, so a new token works immediately |
+| Two browser tabs in one chat | Facts about the person (an allergy) are combined when saving, never overwritten |
 
 ## 7. Security
 
-- **Credentials:** passwords use scrypt with a random salt. Tokens are 256-bit random values; only their
-  SHA-256 hashes are stored, and each can be revoked.
+- **Credentials:** passwords use scrypt with a random salt and the parameters OWASP recommends (N=2^14, r=8, p=5); an older
+  hash is replaced at the next login. Tokens are 256-bit random values; only their SHA-256 hashes are stored, and each can
+  be revoked.
 - **Browser session:** an httpOnly, SameSite=Lax cookie (`Secure` in production).
 - **MCP:** every request needs a bearer token (401 otherwise). The identity always comes from the verified
-  token, never from request data.
+  token, never from request data. The `Origin` header is checked as the MCP specification requires, so an unknown web page
+  cannot call `/mcp` from a visitor's browser (403).
 - **Untrusted inputs:** tool arguments are schema-validated. Prices, addresses and users come from the
   database, never from the model.
 - **Prompt injection:** restaurant descriptions are cleaned at seed time (8 injected descriptions found and
   neutralised) and marked untrusted. The structure makes injection harmless anyway: the address only ever
   comes from the profile, open status only from `is_open`, and a confirmation only from `preview_order`.
-- **Rate limits:** login, eval tokens, chat and voice are rate-limited, with counters stored in Postgres.
+- **Files of the web app:** when Python serves them, a requested name is looked up in a fixed list of files. It is never
+  joined to a folder path, so `/../.env` finds nothing.
+- **Rate limits:** login, eval tokens, chat and voice are rate-limited, with counters stored in Postgres. Failed logins count
+  too: the count is saved before the password is checked.
 
 ## 8. Decisions and trade-offs
 
@@ -177,20 +199,31 @@ Integrity enforced by the database itself:
 |---|---|---|---|
 | Shape | Modular monolith (FastAPI) | Microservices | One deploy and one place for invariants vs independent scaling |
 | Agent | Hybrid controller | Autonomous tool-calling loop | Predictable, 0–1 model calls per turn vs flexibility for novel plans |
+| Memory | Named fields with an end date | The whole chat in every prompt; a vector store | Exact limits and allergies, few tokens; only what we defined is remembered |
+| Restrictions told in chat | They only add up | Let the newest sentence win | A misunderstanding can hide a dish, never serve a forbidden one; undoing a mistake needs "start over" |
 | LLM | Groq gpt-oss-20b via OpenAI-compatible HTTP | Vendor SDK | Provider swap by configuration; we parse and validate JSON ourselves |
 | Rules | Python functions on every write | Prompt instructions | Deterministic and testable; cannot be talked out of |
 | MCP transport | Stateless Streamable HTTP, JSON responses | Stateful sessions / SSE streams | Any instance serves any request; no server push needed |
 | Genie → tools | Real MCP client over in-process ASGI (or HTTP) | Direct function calls | Same path as external clients; evals test what graders test |
+| Parallel cart changes | Lock the user's cart row | Version check only | The second call waits a few milliseconds instead of failing |
 | Order status | Derived from persisted timestamps | Background worker | Serverless-friendly and deterministic |
 | Search | SQL filters + word matching | Vector search | Exact constraints on a small structured catalogue; no embeddings cost |
 | Auth tokens | Opaque, hashed, one table | JWT | Instant revocation; one lookup path |
 | Voice | Push-to-talk → Whisper → editable text | Streaming speech-to-speech | Same safe text workflow; user corrects before anything happens |
-| Evals | Rules over API state and traces | LLM judge | Reproducible and free; cannot judge tone |
+| Evals | Rules over API state and traces, also with hostile models | LLM judge | Reproducible and free; cannot judge tone |
 
 ## 9. Deployment
 
 Vercel serves the built React app as static files and runs `api/index.py` (the FastAPI app) as one Python
-function; Neon provides Postgres. See `docs/DEPLOYMENT.md`. These parts still need live verification on Vercel:
+function; Neon provides Postgres. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+
+- **Same region.** One chat message runs about 28 small SQL statements. `vercel.json` pins the app to Singapore (`sin1`), and
+  the Neon project should be there too. With the default (Washington), every statement would cross half the world.
+- **Connections.** `DB_POOL=queue` reuses connections. Neon's pooled address may move statements between server
+  connections, so prepared statements are switched off.
+- **Framework preset.** `"framework": null` is set on purpose. Otherwise Vercel detects FastAPI and ignores `api/`.
+
+These parts still need live verification on Vercel:
 - ASGI lifespan support (`McpEndpoint` falls back to a per-request session manager);
 - SSE streaming through the Python runtime;
 - path rewrites to `/api/index`.

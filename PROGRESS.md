@@ -2,8 +2,9 @@
 
 This file is the recovery point. Read it first if a session is interrupted.
 
-Last updated: 2026-12-22. **All 10 phases are implemented and tested locally.** Remaining work needs the author:
-a Groq key, deployment, a git repository and review.
+Last updated: 2026-12-24. **Everything is built and tested locally**, including the reworked Genie agent
+(`docs/CONVERSATION_DESIGN.md`), the real Groq models and voice. What remains needs the author: the Neon sign-in, the push to
+GitHub, the deployment, one real MCP client, study, and the submission (27 December, 11:59 PM IST).
 
 ## Confirmed decisions (2026-12-22)
 
@@ -20,29 +21,31 @@ a Groq key, deployment, a git repository and review.
 | 1 Foundation | Done | config, logging, `.env.example`, `.gitignore`, venv |
 | 2 Database | Done | Alembic 0001; seed validates 120/3,000 (8 injected descriptions flagged); idempotent |
 | 3 Authentication | Done | `test_api.py` (register, login, logout, profile, tokens, eval contract, isolation) |
-| 4 Commerce engine | Done | `test_commerce.py` (19 tests) |
-| 5 MCP server | Done | `test_mcp.py` (7 tests, official client) plus a live uvicorn check over real HTTP |
-| 6 Genie agent | Done | `test_agent.py` (11 tests incl. LLM merge and failure fallback with a mock) |
+| 4 Commerce engine | Done | `test_commerce.py` |
+| 5 MCP server | Done | `test_mcp.py` (official client) plus a live uvicorn check over real HTTP |
+| 6 Genie agent | Done, reworked 24 Dec | `test_understanding.py`, `test_policy.py`, `test_llm.py`, `test_agent.py`, `test_conversations.py` |
 | 7 Frontend | Done | `npm run build` OK; manual browser run: login → order → confirm → track |
-| 8 Voice | Done (mocked) | `test_voice.py` (4 tests); live Whisper needs `GROQ_API_KEY` |
-| 9 Tests and evals | Done | 60 tests pass on Postgres (59 + 1 skipped on SQLite); eval 40/40, 0 violations (offline parser), 3 recorded runs |
+| 8 Voice | Done | `test_voice.py`; two spoken sentences with the real Whisper model gave the right limit and the right allergy |
+| 9 Tests and evals | Done | see the test results below |
 | 10 Documentation | Done | README, ARCHITECTURE (Mermaid), docs/API.md, docs/DEPLOYMENT.md, AI_USAGE.md, LEARNING_NOTES.md |
 
-## Test results (2026-12-22)
+## Test results (2026-12-24)
 
-- `pytest` (SQLite): **59 passed, 1 skipped** (the Postgres-only concurrency test).
-- `TEST_DATABASE_URL=...54329/twiggy_test pytest`: **60 passed**.
-- `python -m evals.run_evals --offline`: **40/40, 0 constraint violations**, 3.85 tool calls and about 100 ms per intent.
-  Run 1 was 35/40; see `backend/evals/results/HISTORY.md`.
+- `pytest`: SQLite **569 passed, 6 skipped** (they need Postgres); Postgres **575 passed**.
+- `python -m evals.run_evals --offline`: **40/40, 0 violations**, 3.83 tool calls, 156 ms per request.
+- `python -m evals.run_evals --output live` (real `gpt-oss-20b`): **40/40, 0 violations**, 9 model calls, $0.0015.
+- `python -m evals.run_conversations`: **88/88** in the three normal situations, **0 unsafe turns** in all six.
+- `… --modes live` with the real models: `gpt-oss-120b` **86/88** (one of the two misses is fixed since), `gpt-oss-20b`
+  75/78 with earlier code; **0 unsafe turns** in both. The misses are in `backend/evals/results/HISTORY.md`.
+- `python -m evals.check_ai_design`: **12/12**. 40 chats at the same moment: all answered in 4.6 s.
 
-## Needs live verification (no credentials here)
+## Needs live verification
 
-- Groq LLM intent extraction and Whisper transcription with a real `GROQ_API_KEY`. Code paths are tested with
-  `httpx.MockTransport`.
-- A live-model eval run (`python -m evals.run_evals` with the key set) for real token, latency and cost numbers.
 - Vercel deployment: lifespan support, SSE streaming and rewrites (see docs/DEPLOYMENT.md, items marked ⚠).
-- Claude Desktop and Cursor connection with a personal token. The official MCP client over HTTP works; MCP Inspector
-  was not opened.
+- Claude Desktop, Cursor or MCP Inspector with a personal token. The official MCP client over HTTP works; none of the three
+  apps was opened yet.
+- `gpt-oss-20b` on all 88 conversations with the final code, and `run_evals --model-reads-all` for all 40 requests. Each needs a
+  day with a fresh quota (100 calls).
 
 ## Known issues and assumptions
 
@@ -50,7 +53,7 @@ a Groq key, deployment, a git repository and review.
 - `is_open` alone decides availability; `open_hours` is informational.
 - DNS-rebinding host checks are off unless `MCP_ALLOWED_HOSTS` is set; bearer tokens protect every call.
 - G2 preference memory, G3 pushed tracking, Hinglish, group orders and weather were deferred by decision.
-- No git repository was configured, so **no commits were made**.
+- Git: branch `main`, remote `origin` is set. **Nothing is pushed yet.**
 
 ## Local environment on this machine
 
@@ -62,9 +65,11 @@ a Groq key, deployment, a git repository and review.
 
 ## Exact next steps for the author
 
-1. Read `LEARNING_NOTES.md` (reading order in A2), then the code it points to.
-2. `git init` in `twiggy-genie/`, commit, create the public GitHub repository and push. Commit daily so the
-   history spans the days.
-3. Add `GROQ_API_KEY` to `backend/.env`, run `python -m evals.run_evals --output live-1`, and update README numbers.
-4. Deploy (docs/DEPLOYMENT.md), verify the ⚠ items, and put the live URL in the README.
+1. Connect Neon, then create the tables and load the data (docs/DEPLOYMENT.md, step 1).
+2. Push to the public GitHub repository, and commit on every remaining day.
+3. Deploy (docs/DEPLOYMENT.md, step 2). Type `DATABASE_URL` and a new `GROQ_API_KEY` into Vercel yourself; do not reuse the key
+   from development.
+4. Verify the ⚠ items, run `python -m evals.run_conversations --base-url https://<app> --no-save`, and put the live URL in the
+   README.
 5. Try MCP Inspector, Cursor or Claude Desktop with a personal token from the Connect page.
+6. Read `LEARNING_NOTES.md` (reading order in A2), then the code it points to. Practise with C10.

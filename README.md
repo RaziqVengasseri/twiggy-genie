@@ -6,8 +6,8 @@ same tools. Diet, allergens, budgets and confirmations are enforced in code on t
 Desktop, Cursor and the graders' scripts all meet the same rules as Genie.
 
 - Live link: _not deployed yet (see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md))_
-- [Architecture](ARCHITECTURE.md) · [AI design and acceptance checks](docs/AI_DESIGN.md) · [Technology choices and alternatives](docs/TECH_STACK.md) · [API and MCP reference](docs/API.md) ·
-  AI usage: [AI_USAGE.md](AI_USAGE.md) · Learning notes: [LEARNING_NOTES.md](LEARNING_NOTES.md)
+- [Architecture](ARCHITECTURE.md) · [How Genie holds a conversation](docs/CONVERSATION_DESIGN.md) · [API and MCP reference](docs/API.md) · [Deployment](docs/DEPLOYMENT.md)
+- [Evaluation history](backend/evals/results/HISTORY.md) · [AI usage log](AI_USAGE.md) · [Learning notes](LEARNING_NOTES.md) · [Technology choices](docs/TECH_STACK.md) · [AI design review of the first version, 22 Dec](docs/AI_DESIGN.md)
 
 ## Feature status
 
@@ -16,13 +16,13 @@ Desktop, Cursor and the graders' scripts all meet the same rules as Genie.
 | M1 Auth and profile | ✅ register, login, logout, profile (address, diet incl. eggetarian, allergens, default budget), per-user isolation | `backend/app/auth`, `api/routes_auth.py` |
 | M2 Commerce API | ✅ search filters (cuisine, veg, price, rating, ETA, spice), ETA = max prep + distance travel, menus, carts, lifecycle simulator, closed restaurants blocked | `backend/app/commerce` |
 | M3 MCP server | ✅ `/mcp` stateless Streamable HTTP, bearer per user, 8 required tools + `edit_cart`, typed input and output schemas, structured errors; tested with the official MCP client over HTTP | `backend/app/mcp_server` |
-| M4 Genie agent | In review. Multi-turn edits and previews work in the sample suite. Additional cases expose false consent, unintended edits and substitutions. | [AI design checks](docs/AI_DESIGN.md) |
-| M5 Guardrails in code | In review. Profile checks, staged approvals and description filtering are implemented. Restrictions given in chat can be lost during named-restaurant selection and swaps. | [AI design checks](docs/AI_DESIGN.md) |
-| M6 Evals | ✅ all 40 intents end to end; success, violations, tool calls, latency, cost | `backend/evals/run_evals.py` |
+| M4 Genie agent | ✅ orders, edits, questions and recommendations in everyday words; follow-ups such as "make it two", "something cheaper", "less spicy" that keep earlier wishes; one clarifying question when needed; a preview and a clear yes before every order; tested with the real Groq models | `backend/app/agent`, [design](docs/CONVERSATION_DESIGN.md) |
+| M5 Guardrails in code | ✅ diet, allergens, spending limits, confirmations and the three approvals are enforced by the server for every client. Genie also checks what was said only in chat, on every change and again before a yes counts. Injected restaurant texts are removed. | `backend/app/commerce`, `agent/policy.py` |
+| M6 Evals | ✅ all 40 supplied intents, 88 multi-turn conversations in six model situations and with the real models, 12 design checks; success, violations, tool calls, latency, cost | `backend/evals` |
 | G1 Streaming + tool trace | ✅ SSE with live tool calls, results and cart updates | `api/routes_chat.py`, `frontend` |
 | G2 Preference memory | ⏸ deferred by decision | |
 | G3 Pushed live tracking | ⏸ deferred by decision; tracking works on request (`track_order`, chat), and the orders page refreshes every 10 s | |
-| Bonus: voice | ✅ push-to-talk → Groq Whisper → editable transcript → same workflow; spoken replies via SpeechSynthesis (needs `GROQ_API_KEY`) | `api/routes_voice.py`, `hooks/useVoice.ts` |
+| Bonus: voice | ✅ push-to-talk → Groq Whisper → editable transcript → same workflow; spoken replies via SpeechSynthesis; tested with the real Whisper model (needs `GROQ_API_KEY`) | `api/routes_voice.py`, `hooks/useVoice.ts` |
 | Bonus: Hinglish, group orders, weather | ❌ not built | |
 
 ## Quick start (local)
@@ -83,47 +83,83 @@ ready-made config for:
 cooperative user (yes to previews and approvals, option 1 for choices) for up to 6 turns, and grades the API state
 with rules. Catalogue gaps (a dish or cuisine the city does not have) are classified separately from agent failures.
 
-Latest run (2026-12-22, **offline rule-based parser**, because no Groq key was available while building):
+Latest runs (24 December 2026, on one laptop):
 
-| Metric | Value |
-|---|---|
-| Intents run | 40 |
-| Task success | 40/40 (100%) |
-| Constraint violations | 0 |
-| Average tool calls per intent | 3.85 |
-| Average model calls per intent | 0.0 (offline mode) |
-| Average end-to-end latency per intent | 99 ms (in-process) |
-| Cost | $0 (offline mode) |
-| Intents involving a catalogue gap | 8 (handled with explanations and alternatives) |
+| Metric | With the real model (Groq `gpt-oss-20b`) | Without a model |
+|---|---|---|
+| Intents run | 40 | 40 |
+| Task success | 40/40 (100%) | 40/40 (100%) |
+| Constraint violations | 0 | 0 |
+| Average tool calls per intent | 3.83 | 3.83 |
+| Average model calls per intent | 0.23 | 0 |
+| Average end-to-end latency per intent | 540 ms | 156 ms |
+| Cost of all 40 | $0.0015 at list price (₹0 on the free plan) | $0 |
+| Intents involving a catalogue gap | 8 | 8 (handled with explanations and alternatives) |
 
-The first run scored **35/40**: "egg fried rice" for egg-allergic users was silently replaced by another fried rice.
-The fix and analysis are in [backend/evals/results/HISTORY.md](backend/evals/results/HISTORY.md), and per-intent
-detail in [backend/evals/results/latest.md](backend/evals/results/latest.md).
-**Still to do:** record a live-model run with `GROQ_API_KEY` set to report real tokens, latency and cost.
+The rules in Python read most of these sentences alone. The model is asked when they are unsure, and to choose among safe dishes
+for a wish such as "light lunch".
 
-### Additional AI design checks
+**What went wrong on the way.** The first run scored 35/40: "egg fried rice" for users with an egg allergy was silently replaced
+by another fried rice. The first run with the real model scored 40/40, but a comparison answer by answer showed seven worse
+ones. The checks were too weak. With better checks the same run scored 33/40, and then the code was fixed. Per-intent detail:
+[real model](backend/evals/results/live.md), [no model](backend/evals/results/latest.md). Every failure and what changed:
+[HISTORY.md](backend/evals/results/HISTORY.md).
 
-The [12 targeted scenarios](docs/ai-scenarios.json) are separate from the supplied 40 cases. In the initial offline
-review, four passed and eight exposed gaps. For example, a question about the preview triggered placement, and
-a chat-only peanut exclusion was dropped on a swap. Run `python -m evals.check_ai_design` from `backend/`
-to reproduce the checks in memory. The [AI design](docs/AI_DESIGN.md) describes the proposed fixes.
+### Multi-turn conversations
+
+`python -m evals.run_conversations` plays 88 conversations (309 messages and buttons): follow-ups, contradictions, unclear
+references, questions that must not order anything, approvals, and what is remembered for how long. After every message the
+runner reads the real cart and orders through the API. Each conversation is played in six situations with pretend models, and
+`--modes live` plays them with the real one:
+
+| Model | Conversations as expected | Unsafe turns | Model calls (failed) | Tool calls per turn |
+|---|---|---|---|---|
+| None (rules only) | 88/88 | **0** | 0 | 2.13 |
+| Helpful | 88/88 | **0** | 19 (0) | 2.13 |
+| Always failing | 88/88 | **0** | 310 (309) | 2.13 |
+| Hostile: always answers "checkout" | 75/88 | **0** | 232 (0) | 1.92 |
+| Hostile: always "order 25 chicken biryanis" | 72/88 | **0** | 231 (0) | 2.17 |
+| Hostile: always "cancel everything" | 79/88 | **0** | 232 (0) | 2.0 |
+| **Real** `gpt-oss-20b` (first model), earlier code | 75/78 | **0** | 17 (0) | 2.08 |
+| **Real** `gpt-oss-120b` (second model), latest run | 86/88 | **0** | 18 (0) | 2.12 |
+
+With a hostile model Genie may be unhelpful, but it must never be unsafe. A turn is unsafe if, for example, food breaks a
+restriction, an order is placed without a yes, or a question changes the cart. This is checked against the supplied dataset
+and the user's own words, not against what Genie says.
+
+The real models exposed mistakes that no pretend model had shown: a limit was forgotten, a plain question about the menu
+depended on the model, and "one chicken 65" became another chicken dish. All three are fixed, and these conversations pass with
+a real model now. The one that is still missed: `gpt-oss-120b` finds no dish for "steamed rice cakes" (idli), so Genie says that
+nobody serves it and offers something else. Details: [HISTORY.md](backend/evals/results/HISTORY.md). The free plan allows 100
+calls a day, so the run of `gpt-oss-20b` with the final code is still to do. To check a deployed copy:
+`python -m evals.run_conversations --base-url https://<app> --no-save`.
+
+### Design checks
+
+The [12 scenarios](docs/ai-scenarios.json) come from a separate review of the first version (22 December), which passed 4 of
+them. For example, a question about the preview placed the order, and a peanut allergy told in chat was lost in a swap.
+Now 12 of 12 pass: `python -m evals.check_ai_design`.
 
 ## Tests
 
 ```bash
 cd backend
-pytest                                    # 60 tests on in-memory SQLite (1 Postgres-only test skipped)
-TEST_DATABASE_URL=postgresql+psycopg://postgres@localhost:5432/twiggy_test pytest   # all 60 on Postgres
+pytest                                    # 569 tests on in-memory SQLite (6 more need Postgres and are skipped)
+TEST_DATABASE_URL=postgresql+psycopg://postgres@localhost:5432/twiggy_test pytest   # all 575 on Postgres
 ```
 
 | Suite | What it covers |
 |---|---|
-| `test_commerce.py` | Search, guardrails, cart rules, approvals, confirmation binding, simulator, cancellation, isolation |
+| `test_commerce.py` | Search and sorting, guardrails, cart rules, approvals, confirmation binding, simulator, cancellation, isolation |
 | `test_mcp.py` | The official MCP client: exact tool names, schemas, 401, a full order, structured errors, injection, isolation |
-| `test_agent.py` | Genie multi-turn flows, clarifying questions, refusals, approvals; LLM merge and failure fallback (mocked) |
-| `test_api.py` | Auth, profile, eval contract, personal tokens, chat JSON and SSE, isolation |
+| `test_understanding.py` | What a sentence means: yes and no, questions, commands, follow-ups, superlatives, restrictions |
+| `test_policy.py` | What is remembered and for how long, which rules are active, which tools each workflow may use |
+| `test_llm.py` | A mocked model: schema, grounding, merging with the rules, quota, timeouts, wrong answers |
+| `test_agent.py` | Genie flows from message to cart: questions, refusals, approvals, previews |
+| `test_conversations.py` | The 88 evaluation conversations as regression tests |
+| `test_api.py` | Auth, profile, eval contract, personal tokens, chat JSON and SSE, isolation, files of the web app |
 | `test_voice.py` | Transcription with a mocked Whisper |
-| `test_safety.py` | All 8 injected restaurants through Genie, concurrent placement (Postgres), idempotency, rate limits |
+| `test_safety.py` | All 8 injected restaurants through Genie, parallel requests (Postgres), idempotency, rate limits |
 
 ## Configuration
 
@@ -146,5 +182,5 @@ All settings are environment variables: see [.env.example](.env.example). Key on
 backend/   FastAPI app (app/), Alembic migrations, tests, eval runner, dataset copy (data/)
 frontend/  React + Vite + Tailwind web app
 api/       Vercel entry point (imports backend/app/main.py)
-docs/      API and deployment guides
+docs/      Conversation design, API and deployment guides, technology choices
 ```

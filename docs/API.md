@@ -33,20 +33,28 @@ The user's location is the city centre (the mean position of that city's restaur
 - Endpoint: `POST /mcp`, Streamable HTTP, stateless, JSON responses.
 - Auth: `Authorization: Bearer <token>`. Personal, eval and agent tokens are accepted. Requests without a valid
   token get **401** with `WWW-Authenticate: Bearer`.
+- If the database does not answer while the token is checked: **503** `TRY_AGAIN`. The same request may simply be sent again.
+- Browsers: a request whose `Origin` is not this app, `CORS_ORIGINS`, `MCP_ALLOWED_ORIGINS` or a page on your own computer
+  gets **403** `ORIGIN_NOT_ALLOWED`. Assistants and scripts send no `Origin` and are not affected.
 - Every tool acts as the token's user, in that user's city, with their diet, allergens, limits and budget
   enforced by the server.
 
 | Tool | Inputs | Output (structuredContent) |
 |---|---|---|
-| `search_restaurants` | `query?`, `cuisine?`, `veg_only?`, `max_price?`, `min_rating?`, `max_eta_minutes?`, `min_spice?`, `max_spice?`, `exclude_allergens?`, `include_closed?`, `limit?`, `match_all_words?` | `results[]` (restaurant + matching dishes with `eta_minutes`), `constraints`, `excluded` counts, `note` |
+| `search_restaurants` | `query?`, `cuisine?`, `veg_only?`, `jain_only?`, `nonveg_only?`, `max_price?`, `min_rating?`, `max_eta_minutes?`, `min_spice?`, `max_spice?`, `exclude_allergens?`, `include_closed?`, `limit?` (1–20, default 8), `match_all_words?`, `sort_by?` (`best` / `price` / `eta` / `mildest` / `spiciest`) | `results[]` (restaurant + up to 5 matching dishes with `eta_minutes`), `constraints`, `excluded` counts, `note` |
 | `get_menu` | `restaurant_id` | `restaurant`, `orderable`, `not_orderable_reason`, `dishes[]` with `allowed_for_user` and `blocked_reasons` |
 | `add_to_cart` | `dish_id`, `quantity=1`, `max_total?`, `replace_cart=false`, `budget_approval_id?` | `status` (`applied` / `pending_approval`), `message`, `cart`, `approval?` |
-| `edit_cart` | `action` (`set_quantity` / `remove` / `clear` / `replace`), `dish_id?`, `quantity?`, `new_dish_id?`, `replace_cart?`, `max_total?`, `budget_approval_id?` | same as `add_to_cart` |
-| `view_cart` | none | `items[]`, `total`, `eta_minutes`, `budget`, `pending_approval?` |
+| `edit_cart` | `action` (`set_quantity` / `remove` / `clear` / `replace`), `dish_id?`, `quantity?`, `new_dish_id?`, `replace_cart?`, `max_total?`, `remove_limit=false`, `budget_approval_id?` | same as `add_to_cart` |
+| `view_cart` | none | `items[]` (with `jain_friendly`, allergens and spice level), `total`, `eta_minutes`, `budget`, `pending_approval?` |
 | `preview_order` | none | `confirmation_id`, `expires_at`, `items`, `total`, `eta_minutes`, `delivery_address`, `high_value`, `requires_second_confirmation`, `instructions` |
 | `place_order` | `confirmation_id`, `high_value_approval_id?` | `status` (`placed` / `already_placed` / `needs_high_value_confirmation`), `order?`, `approval?` |
 | `track_order` | `order_id?` (latest if omitted) | `status`, `timeline[]`, `minutes_remaining`, `cancellable`, items, total |
 | `cancel_order` | `order_id` | the cancelled order |
+
+Only a few dishes per restaurant are returned, so use `sort_by` for questions such as "the cheapest dosa" or "the fastest
+lunch". Sorting looks at every dish before the list is shortened.
+
+Several tool calls at the same moment are safe: changes to one cart run one after another.
 
 Error codes (in `content[0].text` as JSON, with `isError: true`):
 
@@ -82,10 +90,40 @@ eval token).
 | `POST /api/approvals/{id}/decline` | Decline a pending budget approval |
 | `GET /api/orders`, `GET /api/orders/{id}`, `POST /api/orders/{id}/cancel` | Orders page |
 | `GET /api/restaurants/search`, `GET /api/restaurants/{id}/menu` | Browsing |
-| `POST /api/chat` | One Genie turn and its JSON result (`reply`, `cards`, `trace`, `usage`, `pending`) |
+| `POST /api/chat` | One Genie turn and its JSON result (see below) |
 | `POST /api/chat/stream` | The same turn as SSE: `status`, `tool_call`, `tool_result`, `cart`, `cart_cleared`, `delta`, `message`, `done`, `error` |
 | `GET /api/conversations`, `GET /api/conversations/{id}` | Chat history |
 | `POST /api/voice/transcribe` | Multipart audio → `{text}` (Groq Whisper; 503 without a key) |
-| `GET /api/health`, `GET /api/meta` | Health and reference data |
+| `GET /api/health` | Is the app running, and is a model configured? Does not use the database, so it is right for a monitor |
+| `GET /api/health/database` | Is the catalogue loaded? `{"status":"ok","restaurants":120,"dishes":3000}`. For a check after deploying |
+| `GET /api/meta` | Cities, diets, allergens and the MCP address |
+
+Limits per minute and client: login and sign-up 20, evaluator tokens 300, chat 120, voice 10. Above that the answer is **429**
+`RATE_LIMITED`. All are settings (`RATE_LIMIT_…`). Signing up with a known email gives **409** `EMAIL_TAKEN`.
+
+### Chat
+
+```json
+{"message": "make it two", "conversation_id": "…", "action": null, "pending_id": null}
+```
+
+| Input | Meaning |
+|---|---|
+| `message` | What the user typed (up to 2,000 characters) |
+| `conversation_id` | From the first answer. Leave it out to start a new chat |
+| `action` | `"confirm"` or `"decline"` when a button was pressed. Handled in code, without a model |
+| `pending_id` | The question that button belongs to. A button from an older question is refused |
+
+| Output | Meaning |
+|---|---|
+| `conversation_id` | Send it with the next message |
+| `reply`, `cards` | The text, and the dishes, preview or order to show |
+| `pending`, `pending_id` | The kind and id of the question that waits for an answer, if any |
+| `quick_replies` | Short answers for buttons, when a question has no card of its own |
+| `intent` | How the message was understood, for example `{"intent": "order_food", "dish_query": "masala dosa", "source": "rules"}` |
+| `context` | What Genie keeps in mind: `saved`, `chat`, `order`, `wishes`, the restaurant and recent answers |
+| `trace`, `usage` | Tool calls of this turn; model calls, tokens and cost |
+
+Confirmation and approval ids are never in the answer. They stay on the server.
 
 Interactive OpenAPI docs: `/docs`.
