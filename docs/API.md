@@ -120,6 +120,7 @@ eval token).
 | `POST /api/chat` | One Genie turn and its JSON result (see below) |
 | `POST /api/chat/stream` | The same turn as SSE: `status`, `tool_call`, `tool_result`, `cart`, `cart_cleared`, `delta`, `message`, `done`, `error` |
 | `GET /api/conversations`, `GET /api/conversations/{id}` | Chat history |
+| `GET /api/suggestions` | Up to 5 sentences for the start page. Each one was checked first: it has an answer in this person's city, with their diet and allergies |
 | `POST /api/voice/transcribe` | Multipart audio → `{text}` (Groq Whisper; 503 without a key) |
 | `GET /api/health` | Is the app running, and is a model configured? Does not use the database, so it is right for a monitor |
 | `GET /api/health/database` | Is the catalogue loaded? `{"status":"ok","restaurants":120,"dishes":3000}`. For a check after deploying |

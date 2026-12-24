@@ -5,6 +5,7 @@
                           done (usage, the waiting question, remembered context), error.
 - POST /api/chat        : same turn, one JSON response (used by the eval runner and simple clients).
 - GET  /api/conversations[/{id}] : history.
+- GET  /api/suggestions : sentences for the start page that have an answer for this user.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from sqlalchemy import select
 from app.agent.controller import GenieAgent
 from app.agent.policy import context_view
 from app.agent.state import read_state
+from app.agent.suggestions import suggestions
 from app.api.deps import require_auth
 from app.api.schemas import ChatIn
 from app.auth.service import AuthContext
@@ -87,6 +89,12 @@ async def chat_stream(body: ChatIn, request: Request, ctx: AuthContext = Depends
         stream(), media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no", "Connection": "keep-alive"},
     )
+
+
+@router.get("/api/suggestions")
+def start_page_suggestions(ctx: AuthContext = Depends(require_auth)) -> list[str]:
+    with session_scope() as db:
+        return suggestions(db, load_user_context(db, ctx.user_id))
 
 
 @router.get("/api/conversations")

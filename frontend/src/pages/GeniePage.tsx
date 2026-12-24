@@ -8,13 +8,17 @@ import CartPanel from "../components/CartPanel";
 import ContextBar from "../components/ContextBar";
 import { useRecorder, useSpeech } from "../hooks/useVoice";
 
-const SUGGESTIONS = [
-  "Something spicy under ₹300 that arrives in 30 minutes",
-  "Chicken biryani for two",
-  "A light lunch, nothing too spicy",
-  "A dessert under ₹150",
-  "Track my order",
-];
+const SAFE_SUGGESTIONS = ["Which restaurants are open?", "What can you do?"];
+const DIET_WORDS: Record<string, string> = { veg: "vegetarian", jain: "Jain", eggetarian: "vegetarian or egg" };
+const ALLERGEN_WORDS: Record<string, string> = { peanut: "peanuts", tree_nut: "tree nuts", egg: "eggs" };
+
+// What Genie keeps to for this user. A non-vegetarian without allergies sees every dish.
+function rulesInWords(profile: User["profile"]) {
+  const diet = profile && DIET_WORDS[profile.diet];
+  const avoid = (profile?.allergens ?? []).map((a) => ALLERGEN_WORDS[a] ?? a);
+  const without = avoid.length ? ` without ${avoid.join(", ").replace(/, ([^,]+)$/, " or $1")}` : "";
+  return diet || without ? `I only suggest ${diet ? `${diet} ` : ""}dishes${without}, and I always ask before ordering.` : "I always ask before ordering.";
+}
 
 let idCounter = 0;
 const newId = () => `m${Date.now()}_${idCounter++}`;
@@ -45,6 +49,7 @@ export default function GeniePage({ user, meta }: { user: User; meta: Meta | nul
   const [conversations, setConversations] = useState<{ id: string; title: string }[]>([]);
   const [cart, setCart] = useState<Cart | null>(null);
   const [context, setContext] = useState<ChatContext | null>(null);
+  const [suggestions, setSuggestions] = useState<string[]>([]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [cartOpen, setCartOpen] = useState(false);
@@ -58,6 +63,11 @@ export default function GeniePage({ user, meta }: { user: User; meta: Meta | nul
     api.cart().then(setCart).catch(() => undefined);
     refreshConversations();
   }, []);
+
+  // The server checks each sentence first, so a vegetarian is not offered "Chicken biryani for two".
+  useEffect(() => {
+    api.suggestions().then(setSuggestions).catch(() => setSuggestions(SAFE_SUGGESTIONS));
+  }, [user]);
 
   useEffect(() => {
     scroller.current?.scrollTo({ top: scroller.current.scrollHeight, behavior: "smooth" });
@@ -197,11 +207,10 @@ export default function GeniePage({ user, meta }: { user: User; meta: Meta | nul
               <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-brand-100 text-3xl">🧞</div>
               <h1 className="text-2xl font-semibold">Hi {user.display_name || "there"}, what are you craving?</h1>
               <p className="mt-2 text-sm text-stone-500">
-                Ordering in {user.profile?.city}. I only suggest {user.profile?.diet} dishes
-                {user.profile?.allergens.length ? ` without ${user.profile.allergens.join(", ")}` : ""}, and I always ask before ordering.
+                Ordering in {user.profile?.city}. {rulesInWords(user.profile)}
               </p>
               <div className="mt-6 flex flex-wrap justify-center gap-2">
-                {SUGGESTIONS.map((s) => (
+                {suggestions.map((s) => (
                   <button key={s} onClick={() => send(s)} className="rounded-full border border-stone-300 bg-white px-3 py-1.5 text-sm text-stone-700 hover:border-brand-300 hover:bg-brand-50">
                     {s}
                   </button>

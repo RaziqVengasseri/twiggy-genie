@@ -59,6 +59,7 @@ export const api = {
     request<PersonalToken>("/api/tokens", { method: "POST", body: JSON.stringify({ label }) }),
   revokeToken: (id: string) => request<void>(`/api/tokens/${id}`, { method: "DELETE" }),
 
+  suggestions: () => request<string[]>("/api/suggestions"),
   conversations: () => request<{ id: string; title: string; updated_at: string }[]>("/api/conversations"),
   conversation: (id: string) =>
     request<{
