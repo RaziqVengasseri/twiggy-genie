@@ -64,6 +64,7 @@ _LIKES = re.compile(  # a taste, not an order: "I like dosas", "I'm vegetarian a
 _MAKE_IT = re.compile(r"(?:please |just |also )*make (?:it|that|them|those)\b", re.IGNORECASE)
 _ORDER_IT = re.compile(r"\W*(?:(?:ok|okay|then|so|just|please|i'll|let's|lets|now|great|good)[\s,]+)*(?:order|buy|book) (?:it|that|this)(?:[\s,]+(?:please|then|now|too))*\W*$", re.IGNORECASE)
 _THAT_ONE = re.compile(r"\b(?:it|that|this|one)\b", re.IGNORECASE)
+_ABOUT_A_DISH = ("ask_price", "ask_info")
 _HYPOTHETICAL = re.compile(r"(?:what )?(?:if|suppose|assuming|when|unless)\b", re.IGNORECASE)
 
 
@@ -335,16 +336,26 @@ class Conversationalist(TalkSteps):
 
         In a message with a question, only such facts are taken out. The rest stays one question and changes nothing.
         """
-        reads = [(part, self.read_by_rules(part)) for part in (split_clauses(text) if "?" in text else split_commands(text))]
-        orders = "?" not in text and any(not (read.is_fact or read.only_rules) for _, read in reads)
+        asks = "?" in text
+        reads = [(part, self.read_by_rules(part)) for part in (split_clauses(text) if asks else split_commands(text))]
+        if not asks and len(reads) == 1 and reads[0][1].intent in _ABOUT_A_DISH and (reads[0][1].max_total or reads[0][1].max_eta_minutes):
+            asks, reads = True, [(part, self.read_by_rules(part)) for part in split_clauses(text)]  # "price of a dosa, I only have 200"
+        orders = not asks and any(not (read.is_fact or read.only_rules) for _, read in reads)
+        about_a_dish = asks and any(read.intent in _ABOUT_A_DISH for _, read in reads)
         commands, facts = [], []
         for part, read in reads:
-            is_rule = read.only_rules or read.is_fact and not read.spice if orders else read.is_fact
+            is_rule = read.only_rules or read.is_fact and not read.spice if orders else read.is_fact or about_a_dish and self.for_the_order(read)
             if is_rule and "?" not in part and not _HYPOTHETICAL.match(part):
                 facts.append(read.model_copy(update={"intent": "set_preferences"}))  # "two dosas, I can't have nuts, must be under 300"
             else:
                 commands.append(part)
-        return ([" ".join(commands)] if "?" in text and commands else commands), facts
+        return ([" ".join(commands)] if asks and commands else commands), facts
+
+    def for_the_order(self, read: Intent) -> bool:
+        """"How much is a dosa? Under 300 please": the limit is no part of the question, so the order must keep it.
+        With food in the cart, "a lassi? under 100 please" can only mean the lassi."""
+        in_cart = (self.state.cart or {}).get("total", 0)
+        return read.only_rules and not (read.max_total and (read.limit_scope == "item" or read.limit_scope is None and read.max_total < in_cart))
 
     async def run_message(self, text: str) -> None:
         commands, facts = self.read_parts(text)

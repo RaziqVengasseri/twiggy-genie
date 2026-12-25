@@ -341,6 +341,7 @@ class EnquirySteps(CartSteps):
                 self.say("Which dish would you like the price of?")
             return
         quantity = intent.quantity or 1
+        self.yes_or_no(intent, [dish["price"] * quantity for dish in dishes])
         if not intent.dish_query or intent.other_items:
             self.asked_about(dishes)
             self.say(" ".join(f"{o['name']} is {money(o['price'])} at {o['restaurant_name']}." for o in dishes[:3])
@@ -361,11 +362,37 @@ class EnquirySteps(CartSteps):
         if quantity > 1:
             self.say(f"{quantity} × {best['name']} at {best['restaurant_name']} would be {money(best['price'] * quantity)}.")
         problems = self.rules.problems(best)
+        limit, in_cart = self.state.order.limit, 0 if there else (cart or {}).get("total", 0)
+        cost = best["price"] * quantity + in_cart  # `best` is one that the limit allows, if there is any
+        too_much = bool(limit and cost > limit)
         if problems:
             self.say(f"Note: it {join_words(problems)}, so I can't order it for you.")
-        elif self.state.pending is None and not there:
+        elif too_much:
+            self.say(f"{'With what is in your cart, that' if in_cart else 'That'} is {self.over(cost, limit, 'your limit of ')}.")
+        if self.state.pending is None and not there and not problems:
             self.focus_on(self.state.focus or best, "offered")
-            self.say("I haven't added anything. Say \"add it\" if you'd like one.")
+            self.say("I haven't added anything." if too_much else "I haven't added anything. Say \"add it\" if you'd like one.")
+
+    def yes_or_no(self, intent: Intent, prices: list[int]) -> None:
+        """"Is the masala dosa under 300?" gets a yes or a no first. The prices follow."""
+        check, low, high = intent.price_check, min(prices), max(prices)
+        if not check:
+            return
+        limit = self.state.order.limit
+        if check == "budget":
+            check, than = f"<={limit or self.user.default_budget}", f"your limit of {self.limit_text(limit)}" if limit else f"your usual budget of {money(self.user.default_budget)}"
+        else:
+            than = money(int(check.strip("<=>")))
+        sign, amount = check.rstrip("0123456789"), int(check.strip("<=>"))
+        fits = [{"<": p < amount, "<=": p <= amount, ">": p > amount, ">=": p >= amount}[sign] for p in prices]
+        words = {"<": "under", "<=": "within", ">": "above", ">=": "at least"}[sign]
+        if low == high:
+            self.say(f"{'Yes' if fits[0] else 'No'}, {money(low)} is {'' if fits[0] else 'not '}{words} {than}.")
+        elif all(fits) or not any(fits):
+            cheapest = (sign[0] == "<") != all(fits)  # which price proves it: "under 300? No, the cheapest is 310"
+            self.say(f"{'Yes' if all(fits) else 'No'}, the {'cheapest' if cheapest else 'dearest'} is {money(low if cheapest else high)}.")
+        else:
+            self.say(f"Some are {words} {than}: the cheapest is {money(low)}, the dearest {money(high)}.")
 
     def asked_about(self, dishes: list[dict[str, Any]], quantity: int | None = None) -> dict[str, Any]:
         """"How much is an idli?" - "add it". With food in the cart it is the idli of that restaurant, because one cart holds one restaurant."""
@@ -385,6 +412,7 @@ class EnquirySteps(CartSteps):
             await self.tell_total_without(without)
             return
         if waiting and waiting.kind in BEFORE_AN_ORDER:
+            self.yes_or_no(self.intent, [waiting.data["total"]])
             self.say(f"The total is {money(waiting.data['total'])}, with no extra taxes or delivery fees.")
             self.compare_with_limit(waiting.data["total"])
             return
@@ -392,6 +420,7 @@ class EnquirySteps(CartSteps):
         if not cart or not cart.get("items"):
             self.say("Your cart is empty, so there is no total yet.")
         else:
+            self.yes_or_no(self.intent, [cart["total"]])
             self.say(f"Your cart total is {money(cart['total'])} for {items_text(cart['items'])}, with no extra taxes or delivery fees.")
             self.compare_with_limit(cart["total"])
 

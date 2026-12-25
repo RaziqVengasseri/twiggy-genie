@@ -16,6 +16,7 @@ from app.agent.answers import classify_answer
 from app.agent.controller import Conversationalist
 from app.agent.intent import READ_ONLY_INTENTS, Intent, _keep_grounded, merge_intents
 from app.agent.parser import extract_with_rules, mentioned_numbers, names_a_dish, split_clauses, split_commands
+from app.agent.state import ConversationState
 from app.config import BACKEND_DIR, DATA_DIR
 
 DISHES = sorted({re.sub(r"\s+\((?:Combo|Large|Regular|Special)\)$", "", d["name"])
@@ -379,6 +380,8 @@ def test_talking_about_a_limit_does_not_lift_it(text):
     ("my budget is 300, what can I get?", ["what can I get?"], 300, []),
     ("is it safe? I'm allergic to dairy.", ["is it safe?"], None, ["dairy"]),
     ("two, but I can't have dairy", ["two"], None, ["dairy"]),
+    ("how much for two dosas? under 300 please", ["how much for two dosas?"], 300, []),
+    ("price of a masala dosa, I only have 200", ["price of a masala dosa,"], 200, []),
     ("I'm allergic to dairy and don't spend more than 1,500", [], 1500, ["dairy"]),
     # nothing to take out: a question about a limit, and something that is only imagined
     ("is the total under 300?", ["is the total under 300?"], None, []),
@@ -388,7 +391,9 @@ def test_talking_about_a_limit_does_not_lift_it(text):
 ])
 def test_facts_are_separated_from_what_to_do(monkeypatch, text, commands, limit, allergens):
     monkeypatch.setattr(Conversationalist, "read_by_rules", staticmethod(read))
-    found, facts = Conversationalist.read_parts(Conversationalist.__new__(Conversationalist), text)
+    genie = Conversationalist.__new__(Conversationalist)
+    genie.state = ConversationState()
+    found, facts = genie.read_parts(text)
     assert found == commands
     assert next((f.max_total for f in facts if f.max_total), None) == limit
     assert [a for f in facts for a in f.my_allergens] == allergens

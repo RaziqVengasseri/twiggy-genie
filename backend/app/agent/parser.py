@@ -672,7 +672,8 @@ _LIMIT_AFTER = re.compile(r"(?:₹|\brs\.?\s*|\b)(\d{2,6})\s*(?:rs|rupees|₹)?\
 _LIMIT_FOR = re.compile(rf"\b(?:for|with|in)\s+(?:(?:rs\.?|inr|₹)\s*(\d{{2,6}})\b|(\d{{2,6}})\s*(?:rs|rupees)\b)|\bfor (\d{{3,6}})\b{_NOT_TIME}(?!\s*(?:pm|am|o'clock|days|of us)\b)")
 _LIMIT_HAVE = re.compile(  # "I only have 500", "I've got 500 rupees", "I want to spend around 500"
     rf"\b(?:(?:only|just) (?:have|got|spend)|(?:have|got|spend) (?:only|just)|spend(?: (?:around|about|up ?to))?) {_RUPEES}(\d{{2,6}})\b{_NOT_TIME}|"
-    r"\b(?:i|we)(?:'ve)?(?: have)?(?: got)?(?: only| just)? (?:(?:rs\.?|inr|₹)\s*(\d{2,6})\b|(\d{2,6})\s*(?:rs|rupees)\b)")
+    r"\b(?:i|we)(?:'ve)?(?: have)?(?: got)?(?: only| just)? (?:(?:rs\.?|inr|₹)\s*(\d{2,6})\b|(\d{2,6})\s*(?:rs|rupees)\b)|"
+    r"\b(?:i|we)(?:'ve| have)(?: got)? (\d{3,5})(?= ?(?:$|[.,!?;)]|(?:with|on) (?:me|us)\b|(?:left|today|now|please|and|so|to spend|in (?:cash|total|all))\b))")
 _LIMIT_RAISE = re.compile(
     rf"\b(?:raise|increase|lower|reduce|decrease|change|bring|take|set|keep|hold) (?:it|that|this)(?: up| down)? (?:to|at) {_RUPEES}(\d{{2,6}})\b{_NOT_TIME}")
 _LIMIT_WORDS = re.compile(r"\b(?:budget|limit|cap)\b")
@@ -970,6 +971,11 @@ _ABOUT_ME = re.compile(
     r"\b(?:is there|do i have|did i set|have i set|what(?:'s| is| was)|(?:what|how) about) (?:still )?(?:an?|any|no|the|my) (?:spending |budget |price )?(?:limit|budget|cap)\b|"
     r"\bhow much (?:can|may|could) (?:i|we) (?:still )?spend\b")
 _WITHIN_LIMIT = re.compile(r"\b(?:within|in|under|below|over|above|fits?|exceed\w*|break\w*) (?:the|my|our) (?:\w+ )?(?:limit|budget|cap)\b")  # "am I over my limit?"
+_PRICE_CHECK = re.compile(  # "is the dosa under 300?", "does it cost more than 300?": a question about the price, and no limit for the order
+    r"^\W*(?:(?:and|so|ok|okay|hey|hi|genie|then|but)\W+)*(?:is|are|isn't|aren't|does|do|will|would|was)\b(?! (?:there|you|i|we|they (?:have|sell|serve)|any(?:one|body)|my (?:order|cart))\b)[^.?!,;]*?"
+    r"(?:\b(?P<at_most>(?:not|no) more than|within|up ?to|at most|max(?:imum)?)|\b(?P<under>under|below|(?:less|cheaper|lower) than)|\b(?P<at_least>at least|not (?:less|under|below)(?: than)?)|"
+    r"\b(?P<over>over|above|(?:more|higher|costlier|dearer|more expensive) than)) "
+    r"(?:(?:my|the|our) (?:\w+ )?(?P<budget>budget|limit)\b|(?P<amount>(?:rs\.? ?|₹ ?|inr )\d{2,5}|\d{3,5}|\d{2} ?(?:rs|rupees|bucks))\b(?! ?(?:min|km|kilomet|met|cal|kcal|kilocal|g\b|gram|kg|ml|people|person|star|%|percent|am\b|pm\b)))")
 _ADDRESS = re.compile(r"\b(?:address|deliver(?:ed|ing)? to|where will it|which address)\b")
 _CONTAINS = re.compile(r"\bwhat(?:'s| is| goes) in(?:side)? (?!my\b|the (?:cart|basket|menu|order))|\b(?:contain\w*|allergens?|ingredients?|made (?:with|of|from)|in it|in that|in this|in them|safe for me)\b")
 _IS_THERE_IN = re.compile(rf"\b(?:is|are) there (?:any )?(?:{_A})\b.*\bin\b|\bany (?:{_A})\b[^.?!]*\bin (?:my|the|this|that|it|them|these|here)\b")
@@ -1006,6 +1012,8 @@ def _question_kind(body: str, rest: str, data: dict[str, Any], dish: bool, asked
         return "ask_info", "refund" if re.search(r"\b(?:refund\w*|money|charg\w+|fees?|penalty|pay)\b", body) else "order"
     if _TRACK.search(body):
         return "track_order", "order"
+    if data.get("price_check"):
+        return "ask_price", "total" if _TOTAL.search(body) and not dish else "price"
     if _WITHIN_LIMIT.search(body) and not dish:
         return "ask_price", "total"
     if _ABOUT_ME.search(body) and not dish:
@@ -1898,6 +1906,11 @@ def _read_request(text: str, dish_vocab: list[str], restaurant_names: Iterable[s
             asked = [a for word in re.findall(rf"\b(?:{_A})\b", left) for a in _ALLERGEN_WORDS[word]]
             if _VEGAN.search(left) and not data.get("my_diet"):  # "is it vegan?" asks about dairy and egg
                 asked += VEGAN_AVOIDS
+        if (check := _PRICE_CHECK.search(body)) and (dishes or not check["budget"]):
+            sign = "<=" if check["at_most"] else "<" if check["under"] else ">=" if check["at_least"] else ">"
+            data["price_check"] = "budget" if check["budget"] else sign + re.sub(r"\D", "", check["amount"])
+            data |= {"max_total": None, "limit_below": False, "limit_scope": None}
+            rest = _blank(rest, *check.span()) if len(rest) == len(body) else rest
         kind, topic = _question_kind(body, rest, data, bool(dishes), asked, places)
         data["intent"], data["topic"] = kind, topic
         if kind in ("ask_info", "ask_price"):
