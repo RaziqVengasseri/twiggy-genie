@@ -143,7 +143,7 @@ def test_chat_json_and_sse_stream(client):
 def test_chat_returns_the_waiting_question_and_what_is_remembered(client):
     _register(client)
     turn = client.post("/api/chat", json={"message": "masala dosa, keep the total under 400"}).json()
-    assert turn["context"]["saved"]["allergens"] == ["peanut"] and turn["context"]["order"] == ["total up to ₹400"]
+    assert turn["context"]["saved"]["allergens"] == ["peanut"] and turn["context"]["order"] == ["total under ₹400"]
     conversation = turn["conversation_id"]
 
     saved = client.get(f"/api/conversations/{conversation}").json()  # the same after reloading the page

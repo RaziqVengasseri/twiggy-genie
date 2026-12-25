@@ -71,7 +71,7 @@ class TalkSteps(EnquirySteps):
 
     async def about_refund(self, intent: Intent) -> None:
         self.say("This version of Twiggy takes no payment, so there is nothing to refund.")
-        await self.tell_cancellable()
+        await self.tell_cancellable(intent)
 
     # ------------------------------------------------------------------------- money
 
@@ -83,8 +83,8 @@ class TalkSteps(EnquirySteps):
         if not cap:
             self.say(f"You have no budget or limit, and your cart is {money(total)}. To set a limit, say for example \"keep it under 400\".")
             return
-        left = f"{money(cap - total)} is left" if total <= cap else f"that is {money(total - cap)} too much"
-        self.say(f"Your {name} is {money(cap)} and your cart is {money(total)}, so {left}.")
+        left = f"{self.left_text(cap, total) if order.limit else money(cap - total)} is left" if total <= cap else f"that is {money(total - cap)} too much"
+        self.say(f"Your {name} is {self.limit_text(cap) if order.limit else money(cap)} and your cart is {money(total)}, so {left}.")
         self.say('To change the limit, say for example "make the limit 700".' if order.limit else "I always ask you before I go above it.")
 
     # ------------------------------------------------------------------------- the order
@@ -92,7 +92,7 @@ class TalkSteps(EnquirySteps):
     async def about_if_yes(self, intent: Intent) -> None:
         """"What happens if I say yes?": what a yes and a no to the waiting question do."""
         waiting = self.state.pending
-        if waiting is None and self.state.last_order_id and not (self.state.cart or {}).get("items"):  # "what happens now?" after the order
+        if waiting is None and self.state.placed and not (self.state.cart or {}).get("items"):  # "what happens now?" after the order
             await self.track(intent)
             return
         if waiting is None:
@@ -128,7 +128,7 @@ class TalkSteps(EnquirySteps):
         outcome = await self.call("track_order", {})
         if not outcome.ok:
             return None
-        self.state.last_order_id = outcome.data["order_id"]
+        self.state.remember_placed(outcome.data)
         self.cards.append({"type": "order", "order": outcome.data})
         return outcome.data
 
@@ -136,6 +136,13 @@ class TalkSteps(EnquirySteps):
         waiting = self.state.pending
         if waiting and waiting.kind in BEFORE_AN_ORDER:
             self.say(f"This is not ordered yet: {waiting.data['facts']}.")
+            return
+        if len(self.state.placed) > 1:
+            orders = [await self.call("track_order", {"order_id": order["order_id"]}) for order in self.state.placed]
+            self.say("Your orders in this chat:\n" + "\n".join(
+                f"{number}. {items_text(order.data['items'])} from {order.data['restaurant_name']}, {money(order.data['total'])}: {order.data['status'].replace('_', ' ').lower()}"
+                for number, order in enumerate([order for order in orders if order.ok], 1)))
+            self.say("All your orders are on the Orders page.")
             return
         order = await self.latest_order()
         if order is None:
@@ -168,7 +175,7 @@ class TalkSteps(EnquirySteps):
             self.say(f"You have no order yet. {WHAT_NEXT}")
         else:
             self.say("An order that is placed can't be changed.")
-            await self.tell_cancellable()
+            await self.tell_cancellable(intent)
 
     async def about_rider(self, intent: Intent) -> None:
         self.say("I can't see the rider's name, phone number or position.")
@@ -285,6 +292,12 @@ class TalkSteps(EnquirySteps):
     async def about_thinking(self, intent: Intent) -> None:
         self.no_rush = self.state.pending is not None
         self.say("Take your time. Nothing is ordered until you say yes.")
+
+    async def about_no_hurry(self, intent: Intent) -> None:
+        """"Forget the time limit": the time was the user's own wish, so nothing has to be approved."""
+        order = self.state.order
+        self.say(f"Okay, it no longer has to arrive within {order.max_eta} minutes." if order.max_eta else "Okay, no hurry.")
+        order.max_eta = None
 
     async def about_changed_mind(self, intent: Intent) -> None:
         if (self.state.cart or {}).get("items"):

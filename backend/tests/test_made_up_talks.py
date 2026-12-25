@@ -44,5 +44,5 @@ def test_the_expected_cart_follows_the_messages():
         if talk.limit and sum(talk.cart.values()) > sum(before.values()):
             assert sum(price[d] * n for d, n in talk.cart.items()) <= talk.limit
         if talk.limit != limit:
-            assert (talk.limit is None) if kind == "lift" else str(talk.limit) in text
+            assert (talk.limit is None) if kind == "lift" else str(talk.limit) in text or str(talk.limit + 1) in text
     assert kinds == {*SAID} and stopped > 10

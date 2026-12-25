@@ -111,6 +111,11 @@ class Violation:
     message: str
 
 
+def against_the_diet(veg_type: str) -> str:
+    """What stands against a stricter diet, in plain words: a brownie looks vegetarian, but it contains egg."""
+    return {"nonveg": "contains meat or seafood", "egg": "contains egg"}.get(veg_type, "not Jain-friendly")
+
+
 def dish_violations(
     *, name: str, diet: str, user_allergens: list[str], veg_type: str, jain_friendly: bool, allergens: list[str]
 ) -> list[Violation]:

@@ -148,8 +148,10 @@ class Talk:
             there = [item["unit_price"] for item in real["items"] if base(item["name"]) == dish]
             total = real["total"] + (self.cart[dish] - before[dish]) * min(there or here)
             if tail == "limit":
-                self.limit = max(100, total + rng.choice([-150, -40, -1, 1, 40, 150]))
-                text = text.removesuffix(" please") + rng.choice(LIMITS_OF_ALL if kind.startswith("add") else LIMITS).format(limit=self.limit)
+                number = max(100, total + rng.choice([-150, -40, -1, 0, 1, 40, 150]))
+                words = rng.choice(LIMITS_OF_ALL if kind.startswith("add") else LIMITS)
+                self.limit = number - ("under" in words)  # "under 500" leaves out 500 itself
+                text = text.removesuffix(" please") + words.format(limit=number)
             if more and total > (self.limit or 0):
                 self.cart, self.wanted = before, self.cart
         if tail == "other":

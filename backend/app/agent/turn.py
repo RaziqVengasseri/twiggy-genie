@@ -14,7 +14,7 @@ from app.agent import policy
 from app.agent.intent import Intent, strictest
 from app.agent.llm import LlmUsage
 from app.agent.mcp_client import ToolOutcome, TwiggyMCPClient
-from app.agent.replies import line_as_option, summarise
+from app.agent.replies import line_as_option, money, summarise
 from app.agent.state import ConversationState, Pending
 from app.agent.vocabulary import names_match, size_of, words_of
 from app.agent.workflows import NONE
@@ -58,6 +58,7 @@ class Turn:
         self.reason_given = False  # already said why a dish was refused
         self.asked = False  # this turn already ends with a question
         self.settled = False  # the waiting question was dropped on purpose
+        self.other_script = False  # the message has letters of another script, which the rules can't read
         self.no_rush = False  # "let me think": the question waits, but it is not repeated
         self.new_rules = False  # this message brought a diet or allergy that was not known before
         self.noted: list[str] = []  # new rules this reply has already confirmed
@@ -135,6 +136,18 @@ class Turn:
         if pending is not None:
             pending.question = again or question
             self.state.pending = pending
+
+    def limit_text(self, limit: int) -> str:
+        """The user's own number. "Under 300" is kept as 299, but nobody said 299."""
+        return money(limit + 1 if self.state.below == limit + 1 else limit)
+
+    def over(self, amount: int, limit: int, name: str = "") -> str:
+        """"above ₹250", or "not under ₹300" if the user wants less than 300 and it is exactly 300."""
+        return f"{'not under' if amount == self.state.below == limit + 1 else 'above'} {name}{self.limit_text(limit)}"
+
+    def left_text(self, limit: int, total: int) -> str:
+        left = max(limit - total, 0)
+        return f"less than {money(left + 1)}" if self.state.below == limit + 1 else money(left)
 
     def outdated(self, waiting: Pending | None) -> bool:
         """Would a yes to this question break a rule or a limit that the user gave after it was asked?"""

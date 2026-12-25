@@ -70,7 +70,8 @@ TOPICS: dict[str, Topic] = {
         r"\b(?:change|switch|set|update) (?:my |the )?(?:city|location)\b|\bdelivery (?:area|range|zone|radius)\b|\boutside the city\b", first=True, alone=True, with_food=True),
     "notes": Topic(
         r"\b(?:leave|drop|keep|put) (?:it |the food |my order |the order |my food )?(?:at|outside|with|by|near) (?:the |my )?(?:door|gate|reception|security|desk|lobby|neighbou?rs?|guard)\b|"
-        r"\b(?:ring|knock)\b(?=.*\b(?:bell|door|not|arriv\w*)\b)|\b(?:no|without|send|with|extra|need|some|include) (?:cutlery|spoons?|forks?|napkins?|plates?|straws?|tissues?)(?! of\b)\b|"
+        r"\b(?:ring|knock)\b(?=.*\b(?:bell|door|not|arriv\w*)\b)|\b(?:no|without|send|with|extra|need|some|include) (?:(?:plastic|disposable|wooden|paper|extra|any|some|the|single[- ]use) )*(?:cutlery|spoons?|forks?|napkins?|plates?|straws?|tissues?|bags?)(?! of\b)\b|"
+        r"\bpack(?:ed|ing)? (?:(?:it|them|this|that|everything|(?:the|my) (?:food|order)) )?(?:well|nicely|properly|carefully|tightly|safely)\b|\bhandle (?:it )?(?:with care|carefully)\b|"
         r"\b(?:add|leave|send|write|pass|give) (?:a |this |my |the )?(?:note|message|instructions?)\b|\btell (?:the )?(?:chef|driver|rider|restaurant|kitchen|cook|delivery \w+)\b|"
         r"\bcontact ?less\b|\bcall me (?:when|before|on)\b|\bgift ?wrap\w*",
         "I can't pass a note to the restaurant or the rider. Dishes come as they are on the menu, to your saved address.", first=True, with_food=True),
@@ -143,6 +144,12 @@ TOPICS: dict[str, Topic] = {
         r"\bwho(?:'s| is| will)? (?:is )?(?:deliver\w*|bring\w*)\b|\bwhere(?:'s| is| are) (?:the|my) (?:driver|rider|delivery \w+)\b|\b(?:driver|rider)(?:'s)? (?:name|number|location|position)\b"),
     "why_long": Topic(
         r"^(?!.*\b(?:my order|the order|rider|driver)\b).*\bwhy\b[^.?!]*\b(?:(?:so|that|this) (?:long|slow)|so much time|so many minutes)\b"),
+    "no_hurry": Topic(
+        r"^\W*(?:(?:ok|okay|fine|sure|yes|yeah|no|well|genie|and|but|alright|please|then|actually|it's|it is|that's|that is|good|all right|sorry)[\s,.!]+)*(?:"
+        r"(?:i|we)(?: can|'ll| will| could)(?: happily)? wait|(?:i'm |i am |we're |we are |there's |there is )?(?:in )?no (?:hurry|rush)|(?:i'm|i am|we're|we are) not in (?:a |any )?(?:hurry|rush)|take your time|"
+        r"(?:the )?(?:delivery )?time (?:doesn't|does not|isn't|is not) (?:matter|important|a problem)|(?:forget|remove|drop|ignore|skip|cancel|no|without)(?: about)?(?: the| a| my| any)? (?:delivery )?(?:time(?: limit)?|deadline)|"
+        r"(?:it|that|the order|the food) (?:can|may) (?:take|be) (?:longer|later|slower|as long as it (?:needs|takes|wants))|(?:i|we) (?:don't|do not) mind (?:waiting|the wait|if it takes longer)|"
+        r"(?:whenever|any ?time)(?: (?:is|works|will do|would be))?(?: fine| ok| okay| good)?|(?:i have|i've got|i got) (?:plenty of |enough |lots of )?time)(?: (?:please|then|for (?:it|this|that|this order|me)|now|any ?more|today))*" + _ENDS, first=True, alone=True),
     "status": Topic(
         rf"^\W*(?:order )?status{_ENDS}|\b(?:is|are) {_MY_ORDER} (?:\w+ )?(?:ready|done|here|coming|on (?:the|its) way|cooked|delivered|out|prepared)\b|\bhas (?:it|the (?:rider|driver|food)|my (?:food|order)) (?:left|arrived|started|come)\b|"
         r"\bwhy\b[^.?!]*\b(?:so long|so late|late|delayed|so slow)\b|\b(?:order|food|delivery|it|rider|driver)(?:'s| is) (?:very |so |too |really |running )*(?:late|delayed|slow)\b|"
@@ -251,6 +258,10 @@ TOPICS: dict[str, Topic] = {
         "I can only help with food from Twiggy: finding dishes, answering questions about them, your cart and your orders."),
 }
 _COMPILED = {name: re.compile(topic.words, re.IGNORECASE) for name, topic in TOPICS.items()}
+
+
+def is_about(name: str, low: str) -> bool:
+    return bool(_COMPILED[name].search(low))
 
 
 def find(text: str, *, first: bool | None = None, food: bool = False) -> tuple[str, tuple[int, int]] | None:

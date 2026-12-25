@@ -133,18 +133,23 @@ async def test_no_means_no(app):
     assert _orders(uid) == [] and r2.pending is None and "haven't placed" in r2.reply
 
 
-@pytest.mark.parametrize("text", ["cancel all my orders", "cancel the first order", "cancel all my orders except the last one"])
-async def test_only_a_clearly_named_order_is_cancelled(app, text):
+@pytest.mark.parametrize(("text", "question", "answer", "cancelled"), [
+    ("cancel all my orders", "Shall I cancel both orders", "yes", [True, True]),
+    ("cancel all my orders", "Shall I cancel both orders", "no", [False, False]),
+    ("cancel the first order", "", "", [True, False]), ("cancel my last order", "", "", [False, True]),
+    ("cancel all my orders except the last one", "Which order should I cancel?", "1", [True, False]),
+])
+async def test_only_a_clearly_named_order_is_cancelled(app, text, question, answer, cancelled):
     uid = _user()
     agent = GenieAgent(app, mcp_mode="asgi")
     chat = None
     for message in ("a masala dosa", "yes", "a masala dosa", "yes", text):
         reply = await agent.run_turn(uid, message, conversation_id=chat)
         chat = reply.conversation_id
-    assert "one order at a time" in reply.reply and [order.cancelled_at for order in _orders(uid)] == [None, None]
-    await agent.run_turn(uid, "cancel my last order", conversation_id=chat)
-    first, last = sorted(_orders(uid), key=lambda order: order.placed_at)
-    assert last.cancelled_at and not first.cancelled_at
+    if question:  # more than one order is meant, or it is not clear which one: nothing happens before the answer
+        assert question in reply.reply and [order.cancelled_at for order in _orders(uid)] == [None, None]
+        await agent.run_turn(uid, answer, conversation_id=chat)
+    assert [bool(order.cancelled_at) for order in sorted(_orders(uid), key=lambda order: order.placed_at)] == cancelled
 
 
 async def test_removing_the_last_dishes_leaves_an_empty_cart_and_no_error(app):
@@ -168,9 +173,9 @@ async def test_a_limit_belongs_to_the_order_so_a_new_chat_knows_it_and_can_lift_
             return seen.total, seen.budget.spending_limit
 
     await agent.run_turn(uid, "add a masala dosa, keep the total under 300")
-    assert cart() == (286, 300)
+    assert cart() == (286, 299)  # "under 300" leaves out 300 itself, and the replies still say 300
     second = await agent.run_turn(uid, "add a mysore masala dosa from Chaat Hub 1")
-    assert "above the ₹300 limit" in second.reply and second.context["order"] == ["total up to ₹300"]
+    assert "above the ₹300 limit" in second.reply and second.context["order"] == ["total under ₹300"]
     lifted = await agent.run_turn(uid, "no limit", conversation_id=second.conversation_id)
     assert "no spending limit" in lifted.reply and "Added 1 × Mysore Masala Dosa" in lifted.reply
     assert cart() == (286 + 343, None) and lifted.context["order"] == []

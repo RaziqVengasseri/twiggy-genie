@@ -21,6 +21,7 @@ from app.agent.ordering import (
     _pick,
     _request,
     most,
+    name_the_most,
     with_reason,
 )
 from app.agent.replies import (
@@ -38,7 +39,6 @@ from app.agent.turn import WHAT_NEXT
 from app.agent.vocabulary import base_name, names_match
 from app.commerce.rules import dish_allergens
 
-_ACTIVE = ("PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY")
 ABILITIES = ('Tell me what you\'d like, for example "a spicy dinner under ₹300" or "two masala dosas". You can also ask about prices, '
              "ingredients or delivery time, change your cart, and track or cancel an order.")
 
@@ -49,6 +49,9 @@ class EnquirySteps(CartSteps):
     async def browse(self, intent: Intent) -> None:
         """"do you have desserts?", "what's the cheapest dosa?", "show me the menu at X": list matches, add nothing."""
         waiting = self.previous or self.state.pending
+        if intent.target_reference == "those":
+            await self.only_those(intent)
+            return
         if intent.pick and intent.target_reference and waiting and waiting.data.get("slot") == "restaurant":  # restaurants were listed
             await self.list_restaurants(Intent(**waiting.data["intent"]).model_copy(update={"pick": intent.pick}))
             return
@@ -60,7 +63,7 @@ class EnquirySteps(CartSteps):
             shown = await (self.subjects(intent) if intent.options else self.discussed(every=intent.target_reference == "one"))
             if len(shown) > 1:
                 shown = [dict(dish, rating=await self.rated(dish)) for dish in shown]
-                self.say(f"The {most(intent.pick)} of these is {with_reason(_pick(shown, intent.pick), intent.pick)}.")
+                self.say(name_the_most(shown, intent.pick))
                 return
             if shown:
                 await self.compare_with_the_rest(shown[0], intent.pick)
@@ -107,6 +110,14 @@ class EnquirySteps(CartSteps):
             lead = (f"The {most(intent.pick)} {what} I can get you is {with_reason(options[0], intent.pick)}. "
                     f"Would you like {'one of these' if len(shown) > 1 else 'it'}?")
         self.offer(shown, intent.quantity, True, lead)
+
+    async def only_those(self, intent: Intent) -> None:
+        """"Only those under 110 please": the same list again with a price for each dish. It is no limit for the order."""
+        shown = self.previous.data["options"] if self.previous and self.previous.kind == "choose_option" else self.state.last_options
+        places = {o["restaurant_name"] for o in shown}
+        here = {"restaurant_name": places.pop()} if len(places) == 1 else {}
+        self.previous = None
+        await self.browse(Intent(**self.state.order.request | here | intent.limits | {"intent": "browse", "certain": True}))
 
     async def at_this_restaurant(self, intent: Intent) -> list[dict[str, Any]]:
         """One cart holds one restaurant, so "do you have desserts?" with a filled cart is about that restaurant first."""
@@ -161,7 +172,7 @@ class EnquirySteps(CartSteps):
         places = [m for m in outcome.data["results"] if any(self.rules.allows(option(d, m["restaurant"])) for d in m["dishes"])]
         if nearest:
             places = sorted(places, key=lambda m: m["restaurant"]["distance_km"])[:6]
-        kind = f"{wish.cuisine} restaurant" if wish.cuisine else "restaurant"
+        kind = f"{'dessert' if wish.cuisine == 'Desserts' else wish.cuisine} restaurant" if wish.cuisine else "restaurant"
         if not places:
             self.say(f"No {kind} in {self.user.city} is open with dishes that fit you right now.")
             return
@@ -265,6 +276,7 @@ class EnquirySteps(CartSteps):
         excluded = outcome.data.get("excluded", {}) if outcome.ok else {}
         if excluded.get("allergens") or excluded.get("diet"):
             why = (f"contains {allergens_text(excluded.get('allergen_names') or self.user.allergens, 'and' if intent.exact_dish else 'or')}" if excluded.get("allergens")
+                   else "contains egg" if excluded.get("diet_reasons") == ["contains egg"]
                    else f"doesn't fit your {policy.DIET_WORDS.get(self.user.diet, self.user.diet)} diet")
             self.say(f"Every {intent.dish_query} near you {why}, so it isn't something I can order for you.")
         else:
@@ -352,7 +364,10 @@ class EnquirySteps(CartSteps):
         """"How much is an idli?" - "add it". With food in the cart it is the idli of that restaurant, because one cart holds one restaurant."""
         cart = self.state.cart or {}
         here = [d for d in dishes if cart.get("items") and d["restaurant_id"] == cart["restaurant_id"]] or dishes
-        best = _best([d for d in here if self.rules.allows(d)] or here)[0]
+        mine = [d for d in here if self.rules.allows(d)] or here
+        money_left = (self.state.order.limit or self.user.default_budget or 10**6) - cart.get("total", 0)
+        affordable = [d for d in mine if d["price"] * (quantity or 1) <= money_left]  # an example that the user can pay
+        best = _best(affordable)[0] if affordable else min(mine, key=lambda d: d["price"])
         inside = best["dish_id"] in [line["dish_id"] for line in cart.get("items", [])]
         self.state.focus = dict(best, where="cart") if inside else dict(best, where="offered", asked=quantity or 1)
         return best
@@ -386,8 +401,8 @@ class EnquirySteps(CartSteps):
     def compare_with_limit(self, total: int) -> None:
         limit = self.state.order.limit
         if limit:
-            self.say(f"Your limit for this order is {money(limit)}, so " + (
-                f"{money(limit - total)} is left." if total <= limit else f"that is {money(total - limit)} too much."))
+            self.say(f"Your limit for this order is {self.limit_text(limit)}, so " + (
+                f"{self.left_text(limit, total)} is left." if total <= limit else f"that is {self.over(total, limit)}."))
 
     # ------------------------------------------------------------------------- ask_info
 
@@ -402,7 +417,7 @@ class EnquirySteps(CartSteps):
         elif topic == "restaurant" and (intent.restaurant_name or self.state.order.restaurant):
             await self.tell_restaurant(intent)
         elif topic == "order":
-            await self.tell_cancellable()
+            await self.tell_cancellable(intent)
         elif topic == "time":
             await self.tell_time(intent)
         elif topic in ("ingredients", "spice", "diet"):
@@ -454,7 +469,7 @@ class EnquirySteps(CartSteps):
             pending = Pending(kind="clarify", data=data | {"on_yes": step.model_dump(exclude_none=True)})
         limit = self.state.order.limit
         if limit and total > max(limit, cart["total"]):
-            self.say(f"{what} That is above your limit of {money(limit)}.")
+            self.say(f"{what} That is {self.over(total, limit, 'your limit of ')}.")
         else:
             self.ask(f"{what} {question} (yes/no)", pending)
         return True
@@ -529,7 +544,7 @@ class EnquirySteps(CartSteps):
             cart = await self.cart_in_progress()
             if cart:
                 minutes, what = cart["eta_minutes"], "Your cart"
-            elif self.state.last_order_id:
+            elif self.state.placed:
                 await self.track(intent)
                 return
         if minutes is None:
@@ -559,70 +574,13 @@ class EnquirySteps(CartSteps):
             self.say("I couldn't load your cart right now.")
             return
         if not cart.get("items"):
-            if self.state.last_order_id and "order" in " ".join(intent.unread + [intent.topic or ""]):
+            if self.state.placed and "order" in " ".join(intent.unread + [intent.topic or ""]):
                 await self.track(intent)
                 return
             self.say("Your cart is empty." + ("" if self.state.pending else f" {WHAT_NEXT}"))
             return
         self.cards.append({"type": "cart", "cart": cart})
         self.say(f"Your cart from {cart['restaurant_name']}: {items_text(cart['items'])}. Total {money(cart['total'])}.")
-
-    async def track(self, intent: Intent) -> None:
-        outcome = await self.call("track_order", {"order_id": self.state.last_order_id})
-        if not outcome.ok:
-            self.say("You don't have any orders yet." if outcome.error_code == "ORDER_NOT_FOUND"
-                     else friendly_error(outcome, "I couldn't track the order"))
-            return
-        order = outcome.data
-        self.state.last_order_id = order["order_id"]
-        self.cards.append({"type": "order", "order": order})
-        status = order["status"].replace("_", " ").lower()
-        left = f" About {order['minutes_remaining']} minutes to go." if order["status"] in _ACTIVE else ""
-        self.say(f"Your order from {order['restaurant_name']} is {status}.{left}")
-
-    async def tell_cancellable(self, hint: bool = True) -> None:
-        """"Can I still cancel?" is a question: answer it, cancel nothing."""
-        outcome = await self.call("track_order", {"order_id": self.state.last_order_id})
-        if not outcome.ok:
-            self.say("You don't have any placed orders, so there is nothing to cancel.")
-            return
-        order = outcome.data
-        status = order["status"].replace("_", " ").lower()
-        if order["cancellable"] and not hint:
-            self.say(f"Your order from {order['restaurant_name']} is {status}.")
-        elif order["cancellable"]:
-            self.say(f"Your order from {order['restaurant_name']} is {status}. It can be cancelled until the kitchen starts "
-                     'preparing it. Say "cancel my order" to do it.')
-        elif order["status"] == "CANCELLED":
-            self.say(f"Your order from {order['restaurant_name']} is already cancelled.")
-        else:
-            self.say(f"Your order from {order['restaurant_name']} is {status}, so it can't be cancelled any more.")
-
-    async def cancel(self, intent: Intent) -> None:
-        waiting = self.previous
-        if waiting and waiting.kind in ("purchase_confirmation", "high_value_confirmation", "budget_approval"):
-            self.state.note_answer(waiting.kind, "no")
-            self.settled = True
-            self.say("Okay, I haven't placed this order. Your cart is still there if you change your mind.")
-            return  # they mean the order being prepared here, not one that was placed earlier
-        order_id = self.state.last_order_id
-        if not order_id or intent.every:
-            latest = await self.call("track_order", {})
-            if not latest.ok:
-                self.say("You don't have an order to cancel.")
-                return
-            order_id = latest.data["order_id"]
-            if intent.every:  # "all my orders", "the first order": it can't be undone, so the wrong one must never go
-                self.cards.append({"type": "order", "order": latest.data})
-                self.say(f"I can cancel one order at a time. Your latest one is from {latest.data['restaurant_name']}: say \"cancel my "
-                         'last order" to cancel it. You find the others on the Orders page.')
-                return
-        outcome = await self.call("cancel_order", {"order_id": order_id})
-        if not outcome.ok:
-            self.say(friendly_error(outcome, "I couldn't cancel the order"))
-            return
-        self.cards.append({"type": "order", "order": outcome.data})
-        self.say(f"Done: your order from {outcome.data['restaurant_name']} is cancelled.")
 
     async def leave_as_is(self, intent: Intent) -> None:
         """"Don't cancel it", "if it takes too long, cancel it", "I might start over": no clear request, so nothing changes."""
@@ -637,7 +595,7 @@ class EnquirySteps(CartSteps):
         if self.state.pending is not None or self.more_to_come or not first:
             return
         if about_order:
-            await self.tell_cancellable(hint=intent.held != "no")
+            await self.tell_cancellable(intent, hint=intent.held != "no")
             return
         cart = await self.read_cart()
         if cart and cart.get("items"):
@@ -663,7 +621,10 @@ class EnquirySteps(CartSteps):
             self.say(f"There's nothing waiting for your confirmation right now. {WHAT_NEXT}")
 
     async def not_understood(self, intent: Intent) -> None:
-        if not self.keep_waiting("Sorry, I didn't understand that."):
+        sorry = "Sorry, I can read only English for now." if self.other_script else "Sorry, I didn't understand that."
+        if not self.keep_waiting(sorry):
+            if self.other_script:
+                self.say(f"{sorry} Could you write it in English?")
             self.ask("What are you in the mood for: a particular dish, a cuisine, or a budget?")
 
 

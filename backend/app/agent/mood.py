@@ -3,6 +3,7 @@
 "Cancel my order" is one. These use the same words and are none, so they may not change anything:
 
     "don't cancel my order"                            no     the opposite is wanted
+    "cancel my order. Actually, don't"                 no     the last word counts
     "cancel my order if it takes too long"             if     Genie cannot wait for something to happen
     "I might cancel my order", "clear the cart later"  maybe  nothing is decided yet
     "undo that"                                        undo   Genie keeps no earlier version of a cart
@@ -58,19 +59,71 @@ _NO_WISH = re.compile(
 _PERHAPS = re.compile(
     r"(?:(?<!you )\b(?:might|may)|\b(?:was|were) (?:just )?(?:going|about) to|\b(?:thinking (?:of|about)|considering|planning to)|"
     r"\b(?:maybe|perhaps) (?:i|we) (?:should|will|could|can)|\bi wonder (?:if|whether) (?:i|we) should)(?: (?:just|also|probably|even|rather))*\s*$")
-_LATER = re.compile(r"\b(?:later|tomorrow|afterwards|next time|some other time|(?:after|in) (?:a|some|\d+) (?:while|time|hours?|min(?:ute)?s?))\b")
+LATER_ON = (r"(?:later(?: on)?|tomorrow(?: (?:morning|afternoon|evening|night))?|afterwards|next (?:time|week|month|weekend)|some other time|(?:on |next )(?:mon|tues|wednes|thurs|fri|satur|sun)day|"
+            r"(?:after|in) (?:a|some|\d+) (?:while|time|hours?|min(?:ute)?s?))")
+_LATER = re.compile(rf"\b{LATER_ON}\b")
+_AT_A_TIME = re.compile(r"\b(?:at|after|by) \d{1,2}(?:[:.]\d\d)?(?: ?(?:pm|am|o'clock))?\b(?! ?(?:min|rs|rupee))")  # "cancel my order at 8"
+_LATER_FIRST = re.compile(  # "tomorrow, make it two": the time stands in front of the command, with nothing else in between
+    rf"\W*(?:(?:ok|okay|and|but|please|so|then|also|maybe|only) )*{LATER_ON}\W+(?:(?:please|can|could|would|will|you|i|we|want|would like|need|like|to|let's|just|i'll|i'd|we'll|i will|should)\b\W*)*")
+_DOUBT = re.compile(r"\b(?:maybe|perhaps|possibly|probably|not sure|don't know|i guess|i suppose|i think|or not)\b")
 
 _GETS_SOMETHING = re.compile(r"mak|doubl|swap|swit|replac|exchang|substitut|chang")
 
-# A condition. Some only sound polite, and some are checked anyway: whether the kitchen has started, or whether a dish is there.
-_IF = re.compile(r"\b(?:if|unless|in case|provided|as long as|assuming|suppose|when|whenever|once|until|till|as soon as)\b")
-_WHO = r"(?:it|that|this|you|we|i|they|he|she|there|the (?:kitchen|restaurant|food|order|chef)|my (?:food|order))"
-_FINE = re.compile(
-    rf"\b(?:if|when|whenever|once|as soon as|unless)(?: {_WHO}(?:'s|'re|'ve)?)?(?: (?:is|are|at all|still|not|yet|already|too|all|also|please|just|has|have|hasn't|"
-    r"haven't|isn't|aren't|did|didn't|don't|been|being))* "
-    r"(?:possible|ok|okay|fine|right|alright|allowed|late|available|open|necessary|needed|can|could|may|like|want|wish|mind|agree|ready|sure|"
-    r"start\w*|begun|prepar\w*|cook\w*|made|making|left|gone|dispatched|delivered|so|makes sense|helps|works)\b"
-    r"|\bif (?:there(?:'s| is| are)|they have|you have|you find|you see)\b|\bif (?:so|not|any(?:thing)?)\b")
+# A condition: "cancel it if it's late", "cancel it when the rider is lost".
+_IF_ANYWAY = r"if|unless|in case|provided|as long as|assuming|suppose|depending on|in the event|on (?:the )?condition"
+_IF = re.compile(rf"\b(?<!even )(?<!care )(?<!matter )(?<!problem )(?:(?P<sure>{_IF_ANYWAY})|when|whenever|(?<!at )once(?! more| again)|until|till|as soon as|"
+                 r"should (?:it|they|the (?:food|order|delivery|kitchen|restaurant)|anything|something))\b")
+_OR_ELSE = re.compile(r"\b(?:otherwise|or else)\W*(?:please )?$")  # "bring it by 8, otherwise cancel my order"
+# Some conditions only sound polite ("if possible"), and one is checked anyway: whether the kitchen has started. They must be
+# complete: "if you can" is polite, "if you can't deliver by 8" is a condition, and so is "if it is late".
+_WHO = r"(?:it|that|this|you|we|i|they|he|she|the (?:kitchen|restaurant|food|order|chef|cook)|my (?:food|order))"
+_NOT = r"(?:(?: is| are| am| has| have| had| did| do| does)?(?: still)?(?:n't| not)|(?:'s|'re|'m|'ve)(?: still)? not)"
+_STARTED = (r"(?:start\w*|begun|prepar\w*|cook\w*|made|making|left|gone|dispatched|shipped|out|on (?:the|its|their) way)"
+            r"(?: (?:on|with|to|it|that|this|them|cook\w*|prepar\w*|mak(?:e|ing)|(?:my|the) (?:food|order)|yet|already|now))*")
+_WHEN = r"(?:if|when(?:ever)?|as soon as)"
+_NICELY = "|".join((
+    rf"{_WHEN}(?: at all)?(?: (?:it|that|this)(?:'s| is)?)?(?: still| at all)? (?:possible|feasible|allowed|ok|okay|fine|all ?right|cool|convenient|no (?:problem|trouble|bother))"
+    r"(?: (?:with|for|by) (?:you|them|everyone))?",
+    rf"{_WHEN} (?:you|i|we|one) (?:still |just )?(?:can|could|may|might)(?!'| not)(?: (?:still|please|do (?:it|that|this|so)|manage(?: (?:it|that))?|cancel(?: (?:it|that|this|(?:my|the) order))?))*",
+    r"if (?:it|that|this|(?:my|the) order) (?:can|could) (?:still )?be (?:done|cancell?ed|changed|cleared|removed)",
+    r"if (?:i|we|you)(?:'m|'re| am| are) (?:still )?(?:allowed|able)(?: to)?",
+    r"if (?:you|they) (?:(?:don't|do not|wouldn't|would not) mind|like|want|wish|please|would|will|agree)|if (?:it|that|this) (?:makes sense|helps|works)(?: for you)?",
+    r"(?:if|when(?:ever)?) you (?:have|get|find) (?:a )?(?:chance|moment|minute|second|time)|when(?:ever)? you(?:'re| are) ready",
+    rf"(?:if|as long as|provided)(?: {_WHO})?{_NOT} (?:already )?too late(?: (?:yet|already|now|for (?:it|that|this)))*",
+    r"(?:if|as long as|provided) (?:there(?:'s| is)|we have|you have|i have) (?:still )?(?:enough )?time(?: left)?",
+    rf"(?:if|as long as|provided)(?: {_WHO})?{_NOT}(?: (?:already|yet|even|actually|been|being))* {_STARTED}|(?:if|as long as) (?:nobody|no one)(?:'s| has)? (?:already )?{_STARTED}",
+    rf"unless {_WHO}(?:'s|'re|'ve| is| are| has| have)?(?: (?:already|been|being|now))* (?:too late(?: already| now)?|{_STARTED})",
+    r"if (?:you|it|they) (?:haven't|hasn't|have not|has not)(?: already| yet)?(?: been)?(?: done(?: (?:it|that|so))?| cancell?ed(?: it)?)?(?: already| yet)?",
+))
+# For a change of the cart, one more is checked anyway: whether the restaurant has the dish.
+_IF_THERE = "|".join((
+    r"if (?:(?:it|that|this|they|one|those|these)(?:'s|'re| is| are)? )?(?:still )?(?:available|there|in stock|on the menu|open)",
+    r"if (?:they|you|we|it)(?:'ve)? (?:still |also )?(?:have|has|got|sells?|serves?|makes?|do|does|offers?|find|see)(?: [a-z]+){0,4}",
+    r"if there(?:'s|'re| is| are)(?: still| also)? (?:one|any|some|something|another|an?)(?! (?:[a-z]+ )?(?:discount|offers?|deal|coupon|delay|problem|issue|queue)\b)(?: [a-z]+){0,3}",
+))
+_COMPLETE = r"(?=\s*(?:$|[,.;!?)]|(?:and|but|then|or|please|pls|thanks|thank you|genie|otherwise)\b))"
+_THE_COMMAND_NEXT = r"[\s,]*(?:(?:please|then|just|also|and|could|can|would|will|you|i|we|genie|want|need|like|to|let's|go ahead|'d)\b[\s,]*)*"
+_POLITE = (re.compile(rf"(?:{_NICELY}){_COMPLETE}"), re.compile(rf"(?:{_NICELY}){_THE_COMMAND_NEXT}"))
+_POLITE_OR_THERE = (re.compile(rf"(?:{_NICELY}|{_IF_THERE}){_COMPLETE}"), re.compile(rf"(?:{_NICELY}|{_IF_THERE}){_THE_COMMAND_NEXT}"))
+
+# "Cancel my order. Actually, don't." The last word counts, and it is a no.
+_KEEP_IT = (r"(?:keep|leave) (?:it|them|that|this|everything|things|(?:the|my) (?:order|cart|food))"
+            r"(?: (?:as (?:it|they|that) (?:is|are|was|were)|as is|alone|like (?:that|this)|unchanged|there|in|then|after all|instead|active|going))*")
+_BACK = re.compile(
+    r"(?<![\w'])(?<!n't )(?<!not )(?<!never )(?<!and )(?:(?:don't|do not)(?: (?:do|cancel|clear|remove|delete|change|touch|swap|add|order|buy|make|place) (?:it|that|this|them|anything|(?:my|the) order))?|"
+    r"never ?mind(?: (?:it|that|this|me|all that))?|forget (?:it|that|this|everything|(?:all )?about (?:it|that|this)|(?:what )?i (?:just )?(?:said|asked|wrote)(?: (?:it|that|anything))?)|"
+    r"(?:scratch|strike|ignore|disregard) (?:that|this|it|me|what i (?:just )?(?:said|wrote)|my (?:last )?(?:message|request))|(?:i(?:'ve| have)? )?(?:just )?changed? my mind|"
+    rf"(?P<keep>{_KEEP_IT})|(?:just |only )?(?:kidding|joking|testing)|i take (?:it|that) back|let (?:it|them|that) (?:be|stay))"
+    r"(?=\s*(?:$|[,.;!)]|(?:and|but|then|please|pls|thanks|sorry|instead|genie)\b))")
+_WAIT = (r"(?:no|nope|nah|stop|(?:wait|hold on|hang on)(?: (?:a|one|1) (?:sec|second|minute|min|moment|bit|while))?|not (?:really|now|yet|anymore|any more)|"
+         r"(?:maybe|perhaps|probably|better|rather|or) not|on second thoughts?)")
+_WAIT_AT_THE_END = re.compile(  # but not "I can't wait" or "too long to wait"
+    r"(?<![\w'])(?<!n't )(?<!not )(?<!to )(?<!an )(?<!a )(?<!the )(?<!this )(?<!long )(?<!and )(?<!i )(?<!say )(?<!says )(?<!said )(?<!is )(?<!with )"
+    rf"{_WAIT}(?:[\s,.!]+(?:{_WAIT}|actually|sorry|please|thanks|thank you|oh|ok|okay|genie))*[\s,.!]*$")
+_ONLY_SOUNDS = re.compile(r"\W*(?:(?:oh|ok|okay|hmm+|um+|well|so|and|but|yes|yeah|no|wait|actually|sorry|please|genie|just|then|now|oops)\b\W*)*")
+_ALL_OF_IT = re.compile(r"\b(?:never ?mind|forget (?:it|that|everything|all|i)|ignore (?:that|me|this|my)|disregard|changed? my mind|scratch that|kidding|joking)\b"
+                        rf"[^,.;!]*(?:[\s,.;!-]+(?:(?:so|please|just|and) )*(?:{_KEEP_IT}|don't|do not|no))*[\s.!]*$", re.IGNORECASE)
+_ONLY_A_DOUBT = re.compile(r"\W*(?:(?:maybe|perhaps|possibly|probably|not sure|i'm not sure|i don't know|i guess|i suppose|i think|or not)\b\W*)+", re.IGNORECASE)
 
 # A new request after the refused one: "don't remove the dosa, add an idli". After "and", only another kind of request is new:
 # "don't clear the cart and start over" refuses both.
@@ -89,19 +142,82 @@ class Held:
     words: str
     rest: str = ""
     buys: bool = False
+    taken_back: bool = False
+
+
+def all_taken_back(text: str) -> bool:
+    """"Add a dosa and remove the vada. Never mind": this is about everything the message said."""
+    return bool(_ALL_OF_IT.search(text))
+
+
+def only_a_doubt(text: str) -> bool:
+    """"Cancel my order, I guess": the last words belong to the command, and they make it unclear."""
+    return bool(_ONLY_A_DOUBT.fullmatch(text))
+
+
+_HESITATES = re.compile(r"\b(?:no|nope|wait|actually|sorry|oops|hmm+|uh|oh|ah|but)\W*$")  # "cancel my order. No wait, I changed my mind"
+
+
+def _only_says_why(back: re.Match[str], before: str) -> bool:
+    """"Cancel my order, I changed my mind" gives a reason. After "add a dosa", the same words take the dosa back."""
+    first = _VERB.search(before)
+    return bool(first) and "my mind" in back.group() and first.lastgroup in ("cancel", "clear", "edit") and not _HESITATES.search(before)
+
+
+def _refuses_another(back: re.Match[str], before: str) -> bool:
+    """"Clear my cart, but don't cancel the order" is one wish and one refusal, and takes nothing back."""
+    refused = _VERB.search(back.group())
+    return bool(refused) and refused.lastgroup in ("cancel", "clear") and all(verb.lastgroup != refused.lastgroup for verb in _VERB.finditer(before))
+
+
+def _taken_back(body: str) -> Held | None:
+    """"Cancel my order. Actually, don't." What was said before is not wanted any more. What comes after it may be."""
+    for back in [*_BACK.finditer(body), *_WAIT_AT_THE_END.finditer(body)]:
+        before = body[:back.start()]
+        if _ONLY_SOUNDS.fullmatch(before) or _refuses_another(back, before) or _only_says_why(back, before) or back.lastgroup == "keep" and not any(v.lastgroup != "buy" for v in _VERB.finditer(before)):
+            continue  # "keep it" takes back a change, but it goes well with a new dish
+        cancels = next((verb for verb in _VERB.finditer(before) if verb.lastgroup == "cancel"), None)
+        return Held("no", _is_about(before, cancels) if cancels else "cart", before, body[back.end():].strip(" ,.;:!"), taken_back=True)
+    return None
+
+
+def _is_about(body: str, verb: re.Match[str]) -> Literal["order", "cart"]:
+    """"Cancel it" and "cancel my order" mean an order that was placed. "Cancel the dosa" does not."""
+    before, after = body[:verb.start()], body[verb.end():]
+    names_it = re.search(r"\b(?:orders?|delivery)\b", after) or re.search(r"\b(?:orders?|delivery)\b[^,.;!?]*$", before)
+    return "order" if verb.lastgroup == "cancel" and (names_it or _PLACED.match(after)) else "cart"
+
+
+def _depends(body: str, verb: re.Match[str], final: bool) -> bool:
+    """Does this command wait for something to happen?"""
+    if final and _OR_ELSE.search(body[:verb.start()]):
+        return True
+    at_the_end, in_front = _POLITE if final else _POLITE_OR_THERE
+    for word in _IF.finditer(body):
+        if at_the_end.match(body, word.start()) or word.start() < verb.start() and in_front.fullmatch(body, word.start(), verb.start()):
+            continue
+        if word["sure"] or final and not re.search(r"[,.;!] *\w", body[verb.end():word.start()]):  # "cancel it, I'll order again when I'm home"
+            return True
+    return False
+
+
+ANOTHER_SCRIPT = re.compile(r"[^\W\d_a-z\u00c0-\u024f]", re.IGNORECASE)  # "cancel my order नहीं": the word that can't be read may turn it around
 
 
 def held_back(body: str) -> Held | None:
     """The first command in this text that is no request, or None if there is no such command."""
     if _UNDO.search(body):
         return Held("undo", "cart", body)
+    back = _taken_back(body)
+    if back:
+        return back
     complaint = _ASKED_FOR.search(body)
     if complaint:  # "you added a dosa, I didn't ask for it", "no more dosas"
         return Held("no", "cart", complaint.group())
     for verb in _VERB.finditer(body):
         kind, before, after = verb.lastgroup, body[:verb.start()], body[verb.end():]
         placed = kind == "cancel" and bool(re.search(r"\b(?:orders?|delivery)\b", after) or re.search(r"\b(?:orders?|delivery)\b[^,.;!?]*$", before))
-        about: Literal["order", "cart"] = "order" if placed or kind == "cancel" and _PLACED.match(after) else "cart"
+        about = _is_about(body, verb)
         refused = _REFUSED.search(before) or (_STOP.search(before) if verb.group().endswith("ing") else None)
         if refused:
             new = _NEW_START.search(body, verb.end())
@@ -116,10 +232,11 @@ def held_back(body: str) -> Held | None:
             return Held("maybe", about, body)
         later = _LATER.search(after)
         limit = later and re.match(r"in \d+ min", later.group()) and _GETS_SOMETHING.match(verb.group())  # "make it two in 30 minutes"
-        if _PERHAPS.search(before) or later and not limit:
+        if _PERHAPS.search(before) or later and not limit or _LATER_FIRST.fullmatch(before):
             return Held("maybe", about, body)
-        condition = _IF.search(_FINE.sub(" ", body))
-        if condition and (final or condition.group() in ("if", "unless", "in case", "provided", "as long as", "assuming", "suppose")):
+        if final and (_AT_A_TIME.search(after) or _DOUBT.search(body) or ANOTHER_SCRIPT.search(body)):
+            return Held("maybe", about, body)
+        if _depends(body, verb, final):
             return Held("if", about, body)
     return None
 

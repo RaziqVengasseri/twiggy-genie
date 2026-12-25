@@ -68,6 +68,9 @@ class OrderingSteps(Turn):
             if self.asked_dish and intent.quantity == intent.option_index and not (self.previous and self.previous.kind == "choose_option"):  # "how much is an idli?" - "two please"
                 await self.add(self.asked_dish, intent.quantity or 1, preview=True)
                 return
+            if intent.quantity == intent.option_index and self.proposed():  # "approve ₹686 for two?" - "then just one"
+                await self.run_steps([{"intent": {"intent": "change_quantity", "quantity": intent.quantity, "target_reference": "it", "certain": True} | intent.limits}])
+                return
             only_a_number = intent.quantity == intent.option_index and focus.get("where") == "cart"
             another_one = focus.get("picked") and focus["dish_id"] in listed and (intent.quantity or 0) <= len(listed) and listed[(intent.quantity or 1) - 1] != focus["dish_id"]
             if only_a_number and not another_one:  # "sorry, two": two of that dish
@@ -323,7 +326,7 @@ class OrderingSteps(Turn):
         if intent.max_eta_minutes:
             order.max_eta = intent.max_eta_minutes
         if cart is None and (order.limit, order.max_eta) != (known.limit, known.max_eta):
-            self.note(policy.labels(None, [], [], order.limit if order.limit != known.limit else None, order.max_eta if order.max_eta != known.max_eta else None))
+            self.note(policy.labels(None, [], [], order.limit if order.limit != known.limit else None, order.max_eta if order.max_eta != known.max_eta else None, self.state.below))
 
     def asks_which_limit(self, cart: dict | None, new: list[tuple[dict[str, Any], int]], leaving: str | None = None) -> bool:
         """"Add a vada under 500" with food in the cart. Genie asks what the limit is for, but only if that makes a difference."""
@@ -333,7 +336,7 @@ class OrderingSteps(Turn):
         if intent and cart and price > limit and len(new) == 1:  # chosen from a list: "the first one, under 300"
             dish, quantity = new[0]
             self.state.focus = dict(dish, where="offered")
-            self.ask(f"{quantity} × {dish['name']} costs {money(price)}, above {money(limit)}, so I haven't added it. Would you like something cheaper, or a new limit?",
+            self.ask(f"{quantity} × {dish['name']} costs {money(price)}, {self.over(price, limit)}, so I haven't added it. Would you like something cheaper, or a new limit?",
                      Pending(kind="clarify", data={"slot": "limit", "option": dish, "quantity": quantity, "choices": ["Something cheaper", "A new limit"]}))
             return True
         if intent is None or cart is None or limit <= others:
@@ -343,7 +346,7 @@ class OrderingSteps(Turn):
             self.state.order.limit = limit
             return False
         names = join_words([f"{quantity} × {dish['name']}" for dish, quantity in new])
-        self.ask(f"{names} would make your total {money(total)}. Is {money(limit)} your limit for {'that dish' if len(new) == 1 else 'those dishes'} alone? (yes/no)",
+        self.ask(f"{names} would make your total {money(total)}. Is {self.limit_text(limit)} your limit for {'that dish' if len(new) == 1 else 'those dishes'} alone? (yes/no)",
                  Pending(kind="clarify", data={"on_yes": intent.model_copy(update={"limit_scope": "item"}).model_dump(exclude_none=True), "whole_order": limit}
                          | ({"option": new[0][0], "quantity": new[0][1]} if len(new) == 1 and leaving is None else {})))
         return True
@@ -382,7 +385,7 @@ class OrderingSteps(Turn):
         args["max_price"] = max(1, cap) if cap is not None else None
         args["max_eta_minutes"] = rules.max_eta or intent.max_eta_minutes
         if intent.spice:
-            low, high = policy.SPICE_RANGE[intent.spice]
+            low, high = policy.spice_range(intent.spice)
             args["min_spice"], args["max_spice"] = low or None, high if high < 5 else None
         return {k: v for k, v in args.items() if v is not None}
 
@@ -569,7 +572,7 @@ class OrderingSteps(Turn):
         cart = self.state.cart if (self.state.cart or {}).get("restaurant_id") == menu["restaurant"]["id"] else None
         known = {base_name(line["name"]) for line in (cart or {}).get("items", [])} | ({base_name(unlike)} if unlike else set())
         anything = Intent(intent="order_food", max_total=wish.max_total, limit_scope=wish.limit_scope, max_eta_minutes=wish.max_eta_minutes,
-                          spice=wish.spice if wish.spice in ("less_spicy", "mild") else None)
+                          spice=wish.spice if wish.spice and policy.spice_range(wish.spice)[1] <= 2 else None)
         safe = [o for o in self.match_menu(menu, anything, cart, quantity).fits if base_name(o["name"]) not in known]
         if not safe:
             self.say(f"Nothing else at {menu['restaurant']['name']} fits your diet, allergies and limits.")
@@ -650,7 +653,7 @@ class OrderingSteps(Turn):
         lead = "Which one would you like?" if len(options) > 1 else "Would you like this one?"
         if intent.pick and len(options) > 1:
             options.sort(key=_EXTREME_ORDER[intent.pick])
-            lead = f"The {most(intent.pick)} of these is {with_reason(options[0], intent.pick)}. {lead}"
+            lead = f"{name_the_most(options, intent.pick)} {lead}"
         self.offer(options, None, preview, lead)
 
     async def explain_split(self, intents: list[Intent], plans: dict[str, list[tuple[dict, int]]], preview: bool) -> None:
@@ -748,8 +751,8 @@ class OrderingSteps(Turn):
     def ask_for_limit(self, dish: dict, quantity: int, preview: bool, details: dict[str, Any]) -> None:
         self.state.focus = dict(dish, where="offered")
         self.ask(
-            f"{quantity} × {dish['name']} would make your total {money(details.get('proposed_total'))}, above the "
-            f"{money(details.get('limit'))} limit you set for this order, so I haven't added it. "
+            f"{quantity} × {dish['name']} would make your total {money(details.get('proposed_total'))}, "
+            f"{self.over(details.get('proposed_total') or 0, details.get('limit') or 0, 'the ')} limit you set for this order, so I haven't added it. "
             "Would you like something cheaper, or a new limit?",
             Pending(kind="clarify", data={"slot": "limit", "option": dish, "quantity": quantity, "preview": preview,
                                           "choices": ["Something cheaper", "A new limit"]}),
@@ -809,7 +812,7 @@ class OrderingSteps(Turn):
         self.preview_due = False
         if cart is None:
             cart = await self.read_cart()
-        if cart and await self.ask_about_conflict(cart):
+        if cart and (await self.ask_about_conflict(cart) or self.ask_about_time(cart)):
             return
         outcome = await self.call("preview_order")
         if not outcome.ok:
@@ -825,12 +828,8 @@ class OrderingSteps(Turn):
         facts = (f"{items_text(p['items'])} from {p['restaurant_name']}, total {money(p['total'])}, arriving in about "
                  f"{p['eta_minutes']} minutes at {p['delivery_address']}")
         self.say(f"Here's your order: {facts}.")
-        max_eta = self.state.order.max_eta
-        if max_eta and p["eta_minutes"] > max_eta:
-            self.say(f"That is longer than the {max_eta} minutes you asked for.")
-        unlisted = unverifiable_allergens(list(self.user.allergens)) + self.state.chat.unchecked
-        if unlisted:
-            self.say(f"The menus don't list {join_words(dict.fromkeys(unlisted), 'or')}, so I couldn't check this order for it.")
+        self.state.chat.warned = []  # before an order it is always said
+        self.warn_unlisted("this order")
         if p["high_value"]:
             self.say(f"It's above {money(get_settings().high_value_threshold)}, so I'll ask you to confirm twice.")
         self.ask(
@@ -841,6 +840,17 @@ class OrderingSteps(Turn):
                 "items": [line_as_option(line, p) for line in p["items"]]}),
             again=f"Your order is still waiting: {items_text(p['items'])}, {money(p['total'])}. Shall I place it? (yes/no)",
         )
+
+    def ask_about_time(self, cart: dict[str, Any]) -> bool:
+        """The order would come later than the user wants. Whether that is fine is a question of its own, before "Shall I place it?"."""
+        wanted, needs = self.state.order.max_eta, cart["eta_minutes"]
+        if not wanted or needs <= wanted:
+            return False
+        self.cards.append({"type": "cart", "cart": cart})
+        self.ask(f"Your order of {items_text(cart['items'])} needs about {needs} minutes. That is longer than the {wanted} minutes you asked for. Is {needs} minutes fine? (yes/no)",
+                 Pending(kind="clarify", data={"slot": "minutes", "needs_minutes": needs, "intent": {"intent": "checkout"},
+                                               "on_yes": {"intent": "checkout", "max_eta_minutes": max(5, min(needs, 240))}}))
+        return True
 
     async def place(self, confirmation_id: str, approval_id: str | None) -> None:
         """Runs only after a clear yes to a purchase or high-value question."""
@@ -866,7 +876,7 @@ class OrderingSteps(Turn):
             return
         order = data["order"]
         self.state.forget_order()  # limits, "no peanuts" for this order and the budget approval end here
-        self.state.last_order_id = order["order_id"]
+        self.state.remember_placed(order)
         self.cards.append({"type": "order", "order": order})
         prefix = ("That order was already placed, so here it is again (no duplicate)." if data["status"] == "already_placed"
                   else "Order placed!")
@@ -875,6 +885,15 @@ class OrderingSteps(Turn):
                  "the kitchen starts preparing.")
 
     # ------------------------------------------------------------------------- nothing found, and choosing
+
+    def warn_unlisted(self, what: str) -> None:
+        """No menu lists fish or sesame, so only a name can show them. Said with the first list, and with every order."""
+        unlisted = [word for word in dict.fromkeys(unverifiable_allergens(list(self.user.allergens)) + self.state.chat.unchecked)
+                    if word not in self.state.chat.warned]
+        if unlisted:
+            self.state.chat.warned += unlisted
+            self.say(f"The menus don't list {join_words(unlisted, 'or')}, so I couldn't check this order for it." if what == "this order" else
+                     f"The menus don't list {join_words(unlisted, 'or')}, so I could check only the names of {what}.")
 
     async def nothing_found(self, intent: Intent, cart: dict | None, data: dict, args: dict, quantity: int, preview: bool) -> None:
         """Say which rule removed the matches, then offer up to three dishes that keep every rule."""
@@ -885,10 +904,9 @@ class OrderingSteps(Turn):
         cheapest = None
         if excluded.get("price") and args.get("max_price"):
             cheapest = await self.cheapest(args)
-            left = (self.state.order.limit or 0) - (cart["total"] if cart else 0)
             if cheapest and cart and self.state.order.limit:
-                self.say(f"Your cart is {money(cart['total'])} and your limit for this order is {money(self.state.order.limit)}, so "
-                         f"{money(max(left, 0))} is left. The cheapest match is {cheapest['name']} at {money(cheapest['price'])}.")
+                self.say(f"Your cart is {money(cart['total'])} and your limit for this order is {self.limit_text(self.state.order.limit)}, so "
+                         f"{self.left_text(self.state.order.limit, cart['total'])} is left. The cheapest match is {cheapest['name']} at {money(cheapest['price'])}.")
                 self.ask("Would you like a different limit, or shall I leave the cart as it is?",
                          Pending(kind="clarify", data={"slot": "limit", "option": cheapest, "quantity": quantity, "preview": preview,
                                                        "choices": ["A different limit", "Leave the cart as it is"]}))
@@ -896,7 +914,7 @@ class OrderingSteps(Turn):
             if cheapest:
                 each = " each" if quantity > 1 else ""
                 self.say(f"The cheapest {one} near you is {cheapest['name']} at {money(cheapest['price'])}{each}, "
-                         f"above {money(args['max_price'])}{each}.")
+                         f"{self.over(cheapest['price'], args['max_price'])}{each}.")
             else:
                 self.say(f"No {one} fits all your limits." if named else "Nothing here fits all of that.")
         elif self.reason_given:
@@ -912,7 +930,9 @@ class OrderingSteps(Turn):
                 self.say(f"All the {what} near you contain{'' if several else 's'} {reason}{'them' if several else 'it'}.")
         elif excluded.get("diet") and named:
             strictest = max(rules.diets, key=lambda d: STRICTNESS[d])
-            self.say(f"The {what} options near you don't fit your {DIET_WORDS.get(strictest, strictest)} diet, so I won't add them.")
+            diet, egg = DIET_WORDS.get(strictest, strictest), excluded.get("diet_reasons") == ["contains egg"]
+            self.say(f"The {what} options near you contain egg, so they don't fit your {diet} diet and I won't add them." if egg else
+                     f"The {what} options near you don't fit your {diet} diet, so I won't add them.")
         elif excluded.get("eta") or excluded.get("spice"):
             wanted = [f"arrives within {args['max_eta_minutes']} minutes"] if excluded.get("eta") and args.get("max_eta_minutes") else []
             if excluded.get("spice"):
@@ -930,7 +950,9 @@ class OrderingSteps(Turn):
                 return
         options = await self.related(intent, args)
         if options:
-            self.offer(options, quantity, preview, "Would you like one of these instead?")
+            other = intent.cuisine and not intent.dish_query and not any(o["cuisine"] == intent.cuisine for o in options)  # rice, for someone who wants a dessert
+            self.offer(options, quantity, preview, f"These are not {food_words(intent.cuisine)}, but they fit your rules. Would you like one of them?" if other
+                       else "Would you like one of these instead?")
         else:
             await self.ask_about_a_limit(intent, args, cheapest, quantity, preview)
 
@@ -996,6 +1018,7 @@ class OrderingSteps(Turn):
         self.state.last_options = options
         self.state.focus = dict(options[0], where="offered") if len(options) == 1 else None
         self.note_shown(options)
+        self.warn_unlisted("these dishes" if len(options) > 1 else "this dish")
         self.cards.append({"type": "options", "options": options})
         answer = "Say yes to choose it, or tell me something else." if len(options) == 1 else "Reply with a number, or tell me something else."
         self.ask(
@@ -1146,6 +1169,19 @@ def with_reason(dish: dict[str, Any], pick: str, *, place_first: bool = False) -
     if place_first:
         return f"{dish['restaurant_name']} is {dish['name']}{comma} {reason}"
     return f"{dish['name']} from {dish['restaurant_name']}{comma} {reason}"
+
+
+def name_the_most(options: list[dict[str, Any]], pick: str) -> str:
+    """The answer to "which of these is the cheapest?". If several are, it names them all."""
+    top = min(_EXTREME_ORDER[pick](o)[0] for o in options)
+    first = [o for o in options if _EXTREME_ORDER[pick](o)[0] == top]
+    if len(first) == 1:
+        return f"The {most(pick)} of these is {with_reason(first[0], pick)}."
+    places = list(dict.fromkeys(o["restaurant_name"] for o in first))
+    names = join_words([o["name"] for o in first]) + f" from {places[0]}" if len(places) == 1 else join_words([f"{o['name']} from {o['restaurant_name']}" for o in first])
+    equal = {"cheapest": f"{money(first[0]['price'])} each", "priciest": f"{money(first[0]['price'])} each", "fastest": f"about {first[0].get('eta_minutes')} minutes",
+             "nearest": f"{first[0].get('distance_km')} km away", "best": f"rated {first[0]['rating']}"}.get(pick, f"spice {first[0]['spice_level']} of 5")
+    return f"There's a tie for the {most(pick)} of these: {names}, {equal}."
 
 
 def _pick(options: list[dict[str, Any]], pick: str) -> dict[str, Any]:

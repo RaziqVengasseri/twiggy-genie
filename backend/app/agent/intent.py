@@ -42,7 +42,7 @@ IntentName = Literal[
     "confirm", "decline", "greeting", "help", "other",
 ]
 READ_ONLY_INTENTS = {"browse", "recommend", "ask_price", "ask_info", "view_cart", "track_order"}
-Spice = Literal["mild", "medium", "spicy", "less_spicy", "more_spicy"]
+SPICE_WORDS = ("mild", "medium", "spicy", "less_spicy", "more_spicy")
 Diet = Literal["veg", "jain", "eggetarian", "nonveg"]
 VEGAN_AVOIDS = ("dairy", "egg")
 Compare = Literal["cheaper", "faster", "different"]
@@ -80,7 +80,7 @@ class Intent(BaseModel):
     taste: bool = False  # "I like dosas", "I prefer mild food": no order yet
     cuisine: str | None = None
     meal_type: Literal["breakfast", "lunch", "dinner", "snack", "dessert"] | None = None
-    spice: Spice | None = None
+    spice: str | None = None  # one of SPICE_WORDS, or levels as the menus give them: "0-0", "3-5"
     qualities: list[str] = Field(default_factory=list)
     recommendation_requested: bool = False
     is_vague: bool = False
@@ -94,6 +94,7 @@ class Intent(BaseModel):
     every: bool = False  # "remove all the dosas", "cancel all my orders": more than one may be meant
     # Limits for this order
     max_total: int | None = Field(default=None, ge=1, le=100_000)
+    limit_below: bool = False  # "under 300": 300 itself is too much
     limit_scope: Literal["item", "order"] | None = None  # "under 150 each" vs "keep the total under 500"
     limit_wish: Literal["remove", "keep", "change"] | None = None  # "no limit", "keep my limit", "raise my limit" (to what?)
     max_eta_minutes: int | None = Field(default=None, ge=5, le=240)
@@ -115,6 +116,9 @@ class Intent(BaseModel):
     # "the cheapest dosa" means of all dosas. "the cheapest one" also has target_reference "one": of the list just shown.
     pick: Literal["cheapest", "priciest", "mildest", "spiciest", "fastest", "best", "nearest"] | None = None
     held: Literal["no", "if", "maybe", "undo"] | None = None  # why a command is no request, see mood.py
+    # Orders that are placed: "my first order", "the other one". Only code sets `order_ids`, after the user chose from a list.
+    which_order: Literal["first", "second", "third", "previous", "other", "last", "unclear"] | None = None
+    order_ids: list[str] = Field(default_factory=list)
     # Questions
     is_question: bool = False
     topic: str | None = None
@@ -142,6 +146,13 @@ class Intent(BaseModel):
     @classmethod
     def _known_topic(cls, value: str | None) -> str | None:
         return value if value in BASIC_TOPICS or value in TOPICS or value in _ONLY_THE_RULES_SAY else None
+
+    @field_validator("spice")
+    @classmethod
+    def _known_spice(cls, value: str | None) -> str | None:
+        if value is None or value in SPICE_WORDS or re.fullmatch(r"[0-5]-[0-5]", value):
+            return value
+        raise ValueError("unknown spice")
 
     @field_validator("cuisine")
     @classmethod
@@ -245,7 +256,7 @@ _PROPERTIES: dict[str, Any] = {
         "required": ["dish", "quantity"], "additionalProperties": False}},
     "cuisine": _nullable("string", CUISINES),
     "meal_type": _nullable("string", ["breakfast", "lunch", "dinner", "snack", "dessert"]),
-    "spice": _nullable("string", ["mild", "medium", "spicy", "less_spicy", "more_spicy"]),
+    "spice": _nullable("string", list(SPICE_WORDS)),
     "qualities": _list_of(QUALITIES),
     "is_vague": {"type": "boolean"},
     "restaurant_name": _nullable("string"),
@@ -449,13 +460,19 @@ def merge_intents(llm_intent: Intent | None, rules_intent: Intent) -> Intent:
         return stricter(rules.model_copy(update={"intent": "leave_as_is", "held": "maybe", "topic": "order", "source": "llm+rules"}),
                         llm_intent)
 
+    says_how = rules.max_total or rules.max_eta_minutes or rules.allergens or rules.diet or rules.unchecked or rules.avoid_dishes or rules.spice
+    if says_how and merged.intent in ("confirm", "decline", "greeting", "help", "other"):  # "yes, only if it's under 250": the limit must not get lost
+        merged.intent = rules.intent
+    elif rules.only_rules and not (llm_intent.has_food_signal() or llm_intent.target_reference or rules.is_question):
+        merged.intent, merged.compare = rules.intent, None  # "it must be under 250" asks for no other dish
     if merged.topic in TOPICS and merged.intent in ("other", "greeting", "help"):
         merged.intent = "ask_info"  # the model named a subject from the closed list, and code has the answer to it
 
     # 2. Details. Only the rules fill these in; the model is not asked for them.
     for name in ("held", "limit_scope", "limit_wish", "unchecked", "avoid_dishes", "relax", "special_requests", "size",
                  "quantity_change", "too_many", "pick", "other_restaurant", "goes_with_cart", "keep", "every", "asked_allergens", "asked_diet",
-                 "recommendation_requested", "unread", "one_of", "only", "definite", "exactly", "taste", "min_rating", "options", "side_topic", "what_if"):
+                 "recommendation_requested", "unread", "one_of", "only", "definite", "exactly", "taste", "min_rating", "options", "side_topic", "what_if",
+                 "which_order"):
         setattr(merged, name, getattr(rules, name))
     # Both read these. After a clear command the rules' value wins, otherwise it only fills gaps.
     for name in ("dish_query", "quantity", "other_items", "cuisine", "meal_type", "spice", "qualities",
@@ -477,6 +494,8 @@ def merge_intents(llm_intent: Intent | None, rules_intent: Intent) -> Intent:
     if merged.intent in ("change_quantity", "remove_item", "swap_item", "refine") and rules.certain:
         # An edit names its dish through the rules; a dish only the model saw may come from the context.
         merged.dish_query = rules.dish_query
+    if merged.intent in ("cancel_order", "track_order") and rules.certain:  # and so does "my dosa order"
+        merged.dish_query, merged.other_items, merged.restaurant_name = rules.dish_query, rules.other_items, rules.restaurant_name
 
     # 3. Limits and restrictions: both readings apply, so they can only get stricter.
     merged.max_total = rules.max_total if rules.limit_wish else _lowest(llm_intent.max_total, rules.max_total)

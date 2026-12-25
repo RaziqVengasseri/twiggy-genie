@@ -34,6 +34,7 @@ PendingKind = Literal[
 _CARD_WITH_BUTTONS = {"purchase_confirmation": "preview", "high_value_confirmation": "approval", "budget_approval": "approval",
                       "choose_option": "options"}
 HISTORY_LENGTH = 6
+ORDERS_REMEMBERED = 6
 
 
 BEFORE_AN_ORDER = ("purchase_confirmation", "high_value_confirmation")  # a yes to these places the order
@@ -48,7 +49,8 @@ class Pending(BaseModel):
     @property
     def asks(self) -> str:
         """What a yes or a no is about. The question about a limit has its own words for no ("keep it")."""
-        return "limit" if self.data.get("slot") == "limit" else self.kind
+        slot = self.data.get("slot")
+        return slot if slot in ("limit", "order") else self.kind
 
     @property
     def dishes(self) -> list[dict[str, Any]]:
@@ -71,7 +73,8 @@ class Pending(BaseModel):
         if any(card["type"] == _CARD_WITH_BUTTONS.get(self.kind) for card in cards):
             return []
         if self.kind == "clarify" and not self.data.get("on_yes"):
-            return self.data.get("choices", [])[:6]
+            choices = self.data.get("choices", [])[:6]
+            return [str(n) for n in range(1, len(choices) + 1)] if self.data.get("slot") == "order" else choices
         options = self.data.get("options", []) if self.kind == "choose_option" else []
         return [str(n) for n in range(1, len(options) + 1)][:6] if len(options) > 1 else ["Yes", "No"]
 
@@ -80,6 +83,7 @@ class ChatMemory(BaseModel):
     diet: Diet | None = None
     allergens: list[str] = Field(default_factory=list)
     unchecked: list[str] = Field(default_factory=list)  # told to us, but menus do not list it
+    warned: list[str] = Field(default_factory=list)  # the user already knows that these can't be checked
 
     def add(self, other: ChatMemory) -> None:
         """Facts about the person only add up, so nothing told in one message can be lost to another."""
@@ -118,10 +122,20 @@ class ConversationState(BaseModel):
     last_options: list[dict[str, Any]] = Field(default_factory=list)
     cart: dict[str, Any] | None = None  # a copy for understanding words only; decisions read the real cart
     queue: list[dict[str, Any]] = Field(default_factory=list)  # steps that wait for the answer to `pending`
-    last_order_id: str | None = None
+    placed: list[dict[str, Any]] = Field(default_factory=list)  # the orders of this chat, oldest first: "my first order", "the dosa order"
+    below: int | None = None  # the number in the user's last "under 300". The limit is kept as 299, and replies say 300
+    last_order_id: str | None = None  # the placed order that "it" means
     current_intent: str | None = None
     history: list[dict[str, str]] = Field(default_factory=list)  # recent questions and their answers
     turns: int = 0
+
+    def remember_placed(self, order: dict[str, Any]) -> None:
+        """This order was placed or looked up, so "it" means this one in the next message."""
+        self.last_order_id = order["order_id"]
+        known = {name: order[name] for name in ("order_id", "restaurant_name", "placed_at")}
+        known["items"] = [{"name": line["name"], "quantity": line["quantity"]} for line in order["items"]]
+        if all(other["order_id"] != order["order_id"] for other in self.placed):
+            self.placed = sorted([*self.placed, known], key=lambda one: one["placed_at"])[-ORDERS_REMEMBERED:]
 
     def note_answer(self, kind: str, answer: str) -> None:
         self.history = [*self.history, {"question": kind, "answer": answer}][-HISTORY_LENGTH:]

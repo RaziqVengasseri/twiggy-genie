@@ -23,7 +23,14 @@ from app.commerce.errors import CommerceError
 from app.commerce.free_text import SPELLINGS
 from app.commerce.free_text import read as read_free_text
 from app.commerce.geo import haversine_km, travel_minutes
-from app.commerce.rules import allergens_in_dish, diet_allows, dish_violations, normalize_allergens, unverifiable_note
+from app.commerce.rules import (
+    against_the_diet,
+    allergens_in_dish,
+    diet_allows,
+    dish_violations,
+    normalize_allergens,
+    unverifiable_note,
+)
 from app.commerce.text_safety import UNTRUSTED_NOTICE
 from app.commerce.views import (
     AppliedConstraints,
@@ -218,14 +225,14 @@ def _why_not(d: Dish, r: Restaurant, eta: int, f: SearchFilters, wish: _Wish, us
     return "eta" if f.max_eta_minutes is not None and eta > f.max_eta_minutes else None
 
 
-def _name_notes(city: str, wish: _Wish, left_out: Counter[str], allergens: set[str], *, exact: bool, results: bool) -> list[str]:
+def _name_notes(city: str, wish: _Wish, left_out: Counter[str], reasons: dict[str, set[str]], *, exact: bool, results: bool) -> list[str]:
     """Say it when a search did not find what was asked for, so that no client swaps a dish without telling the user."""
     notes = []
     if wish.unknown:
         notes.append(f"No dish, cuisine or restaurant in {city} is called: {', '.join(wish.unknown)}. "
                      + ("The results match only the other words. " if results else "")
                      + "Use the filters and sort_by for spice, price, time and rating, and tell the user if there is no such dish.")
-    why = ", ".join(f"{number} for {_LEFT_OUT_FOR[reason]}" + (f" ({', '.join(sorted(allergens))})" if reason == "allergens" else "")
+    why = ", ".join(f"{number} for {_LEFT_OUT_FOR[reason]}" + (f" ({', '.join(sorted(reasons[reason]))})" if reasons.get(reason) else "")
                     for reason, number in left_out.most_common())
     if not exact and results:
         notes.append(f"No dish that fits has all the words of '{wish.text}'.{f' Left out: {why}.' if why else ''} The results share only "
@@ -250,7 +257,7 @@ def search(session: Session, user: UserContext, f: SearchFilters) -> SearchOut:
 
     ex = SearchExclusions()
     left_out: Counter[str] = Counter()  # dishes with every word that was asked for, by what removed them
-    left_out_allergens: set[str] = set()
+    left_out_reasons: dict[str, set[str]] = {"allergens": set(), "diet": set()}
     found: list[tuple[RestaurantOut, list[tuple[float, bool, DishOut]]]] = []
     for r in wish.places:
         if wish.cuisines and not any(c.lower() in r.cuisine.lower() for c in wish.cuisines):
@@ -271,7 +278,11 @@ def search(session: Session, user: UserContext, f: SearchFilters) -> SearchOut:
                 if reason == "allergens":
                     contains = allergens_in_dish(name=d.name, veg_type=d.veg_type, allergens=list(d.allergens or []), user_allergens=excluded_allergens)
                     ex.allergen_names = sorted({*ex.allergen_names, *contains})
-                    left_out_allergens |= set(contains) if d.id in called else set()
+                    left_out_reasons[reason] |= set(contains) if d.id in called else set()
+                if reason == "diet":
+                    against = {against_the_diet(d.veg_type)}
+                    ex.diet_reasons = sorted({*ex.diet_reasons, *against})
+                    left_out_reasons[reason] |= against if d.id in called else set()
                 continue
             relevance = _query_score(wish.tokens, d, r) if f.sort_by == "best" else _name_match(wish.tokens, d)
             scored.append((relevance, d.id in called, dish_out(d, user, r_out.travel_minutes)))
@@ -301,7 +312,7 @@ def search(session: Session, user: UserContext, f: SearchFilters) -> SearchOut:
     notes = [unverifiable_note(excluded_allergens)]
     if said.vegan:
         notes.append("No menu has a vegan label. These are vegetarian dishes without dairy and egg on their allergen list; tell the user this.")
-    notes += _name_notes(user.city, wish, +left_out if wish.wanted else Counter(), left_out_allergens, exact=exact, results=bool(results))
+    notes += _name_notes(user.city, wish, +left_out if wish.wanted else Counter(), left_out_reasons, exact=exact, results=bool(results))
     if wish.cuisines and not any(c.lower() in r.cuisine.lower() for c in wish.cuisines for r in in_city):
         known = ", ".join(sorted({r.cuisine for r in in_city}))
         notes.append(f"No restaurant in {user.city} has the cuisine '{' or '.join(wish.cuisines)}'. Cuisines there: {known}.")

@@ -53,6 +53,7 @@ class AppliedConstraints(BaseModel):
 class SearchExclusions(BaseModel):
     closed_restaurants: int = 0
     diet: int = 0
+    diet_reasons: list[str] = Field(default_factory=list, description="Why those dishes do not fit the diet, such as 'contains egg'")
     allergens: int = 0
     allergen_names: list[str] = Field(default_factory=list, description="Which of the user's allergens those dishes contain")
     price: int = 0

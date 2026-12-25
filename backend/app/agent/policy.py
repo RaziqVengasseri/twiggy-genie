@@ -32,6 +32,7 @@ class ActiveRules:
     avoid: tuple[str, ...]
     limit: int | None
     max_eta: int | None
+    below: int | None = None  # the user said "under 300", which is kept as 299
     unlisted: tuple[str, ...] = ()  # told in this chat, but on no menu ("mushroom"): only a dish's name can show it
 
     def problems(self, dish: Mapping[str, Any]) -> list[str]:
@@ -42,7 +43,8 @@ class ActiveRules:
                 name=dish["name"], diet=diet, user_allergens=[], veg_type=dish["veg_type"],
                 jain_friendly=bool(dish.get("jain_friendly")), allergens=list(dish.get("allergens") or []),
             ):
-                found.append("isn't Jain-friendly" if "Jain" in violation.message else f"isn't {DIET_WORDS.get(diet, diet)}")
+                egg = violation.code == "DIET_VIOLATION" and dish["veg_type"] != "nonveg" and "egg" in (dish.get("allergens") or [])
+                found.append("contains egg" if egg else "isn't Jain-friendly" if "Jain" in violation.message else f"isn't {DIET_WORDS.get(diet, diet)}")
         clash = allergens_in_dish(name=dish["name"], veg_type=dish["veg_type"], allergens=list(dish.get("allergens") or []),
                                   user_allergens=[*self.allergens, *self.unlisted])
         if clash:
@@ -61,15 +63,15 @@ class ActiveRules:
             labels.append(f"no {allergens_text(self.allergens, 'or')}")
         labels += [f"no {'Chinese' if word == 'chinese' else word}" for word in self.avoid]
         if self.limit:
-            labels.append(f"total up to {money(self.limit)}")
+            labels.append(f"total under {money(self.below)}" if self.below == self.limit + 1 else f"total up to {money(self.limit)}")
         if self.max_eta:
             labels.append(f"within {self.max_eta} minutes")
         return labels
 
 
-def labels(diet: str | None, allergens: Any, avoid: Any = (), limit: int | None = None, max_eta: int | None = None) -> list[str]:
+def labels(diet: str | None, allergens: Any, avoid: Any = (), limit: int | None = None, max_eta: int | None = None, below: int | None = None) -> list[str]:
     """The same short labels for a few single facts."""
-    return ActiveRules((diet,) if diet else (), tuple(allergens), tuple(avoid), limit, max_eta).in_words()
+    return ActiveRules((diet,) if diet else (), tuple(allergens), tuple(avoid), limit, max_eta, below).in_words()
 
 
 def active_rules(user: UserContext, state: ConversationState) -> ActiveRules:
@@ -80,6 +82,7 @@ def active_rules(user: UserContext, state: ConversationState) -> ActiveRules:
         avoid=tuple(order.avoid),
         limit=order.limit,
         max_eta=order.max_eta,
+        below=state.below,
         unlisted=tuple(chat.unchecked),
     )
 
@@ -89,8 +92,21 @@ def active_rules(user: UserContext, state: ConversationState) -> ActiveRules:
 SPICE_RANGE = {"spicy": (3, 5), "more_spicy": (4, 5), "medium": (2, 3), "less_spicy": (0, 2), "mild": (0, 1)}
 
 
+def spice_range(spice: str) -> tuple[int, int]:
+    """The lowest and the highest level that a wish allows. "0-2" are levels that the user gave as numbers."""
+    low, _, high = spice.partition("-")
+    return SPICE_RANGE.get(spice) or (int(low), int(high))
+
+
+def spice_words(spice: str) -> str:
+    if spice in SPICE_RANGE:
+        return {"medium": "medium spicy", "less_spicy": "not too spicy", "more_spicy": "very spicy"}.get(spice, spice)
+    low, high = spice_range(spice)
+    return f"spice level {low}" + ("" if low == high else " or more" if high == 5 else f" to {high}")
+
+
 def spice_fits(dish: Mapping[str, Any], spice: str) -> bool:
-    low, high = SPICE_RANGE[spice]
+    low, high = spice_range(spice)
     return low <= dish["spice_level"] <= high
 
 
@@ -157,7 +173,7 @@ def search_filters(wishes: Mapping[str, Any]) -> dict[str, int] | None:
     The search returns only a few dishes per restaurant. Filtering its answer afterwards would miss dishes and make
     "I couldn't find anything" untrue, so the search has to do the filtering.
     """
-    low, high = SPICE_RANGE.get(wishes.get("spice", ""), (0, 5))
+    low, high = spice_range(wishes.get("spice") or "0-5")
     low, high = max(low, wishes.get("spice_above", -1) + 1), min(high, wishes.get("spice_below", 6) - 1)
     price = min(wishes.get("price_below", 10**6) - 1, wishes.get("price_upto", 10**6))
     minutes = min(wishes.get("minutes_below", 10**6) - 1, wishes.get("minutes_upto", 10**6))
@@ -168,12 +184,11 @@ def search_filters(wishes: Mapping[str, Any]) -> dict[str, int] | None:
     return {name: value for name, value in filters.items() if value is not None}
 
 
-def wish_words(wishes: Mapping[str, Any]) -> list[str]:
-    spice = {"medium": "medium spicy", "less_spicy": "not too spicy", "more_spicy": "very spicy"}
-    words = {"price_below": lambda v: f"cheaper than {money(v)}", "price_upto": lambda v: f"up to {money(v)}",
+def wish_words(wishes: Mapping[str, Any], below: int | None = None) -> list[str]:
+    words = {"price_below": lambda v: f"cheaper than {money(v)}", "price_upto": lambda v: f"under {money(v + 1)}" if below == v + 1 else f"up to {money(v)}",
              "minutes_below": lambda v: f"faster than {v} minutes" if v != _UNKNOWN_TIME else "faster",
              "spice_below": lambda v: f"less spicy than level {v}", "spice_above": lambda v: f"spicier than level {v}",
-             "spice": lambda v: spice.get(v, v), "restaurant": lambda v: "from the same restaurant",
+             "spice": spice_words, "restaurant": lambda v: "from the same restaurant",
              "restaurant_not": lambda v: "from another restaurant"}
     return [words[name](value) for name, value in wishes.items()]
 
@@ -204,9 +219,9 @@ def context_view(user: UserContext, state: ConversationState) -> dict[str, Any]:
     return {
         "saved": {"diet": user.diet, "allergens": list(user.allergens), "default_budget": user.default_budget, "city": user.city},
         "chat": labels(chat.diet, chat.allergens) + [f"{word} (not listed on menus)" for word in chat.unchecked],
-        "order": labels(order.diet, order.allergens, order.avoid, order.limit, order.max_eta)
+        "order": labels(order.diet, order.allergens, order.avoid, order.limit, order.max_eta, state.below)
         + ([f"approved up to {money(order.approved_budget)}"] if order.approved_budget else []),
-        "wishes": (["non-veg"] if order.request.get("diet") == "nonveg" else []) + wish_words(_all_wishes(order)),
+        "wishes": (["non-veg"] if order.request.get("diet") == "nonveg" else []) + wish_words(_all_wishes(order), state.below),
         "restaurant": (order.restaurant or {}).get("name"),
         "current_intent": state.current_intent,
         "recent_answers": state.history,

@@ -47,7 +47,7 @@ def test_the_same_seed_gives_the_same_orders():
 def test_the_check_itself_notices_mistakes():
     """A sentence whose stated meaning is wrong must be reported, part by part."""
     said = "order two masala dosas under 300 in 30 minutes, no peanuts"
-    means = {"limit": 300, "minutes": 30, "allergy": {"peanut"}, "quantity": 2, "dish": "masala dosa"}
+    means = {"limit": 299, "minutes": 30, "allergy": {"peanut"}, "quantity": 2, "dish": "masala dosa"}
     assert misread(said, means) == []
     wrong = {"limit": 250, "minutes": 20, "allergy": {"dairy"}, "diet": "jain", "spice": "mild", "quantity": 3, "dish": "idli"}
     assert misread(said, wrong) == ["limit", "minutes", "allergy", "diet", "spice", "quantity", "dish"]
