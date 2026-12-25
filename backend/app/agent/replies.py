@@ -51,7 +51,7 @@ def option(dish: dict[str, Any], restaurant: dict[str, Any]) -> dict[str, Any]:
         "veg_type": dish["veg_type"], "jain_friendly": dish.get("jain_friendly", False), "allergens": dish["allergens"],
         "prep_minutes": dish["prep_minutes"], "rating": dish["rating"], "eta_minutes": dish.get("eta_minutes"),
         "restaurant_id": restaurant["id"], "restaurant_name": restaurant["name"], "cuisine": restaurant["cuisine"],
-        "distance_km": restaurant.get("distance_km"),
+        "distance_km": restaurant.get("distance_km"), "place_rating": restaurant.get("rating"),
     }
 
 

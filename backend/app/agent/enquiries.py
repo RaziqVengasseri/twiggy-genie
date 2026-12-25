@@ -177,7 +177,14 @@ class EnquirySteps(CartSteps):
             self.say(f"No {kind} in {self.user.city} is open with dishes that fit you right now.")
             return
         first, order = places[0], _extreme(wish)
-        lead = {"best": f"The best rated {kind} for you is {first['restaurant']['name']}, rated {first['restaurant']['rating']}.",
+        top = {"best": lambda m: m["restaurant"]["rating"], "fastest": lambda m: m["fastest_eta_minutes"], "cheapest": lambda m: m["dishes"][0]["price"]}.get(order or "")
+        equal = [m["restaurant"]["name"] for m in places if top and top(m) == top(first)]
+        names, both = join_words(equal), "both" if len(equal) == 2 else "all"
+        lead = {"best": f"The best rated {kind}s for you are {names}, {both} rated {first['restaurant']['rating']}.",
+                "fastest": f"{names} are the fastest: food in about {first['fastest_eta_minutes']} minutes.",
+                "cheapest": f"{names} have the lowest price: a dish for {money(first['dishes'][0]['price'])}.",
+                }[str(order)] if len(equal) > 1 else {
+                "best": f"The best rated {kind} for you is {first['restaurant']['name']}, rated {first['restaurant']['rating']}.",
                 "nearest": f"The nearest {kind} for you is {first['restaurant']['name']}, {first['restaurant']['distance_km']} km away.",
                 "fastest": f"{first['restaurant']['name']} is the fastest: food in about {first['fastest_eta_minutes']} minutes.",
                 "cheapest": f"{first['restaurant']['name']} has the lowest price: {first['dishes'][0]['name']} at {money(first['dishes'][0]['price'])}.",

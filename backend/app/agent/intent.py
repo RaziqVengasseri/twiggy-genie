@@ -90,6 +90,7 @@ class Intent(BaseModel):
     min_rating: float | None = Field(default=None, ge=1, le=5)  # "from a place rated 4.5 or more"
     other_restaurant: bool = False  # "from another restaurant"
     goes_with_cart: bool = False  # "a dessert to go with it"
+    best_place: bool = False  # "a dosa from the best rated restaurant": the rating of the place counts, not that of the dish
     keep: list[str] = Field(default_factory=list)  # "remove everything except the dosa"
     every: bool = False  # "remove all the dosas", "cancel all my orders": more than one may be meant
     # Limits for this order
@@ -470,7 +471,7 @@ def merge_intents(llm_intent: Intent | None, rules_intent: Intent) -> Intent:
 
     # 2. Details. Only the rules fill these in; the model is not asked for them.
     for name in ("held", "limit_scope", "limit_wish", "unchecked", "avoid_dishes", "relax", "special_requests", "size",
-                 "quantity_change", "too_many", "pick", "other_restaurant", "goes_with_cart", "keep", "every", "asked_allergens", "asked_diet",
+                 "quantity_change", "too_many", "pick", "best_place", "other_restaurant", "goes_with_cart", "keep", "every", "asked_allergens", "asked_diet",
                  "recommendation_requested", "unread", "one_of", "only", "definite", "exactly", "taste", "min_rating", "options", "side_topic", "what_if",
                  "which_order"):
         setattr(merged, name, getattr(rules, name))

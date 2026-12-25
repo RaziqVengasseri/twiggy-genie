@@ -440,6 +440,12 @@ class OrderingSteps(Turn):
         ranked, qualities, extreme = list(options), set(intent.qualities), _extreme(intent)
         if extreme:  # "the cheapest" has one right answer, so there is nothing for a model to choose
             ranked.sort(key=_EXTREME_ORDER[extreme])
+            if intent.best_place and ranked:
+                ranked.sort(key=lambda o: -(o.get("place_rating") or 0))  # the sort is stable: the best dish of the best rated place
+                rated = ranked[0].get("place_rating")
+                best = list(dict.fromkeys(o["restaurant_name"] for o in ranked if o.get("place_rating") == rated))
+                several = f"restaurants near you with {intent.dish_query} are {join_words(best)}, {'both' if len(best) == 2 else 'all'} rated"
+                self.say(f"The best rated {several if len(best) > 1 else f'restaurant near you with {intent.dish_query} is {best[0]}, rated'} {rated}.")
             return ranked if intent.dish_query or intent.pick else _meals_first(ranked, intent)
         if qualities & {"light", "healthy"}:
             ranked.sort(key=_lightest)

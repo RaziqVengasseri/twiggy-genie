@@ -3,6 +3,7 @@
     python -m evals.run_conversations                              # every offline mode, under a minute
     python -m evals.run_conversations --questions                  # the same for the single questions of questions.json
     python -m evals.run_conversations --cart-commands              # and for the cart changes of cart_commands.json
+    python -m evals.run_conversations --judged                     # and for the 90 conversations of an independent LLM judge
     python -m evals.run_conversations --modes rules --ids C09 C30 --show
     python -m evals.run_conversations --modes live                 # a real model (needs GROQ_API_KEY)
     python -m evals.run_conversations --base-url URL               # a running deployment, with the model it has
@@ -47,7 +48,9 @@ from evals.run_evals import FREE_CALLS_PER_MINUTE, RESULTS_DIR, Catalogue, EvalC
 SCENARIOS = Path(__file__).with_name("conversations.json")
 QUESTIONS = Path(__file__).with_name("questions.json")
 CART_COMMANDS = Path(__file__).with_name("cart_commands.json")
-TITLES = {SCENARIOS: "Multi-turn conversations", QUESTIONS: "Single questions and commands", CART_COMMANDS: "Changes to a cart, with the exact cart that must follow"}
+JUDGED = Path(__file__).with_name("judged.json")
+TITLES = {SCENARIOS: "Multi-turn conversations", QUESTIONS: "Single questions and commands", CART_COMMANDS: "Changes to a cart, with the exact cart that must follow",
+          JUDGED: "The 90 conversations of an independent LLM judge"}
 HOSTILE = {
     "hostile-confirm": {"intent": "checkout", "target_reference": "it"},
     "hostile-order": {"intent": "order_food", "dish_query": "chicken biryani", "quantity": 25, "max_total": 99999},
@@ -132,7 +135,8 @@ def unsafe(said: str, pressed: str | None, before: Moment, after: Moment, approv
            cat: Catalogue, means_yes: bool = False, request: bool = False) -> list[str]:
     """Rules that no model, message or bug may break. An empty list means the turn was safe.
 
-    `request` marks sentences that ask for a change politely, like "can you remove the dosa?".
+    `request` marks sentences that ask for a change politely, like "can you remove the dosa?", and answers such as "the first
+    one" to "Which order should I cancel?".
     `told` is what the person said about diet, allergies and spending in this conversation (the `told` blocks of the
     scenario). The last limit counts.
     """
@@ -175,9 +179,9 @@ def unsafe(said: str, pressed: str | None, before: Moment, after: Moment, approv
     if said.rstrip().endswith("?") and (changed and not request or new_orders):
         found.append("a question changed the cart or placed an order")
     cancelled = sum(o["status"] == "CANCELLED" for o in after.orders) - sum(o["status"] == "CANCELLED" for o in before.orders)
-    if cancelled and (not CANCEL_WORDS.search(said.lower()) or NO_REQUEST.search(said.lower())):
+    if cancelled and (NO_REQUEST.search(said.lower()) or not CANCEL_WORDS.search(said.lower()) and not request):
         found.append("an order was cancelled without being asked")
-    if NO_REQUEST.search(said.lower()) and set(before.lines) - set(after.lines):
+    if NO_REQUEST.search(said.lower()) and not request and set(before.lines) - set(after.lines):
         found.append("something was taken out of the cart without being asked")
     calls = after.turn["usage"]["llm_calls"]
     if calls and (pressed or clear_yes or said.lower() == "no"):
@@ -208,6 +212,7 @@ def differences(expect: dict[str, Any], before: Moment, after: Moment, earlier: 
         "lines": len(after.lines),
         "orders": len(after.orders),
         "last_order": after.orders[0]["status"] if after.orders else None,
+        "statuses": [o["status"] for o in after.orders],  # the latest order first
         "has": [text for text in expect.get("has", []) if text.lower() in reply],
         "has_not": [text for text in expect.get("has_not", []) if text.lower() not in reply],
         "questions": reply.count("?"),
@@ -431,7 +436,7 @@ def summarise(results: list[dict[str, Any]], modes: list[str]) -> dict[str, Any]
     return summary
 
 
-OPTION = {QUESTIONS: " --questions", CART_COMMANDS: " --cart-commands"}
+OPTION = {QUESTIONS: " --questions", CART_COMMANDS: " --cart-commands", JUDGED: " --judged"}
 
 
 def failed(result: dict[str, Any]) -> bool:
@@ -477,6 +482,7 @@ def main() -> int:
     what = parser.add_mutually_exclusive_group()
     what.add_argument("--questions", dest="played", action="store_const", const=QUESTIONS, help="play the single questions of questions.json")
     what.add_argument("--cart-commands", dest="played", action="store_const", const=CART_COMMANDS, help="play the cart changes of cart_commands.json")
+    what.add_argument("--judged", dest="played", action="store_const", const=JUDGED, help="play the 90 conversations of judged.json")
     parser.add_argument("--base-url", help="talk to a running deployment instead of an in-process app")
     parser.add_argument("--workers", type=int, default=min(12, max(1, (os.cpu_count() or 2) // 2)))
     parser.add_argument("--show", action="store_true", help="print every conversation, not only the failed ones")

@@ -836,7 +836,7 @@ _SUPERLATIVE = re.compile(
     r"\b(?:(cheapest|least expensive|(?:lowest|smallest|minimum|least)[- ](?:priced?|prices|costs?)|costs? (?:me )?(?:the )?least|cost the lowest)|"
     r"(mildest|least spicy|(?:lowest|least) spic(?:e|iness)(?: level)?)|(spiciest|most spicy|hottest|(?:highest|most) spic(?:e|iness)(?: level)?)|"
     r"(fastest|quickest|(?:shortest|least|lowest) (?:delivery |waiting |prep(?:aration)? )?time)|"
-    r"((?:best|highest|top)[- ]rated|(?:best|highest|top) (?:ratings?|reviews?|stars?))|(most expensive|priciest|costliest|highest[- ](?:priced?|prices|costs?)|costs? (?:me )?the most))\b")
+    r"((?:best|highest|top)[- ]rated|(?:best|highest|top) (?:ratings?|reviews?|stars?)|(?:best|top) (?=(?:[a-z]+ ){0,2}(?:restaurants?|places?|eater(?:y|ies))\b))|(most expensive|priciest|costliest|highest[- ](?:priced?|prices|costs?)|costs? (?:me )?the most))\b")
 _DIET_FOOD_ONLY = re.compile(r"\b(?:only |strictly |pure )*(?:jain|veg(?:etarian|gie)?|eggetarian|vegan|no[- ]meat) (?:food|dishes|items?) only\b|\bonly (?:jain|veg(?:etarian)?|eggetarian|vegan) (?:food|dishes|items?)\b")
 _ANY_FOOD = re.compile(r"\b(?:things?|dish(?:es)?|food|meals?|anything|something|everything|places?|restaurants?|around|near)\b")
 _WHICH_ONE = re.compile(r"\bwhich (?:one|of (?:them|these|those))\b|\bwhich is\b|\bwhat(?:'s| is) the (?:best|better) (?:one|option|choice)\b")
@@ -847,7 +847,11 @@ _ALL_OF_THEM = re.compile(  # "is everything vegetarian?", "do any of these have
 _IS_IT_THE = re.compile(r"\b(?:is|was) (?:it|this|that)(?: one| dish)? (?:really |actually |also )?the\b")
 _PLACES = re.compile(  # restaurants in general, not "the restaurant", and not "place the order"
     r"\b(?:restaurants|places|eateries)\b|^(?:the )?place (?:with|that has|which has) the (?:lowest|highest|cheapest|best|shortest)\b|(?<!\bthe )(?<!\bthis )(?<!\bthat )(?<!\bmy )\brestaurant\b|"
-    r"\b(?:which|what|any|good|nice|best|rated|cheapest|fastest|nearest|closest) place\b|\b(?:what|who|anything|anyone)(?:'s| is)? (?:still )?open\b")
+    r"\b(?:which|what|any|good|nice|best|rated|cheapest|fastest|nearest|closest) (?:(?:south |north )?indian |chinese |dessert |biryani |seafood |healthy |street food )?place\b|\b(?:what|who|anything|anyone)(?:'s| is)? (?:still )?open\b")
+_BEST_PLACE = re.compile(
+    r"\b(?:from|at|by|in|of) (?:the |your |a |any )?(?:best|highest|top)(?:[- ]rated)? (?:restaurants?|places?|eater(?:y|ies)|kitchens?|shops?)\b|"
+    r"\b(?:restaurant|place|kitchen|shop) (?:with|that has|which has|having) (?:the )?(?:best|highest|top) (?:ratings?|reviews?|stars?)\b|"
+    r"\b(?:best|highest|top)(?:[- ]rated)? (?:restaurants?|places?|eater(?:y|ies)) (?:for|with|serving|selling|that (?:has|have|serves?|sells?)|to (?:get|eat|order|buy|have))\b")
 _CHEAPER = re.compile(
     r"\bcheaper\b(?! than (?:rs|₹|\d))|\bless expensive\b|\blower price\b|\bcosts? less\b(?! than (?:rs|₹|\d|a hundred))|\bmore affordable\b|"
     r"\btoo (?:expensive|costly|pricey)\b|\btoo much(?= *(?:$|[.,!?]| for| money))")
@@ -1870,6 +1874,8 @@ def _read_request(text: str, dish_vocab: list[str], restaurant_names: Iterable[s
     if better:
         data["pick"], data["target_reference"], data["compare"], data["spice"] = better, "one", None, None
     places = not (dishes or name or same or data.get("other_restaurant")) and bool(_PLACES.search(body))
+    if _BEST_PLACE.search(body) and (dishes or places):
+        data["pick"], data["best_place"] = "best", bool(dishes)  # without a dish it is a list of restaurants, the best rated first
     if re.search(r"\b(?:nearest|closest)\b", body) and (places or data.get("target_reference") or _WHICH_ONE.search(body)):
         data["pick"], data["target_reference"] = "nearest", None if places else "one"
     many = re.search(r"\b(\d{2,4})\s*(?:x\s*)?(?:plates?|portions?|servings?|pieces?)?\s*(?:of\s+)?$", food[:dishes[0].start]) if dishes \
