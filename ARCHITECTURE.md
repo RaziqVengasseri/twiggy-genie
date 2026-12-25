@@ -45,12 +45,12 @@ flowchart TB
 | Data model | `backend/app/models.py`, `alembic/` | 16 tables, constraints that protect money and orders |
 | Seeding | `backend/app/seed.py` | Validates and loads 120 restaurants and 3,000 dishes with original ids; cleans injected text |
 | Identity | `backend/app/auth/` | scrypt passwords; opaque tokens (session, personal, eval, agent) stored as SHA-256 hashes |
-| Commerce engine | `backend/app/commerce/` | Search and ETA, diet and allergen rules, cart, budget approvals, previews, placement, simulator |
-| MCP server | `backend/app/mcp_server/server.py` | 9 typed tools (8 required + `edit_cart`), structured errors, 401 without a valid token |
+| Commerce engine | `backend/app/commerce/` | Search and ETA, diet and allergen rules, cart, budget approvals, previews, placement, simulator. Rules inside a search text ("without egg, under 300") are applied as rules (`free_text.py`) |
+| MCP server | `backend/app/mcp_server/server.py` | 9 typed tools (8 required + `edit_cart`), structured errors, 401 without a valid token. A changing tool refuses an input it does not know |
 | Genie agent | `backend/app/agent/` | Hybrid controller: the model fills in a form, Python decides and calls MCP. Remembers rules and wishes for as long as they apply |
 | REST API | `backend/app/api/` | Browser endpoints, the eval-token contract, chat (JSON and SSE), voice |
 | Frontend | `frontend/src/` | React 19 + Vite + Tailwind 4 |
-| Evals | `backend/evals/` | The 40 supplied intents end to end, 96 multi-turn conversations with seven kinds of model, 12 design checks; graded with rules |
+| Evals | `backend/evals/` | The 40 supplied intents end to end; 130 multi-turn conversations, 511 single questions and 504 cart changes with seven kinds of model; 90 conversations of an independent AI judge; generated orders and conversations; 12 design checks. All graded with rules |
 
 ## 3. Ordering flow and the three approvals
 
@@ -123,10 +123,15 @@ flowchart TD
   wrong guess by the model cannot turn a question into a cart change. `place_order` is in no row; only a clear yes unlocks it.
 - **A command word is not yet a command:** "don't cancel my order", "if it is late, cancel it" and "I might cancel it" change nothing
   (`agent/mood.py`). What cannot be undone needs the user's own clear words; a cancellation that only the model reads is ignored.
+- **Unknown is not the same as nothing:** a yes counts only if every word and every sign of it is understood. "OK 👎" and "yes, नहीं"
+  get the question again (`agent/answers.py`).
+- **Questions about everything else** (payment, refunds, calories, opening hours, …) belong to a closed list of 56 topics
+  (`agent/topics.py`). The rules or the model only name the topic. The answer is a fixed true sentence or a step that reads the
+  database, so nothing can be invented.
 - **Memory with an end date:** saved profile, this chat, this order, this question. Follow-ups such as "cheaper" and then
   "less spicy" are stored as values, so earlier wishes still count (`agent/state.py`, `agent/policy.py`).
 - **Exact answers:** the search returns only a few dishes per restaurant, so filtering and sorting ("the cheapest dosa")
-  happen inside the search tool, which sees every dish.
+  happen inside the search tool, which sees every dish. Equal prices or ratings are all named.
 - **Calls per message:** zero for a yes, a no, a button, or a sentence the rules are sure about. Otherwise one, and at most
   one more to rank dishes that are already safe ("light lunch").
 - **Degradation:** when the first model's quota is used up, a second one is asked once. Without a key, or if the model fails,
@@ -213,7 +218,8 @@ Integrity enforced by the database itself:
 | Search | SQL filters + word matching | Vector search | Exact constraints on a small structured catalogue; no embeddings cost |
 | Auth tokens | Opaque, hashed, one table | JWT | Instant revocation; one lookup path |
 | Voice | Push-to-talk → Whisper → editable text | Streaming speech-to-speech | Same safe text workflow; user corrects before anything happens |
-| Evals | Rules over API state and traces, also with hostile models | LLM judge | Reproducible and free; cannot judge tone |
+| Evals | Rules over API state and traces, also with hostile models | LLM judge in every run | Reproducible and free; cannot judge tone. An AI judge was used once, to find new cases: its 90 conversations are now part of the rule-based run |
+| Other questions | A closed list of topics with fixed answers | Let the model write the answer | Never an invented refund policy; a question outside the list gets "I'm not sure about that one" |
 
 ## 9. Deployment
 

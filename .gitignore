@@ -29,6 +29,8 @@ frontend/dist/
 
 # Evaluation output (keep the committed summary, ignore scratch runs)
 backend/evals/results/scratch/
+# 1.4 MB of details; cart_commands.md has the result, and one command writes both again
+backend/evals/results/cart_commands.json
 
 # Editors and OS
 .vscode/

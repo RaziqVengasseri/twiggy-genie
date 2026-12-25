@@ -57,7 +57,8 @@ lunch". Sorting looks at every dish before the list is shortened.
 `query` is compared with the names of dishes, cuisines and restaurants. A diet, an allergen or a price limit inside the text is
 applied as the rule it is, so "noodles without egg" never finds Egg Fried Rice. If a dish has every word, only such dishes are
 returned. If none has, similar ones are shown, and `note` says so with the reason: "Left out: 12 for allergens (peanut)".
-`note` is the first field, because some clients cut long results.
+`note` is the first field, because some clients cut long results. `excluded.diet_reasons` names the reason for a diet, for example
+"contains egg" for a chocolate brownie.
 
 Times are Indian time with the offset, for example `2026-12-25T19:30:00+05:30`.
 

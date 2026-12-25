@@ -1,0 +1,28 @@
+{
+ "parts": {
+  "allergy": 7153,
+  "diet": 7198,
+  "quantity": 14842,
+  "dish": 20352,
+  "request": 24000,
+  "minutes": 7179,
+  "spice": 7143,
+  "limit": 7252
+ },
+ "misread": {
+  "dish": 1
+ },
+ "outcomes": {
+  "a dish in the cart": 235,
+  "a list to choose from": 633,
+  "a question": 132
+ },
+ "broken": [],
+ "poor": [],
+ "examples": {
+  "dish": [
+   "please a burger under ₹ 300 - no peanuts, make it spicy!"
+  ]
+ },
+ "seed": 1
+}

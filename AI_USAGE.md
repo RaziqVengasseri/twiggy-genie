@@ -9,6 +9,7 @@ used, so the walkthrough can address it directly.
 |---|---|
 | Claude Code (Anthropic's coding agent, models Claude Opus 5.5 and, from 24 December, Claude Opus 5.6) | Requirements analysis, approach comparison, architecture discussion, then implementation of the confirmed design: backend, MCP server, agent, frontend, tests, eval runner and documentation |
 | OpenAI Codex | Architecture proposal, stack comparison, AI design review and additional offline acceptance scenarios. The review documented open gaps without changing the ordering workflow. |
+| A second AI model as an independent judge, run by the author on 25 December | 90 new conversations with Genie, each scored from 1 to 5 with a reason. It changed no code. All its findings were then fixed with Claude Code, and its conversations became permanent tests (`backend/evals/judged.json`) |
 | Groq `openai/gpt-oss-20b` (runtime) | Genie's reading of unusual wording, at most one JSON call per message (plus one to rank safe dishes) |
 | Groq `whisper-large-v3-turbo` (runtime) | Voice transcription |
 
@@ -22,11 +23,13 @@ used, so the walkthrough can address it directly.
 2. **AI implementation:** Claude Code implemented those decisions phase by phase, ran the tests after each phase
    and fixed failures. Progress was tracked in `PROGRESS.md` and explanations in `LEARNING_NOTES.md`.
 3. **Verification:** behaviour was verified by running code, not by trusting generated code:
-   - 948 pytest tests on real Postgres 18 (942 of them also on SQLite);
+   - 1,447 pytest tests on real Postgres 18 (1,441 of them also on SQLite);
    - a live uvicorn server called with the official MCP client over real HTTP, and with MCP Inspector (command line and web page);
    - the app connected to the real Neon database, with every restaurant and dish compared with the supplied files;
    - a browser run (login → order → confirm → track);
-   - the 40 supplied requests, and 96 multi-turn conversations with helpful, failing and hostile pretend models;
+   - the 40 supplied requests, and 130 multi-turn conversations with helpful, failing and hostile pretend models;
+   - the 90 conversations of the independent AI judge, 511 single questions, 504 changes to a cart, and thousands of generated orders and
+     conversations whose right result is known before they are played;
    - the same requests and conversations with the real Groq models, and voice with the real Whisper model;
    - answers such as "the cheapest dish" compared with the raw data files.
 
@@ -53,6 +56,16 @@ used, so the walkthrough can address it directly.
 - AI-written rules cancelled the order for "don't cancel my order", and the AI-written safety check did not notice, because it only
   looked for the word "cancel". Found by trying commands with "don't", "if" and "I might" before the first deployment. The check was
   made stricter (3 unsafe turns with the old code), and 266 tests now cover such sentences (`LEARNING_NOTES.md`, C6, story 18).
+- **An independent AI judge failed 15 of 90 conversations, although 1,271 AI-written tests passed.** "Shall I place it?" was answered with
+  "OK 👎", and the order was placed: the AI-written code dropped every character it did not know. Now an unknown sign makes an answer
+  unclear (`LEARNING_NOTES.md`, C6, story 20).
+- The replay of all 90 conversations then showed that one fix had broken a conversation that was right before. A fix needs all the old
+  tests again, not only the failed one.
+- Some AI-written tests had protected a mistake: they expected that "less than ₹272" accepts ₹272. Every changed expectation was read
+  one by one.
+- The AI-written script for random conversations had an exception for the word "it". Exactly there, "remove it" removed the wrong dish.
+- A limit in a sentence of its own after a question ("how much for two? Under 300 please") was forgotten. It stood in our documents as a
+  known limit. Reading that list again before the deployment showed that it is a mistake, not a limit.
 - The parser bugs and an ORM relationship mistake are listed in `LEARNING_NOTES.md` (section C9).
 
 ## What still needs the author

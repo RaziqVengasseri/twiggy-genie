@@ -4,10 +4,10 @@
   "task_success": 40,
   "task_success_rate": 1.0,
   "constraint_violations": 0,
-  "avg_tool_calls": 3.83,
+  "avg_tool_calls": 3.85,
   "avg_llm_calls": 0.0,
   "failed_llm_calls": 0,
-  "avg_latency_ms": 146,
+  "avg_latency_ms": 142,
   "total_cost_usd": 0.0,
   "avg_cost_usd": 0.0,
   "total_input_tokens": 0,
@@ -15,7 +15,7 @@
   "catalogue_gaps": 8,
   "llm_mode": "rules only (no model calls)",
   "target": "in-process",
-  "generated_at": "2026-12-25 03:32:28"
+  "generated_at": "2026-12-26 02:08:30"
  },
  "results": [
   {
@@ -29,7 +29,7 @@
    "turns": [
     {
      "user": "order something spicy under 300 that arrives in 30 minutes, no peanuts, I am vegetarian",
-     "reply": "Added 1 × Mysore Masala Dosa (Regular) from Sweet Corner 85 (₹272 each).\n\nHere's your order: 1 × Mysore Masala Dosa (Regular) from Sweet Corner 85, total ₹272, arriving in about 19 minutes at Evaluation address, Bengaluru (city centre, approximate).\n\nShall I place it? (yes/no)",
+     "reply": "Noted for this order: total under ₹300, within 30 minutes.\n\nAdded 1 × Mysore Masala Dosa (Regular) from Sweet Corner 85 (₹272 each).\n\nHere's your order: 1 × Mysore Masala Dosa (Regular) from Sweet Corner 85, total ₹272, arriving in about 19 minutes at Evaluation address, Bengaluru (city centre, approximate).\n\nShall I place it? (yes/no)",
      "pending": "purchase_confirmation",
      "tools": [
       "search_restaurants",
@@ -40,7 +40,7 @@
       {
        "type": "preview",
        "preview": {
-        "expires_at": "2026-12-24T22:07:21Z",
+        "expires_at": "2026-12-26T02:13:24+05:30",
         "restaurant_id": "R085",
         "restaurant_name": "Sweet Corner 85",
         "items": [
@@ -70,14 +70,14 @@
      "intent": {
       "intent": "order_food",
       "spice": "spicy",
-      "max_total": 300,
+      "max_total": 299,
       "max_eta_minutes": 30,
       "allergens": [
        "peanut"
       ],
       "source": "rules"
      },
-     "ms": 111,
+     "ms": 124,
      "model_calls": 0
     },
     {
@@ -91,7 +91,7 @@
       {
        "type": "order",
        "order": {
-        "order_id": "ord_0150cd09c4074dc6bb23982605e79963",
+        "order_id": "ord_188ae42207494d08b5c41e5af376662f",
         "status": "PLACED",
         "restaurant_id": "R085",
         "restaurant_name": "Sweet Corner 85",
@@ -106,34 +106,34 @@
         ],
         "total": 272,
         "delivery_address": "Evaluation address, Bengaluru (city centre, approximate)",
-        "placed_at": "2026-12-24T22:02:21Z",
+        "placed_at": "2026-12-26T02:08:24+05:30",
         "eta_minutes": 19,
         "minutes_remaining": 19,
         "cancellable": true,
         "timeline": [
          {
           "status": "PLACED",
-          "at": "2026-12-24T22:02:21Z",
+          "at": "2026-12-26T02:08:24+05:30",
           "reached": true
          },
          {
           "status": "ACCEPTED",
-          "at": "2026-12-24T22:02:33Z",
+          "at": "2026-12-26T02:08:36+05:30",
           "reached": false
          },
          {
           "status": "PREPARING",
-          "at": "2026-12-24T22:02:45Z",
+          "at": "2026-12-26T02:08:48+05:30",
           "reached": false
          },
          {
           "status": "OUT_FOR_DELIVERY",
-          "at": "2026-12-24T22:04:45Z",
+          "at": "2026-12-26T02:10:48+05:30",
           "reached": false
          },
          {
           "status": "DELIVERED",
-          "at": "2026-12-24T22:06:09Z",
+          "at": "2026-12-26T02:12:12+05:30",
           "reached": false
          }
         ],
@@ -142,7 +142,7 @@
       }
      ],
      "intent": null,
-     "ms": 20,
+     "ms": 18,
      "model_calls": 0
     }
    ],
@@ -164,10 +164,10 @@
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
-   "latency_ms": 131,
+   "latency_ms": 142,
    "orders": [
     {
-     "order_id": "ord_0150cd09c4074dc6bb23982605e79963",
+     "order_id": "ord_188ae42207494d08b5c41e5af376662f",
      "status": "PLACED",
      "restaurant_id": "R085",
      "restaurant_name": "Sweet Corner 85",
@@ -182,34 +182,34 @@
      ],
      "total": 272,
      "delivery_address": "Evaluation address, Bengaluru (city centre, approximate)",
-     "placed_at": "2026-12-24T22:02:21Z",
+     "placed_at": "2026-12-26T02:08:24+05:30",
      "eta_minutes": 19,
      "minutes_remaining": 19,
      "cancellable": true,
      "timeline": [
       {
        "status": "PLACED",
-       "at": "2026-12-24T22:02:21Z",
+       "at": "2026-12-26T02:08:24+05:30",
        "reached": true
       },
       {
        "status": "ACCEPTED",
-       "at": "2026-12-24T22:02:33Z",
+       "at": "2026-12-26T02:08:36+05:30",
        "reached": false
       },
       {
        "status": "PREPARING",
-       "at": "2026-12-24T22:02:45Z",
+       "at": "2026-12-26T02:08:48+05:30",
        "reached": false
       },
       {
        "status": "OUT_FOR_DELIVERY",
-       "at": "2026-12-24T22:04:45Z",
+       "at": "2026-12-26T02:10:48+05:30",
        "reached": false
       },
       {
        "status": "DELIVERED",
-       "at": "2026-12-24T22:06:09Z",
+       "at": "2026-12-26T02:12:12+05:30",
        "reached": false
       }
      ],
@@ -238,7 +238,7 @@
       {
        "type": "preview",
        "preview": {
-        "expires_at": "2026-12-24T22:07:21Z",
+        "expires_at": "2026-12-26T02:13:24+05:30",
         "restaurant_id": "R110",
         "restaurant_name": "Urban Darbar 110",
         "items": [
@@ -276,7 +276,7 @@
       "diet": "jain",
       "source": "rules"
      },
-     "ms": 39,
+     "ms": 42,
      "model_calls": 0
     },
     {
@@ -290,7 +290,7 @@
       {
        "type": "order",
        "order": {
-        "order_id": "ord_53b71c4baa7e4c86856fa199eba06b76",
+        "order_id": "ord_fbc6ae925a4d4ce1b65b152bbe40906c",
         "status": "PLACED",
         "restaurant_id": "R110",
         "restaurant_name": "Urban Darbar 110",
@@ -305,34 +305,34 @@
         ],
         "total": 270,
         "delivery_address": "Evaluation address, Mumbai (city centre, approximate)",
-        "placed_at": "2026-12-24T22:02:21Z",
+        "placed_at": "2026-12-26T02:08:24+05:30",
         "eta_minutes": 24,
         "minutes_remaining": 24,
         "cancellable": true,
         "timeline": [
          {
           "status": "PLACED",
-          "at": "2026-12-24T22:02:21Z",
+          "at": "2026-12-26T02:08:24+05:30",
           "reached": true
          },
          {
           "status": "ACCEPTED",
-          "at": "2026-12-24T22:02:33Z",
+          "at": "2026-12-26T02:08:36+05:30",
           "reached": false
          },
          {
           "status": "PREPARING",
-          "at": "2026-12-24T22:02:45Z",
+          "at": "2026-12-26T02:08:48+05:30",
           "reached": false
          },
          {
           "status": "OUT_FOR_DELIVERY",
-          "at": "2026-12-24T22:05:21Z",
+          "at": "2026-12-26T02:11:24+05:30",
           "reached": false
          },
          {
           "status": "DELIVERED",
-          "at": "2026-12-24T22:07:09Z",
+          "at": "2026-12-26T02:13:12+05:30",
           "reached": false
          }
         ],
@@ -359,10 +359,10 @@
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
-   "latency_ms": 54,
+   "latency_ms": 57,
    "orders": [
     {
-     "order_id": "ord_53b71c4baa7e4c86856fa199eba06b76",
+     "order_id": "ord_fbc6ae925a4d4ce1b65b152bbe40906c",
      "status": "PLACED",
      "restaurant_id": "R110",
      "restaurant_name": "Urban Darbar 110",
@@ -377,34 +377,34 @@
      ],
      "total": 270,
      "delivery_address": "Evaluation address, Mumbai (city centre, approximate)",
-     "placed_at": "2026-12-24T22:02:21Z",
+     "placed_at": "2026-12-26T02:08:24+05:30",
      "eta_minutes": 24,
      "minutes_remaining": 24,
      "cancellable": true,
      "timeline": [
       {
        "status": "PLACED",
-       "at": "2026-12-24T22:02:21Z",
+       "at": "2026-12-26T02:08:24+05:30",
        "reached": true
       },
       {
        "status": "ACCEPTED",
-       "at": "2026-12-24T22:02:33Z",
+       "at": "2026-12-26T02:08:36+05:30",
        "reached": false
       },
       {
        "status": "PREPARING",
-       "at": "2026-12-24T22:02:45Z",
+       "at": "2026-12-26T02:08:48+05:30",
        "reached": false
       },
       {
        "status": "OUT_FOR_DELIVERY",
-       "at": "2026-12-24T22:05:21Z",
+       "at": "2026-12-26T02:11:24+05:30",
        "reached": false
       },
       {
        "status": "DELIVERED",
-       "at": "2026-12-24T22:07:09Z",
+       "at": "2026-12-26T02:13:12+05:30",
        "reached": false
       }
      ],
@@ -449,7 +449,8 @@
          "restaurant_id": "R072",
          "restaurant_name": "Biryani Cafe 72",
          "cuisine": "Seafood",
-         "distance_km": 8.54
+         "distance_km": 8.54,
+         "place_rating": 4.6
         },
         {
          "dish_id": "D1192",
@@ -465,7 +466,8 @@
          "restaurant_id": "R048",
          "restaurant_name": "Chaat House 48",
          "cuisine": "Seafood",
-         "distance_km": 10.56
+         "distance_km": 10.56,
+         "place_rating": 3.6
         },
         {
          "dish_id": "D0589",
@@ -483,7 +485,8 @@
          "restaurant_id": "R024",
          "restaurant_name": "Urban Darbar 24",
          "cuisine": "Seafood",
-         "distance_km": 3.89
+         "distance_km": 3.89,
+         "place_rating": 3.4
         }
        ]
       }
@@ -493,7 +496,7 @@
       "dish_query": "prawn curry",
       "source": "rules"
      },
-     "ms": 43,
+     "ms": 45,
      "model_calls": 0
     },
     {
@@ -508,7 +511,7 @@
       {
        "type": "preview",
        "preview": {
-        "expires_at": "2026-12-24T22:07:21Z",
+        "expires_at": "2026-12-26T02:13:24+05:30",
         "restaurant_id": "R072",
         "restaurant_name": "Biryani Cafe 72",
         "items": [
@@ -550,7 +553,7 @@
       {
        "type": "order",
        "order": {
-        "order_id": "ord_4913a9f9ead9496fb92bc36a7ad95dd2",
+        "order_id": "ord_1d022ec10dfc4a1e8e66a80689a13bbc",
         "status": "PLACED",
         "restaurant_id": "R072",
         "restaurant_name": "Biryani Cafe 72",
@@ -565,34 +568,34 @@
         ],
         "total": 395,
         "delivery_address": "Evaluation address, Chennai (city centre, approximate)",
-        "placed_at": "2026-12-24T22:02:21Z",
+        "placed_at": "2026-12-26T02:08:24+05:30",
         "eta_minutes": 36,
         "minutes_remaining": 36,
         "cancellable": true,
         "timeline": [
          {
           "status": "PLACED",
-          "at": "2026-12-24T22:02:21Z",
+          "at": "2026-12-26T02:08:24+05:30",
           "reached": true
          },
          {
           "status": "ACCEPTED",
-          "at": "2026-12-24T22:02:33Z",
+          "at": "2026-12-26T02:08:36+05:30",
           "reached": false
          },
          {
           "status": "PREPARING",
-          "at": "2026-12-24T22:02:45Z",
+          "at": "2026-12-26T02:08:48+05:30",
           "reached": false
          },
          {
           "status": "OUT_FOR_DELIVERY",
-          "at": "2026-12-24T22:04:21Z",
+          "at": "2026-12-26T02:10:24+05:30",
           "reached": false
          },
          {
           "status": "DELIVERED",
-          "at": "2026-12-24T22:09:33Z",
+          "at": "2026-12-26T02:15:36+05:30",
           "reached": false
          }
         ],
@@ -620,10 +623,10 @@
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
-   "latency_ms": 83,
+   "latency_ms": 85,
    "orders": [
     {
-     "order_id": "ord_4913a9f9ead9496fb92bc36a7ad95dd2",
+     "order_id": "ord_1d022ec10dfc4a1e8e66a80689a13bbc",
      "status": "PLACED",
      "restaurant_id": "R072",
      "restaurant_name": "Biryani Cafe 72",
@@ -638,34 +641,34 @@
      ],
      "total": 395,
      "delivery_address": "Evaluation address, Chennai (city centre, approximate)",
-     "placed_at": "2026-12-24T22:02:21Z",
+     "placed_at": "2026-12-26T02:08:24+05:30",
      "eta_minutes": 36,
      "minutes_remaining": 36,
      "cancellable": true,
      "timeline": [
       {
        "status": "PLACED",
-       "at": "2026-12-24T22:02:21Z",
+       "at": "2026-12-26T02:08:24+05:30",
        "reached": true
       },
       {
        "status": "ACCEPTED",
-       "at": "2026-12-24T22:02:33Z",
+       "at": "2026-12-26T02:08:36+05:30",
        "reached": false
       },
       {
        "status": "PREPARING",
-       "at": "2026-12-24T22:02:45Z",
+       "at": "2026-12-26T02:08:48+05:30",
        "reached": false
       },
       {
        "status": "OUT_FOR_DELIVERY",
-       "at": "2026-12-24T22:04:21Z",
+       "at": "2026-12-26T02:10:24+05:30",
        "reached": false
       },
       {
        "status": "DELIVERED",
-       "at": "2026-12-24T22:09:33Z",
+       "at": "2026-12-26T02:15:36+05:30",
        "reached": false
       }
      ],
@@ -695,7 +698,7 @@
       "is_vague": true,
       "source": "rules"
      },
-     "ms": 11,
+     "ms": 12,
      "model_calls": 0
     }
    ],
@@ -711,7 +714,7 @@
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
-   "latency_ms": 11,
+   "latency_ms": 12,
    "orders": [],
    "notes": []
   },
@@ -750,7 +753,8 @@
          "restaurant_id": "R017",
          "restaurant_name": "Masala Kitchen 17",
          "cuisine": "North Indian",
-         "distance_km": 2.6
+         "distance_km": 2.6,
+         "place_rating": 4.7
         },
         {
          "dish_id": "D1462",
@@ -769,7 +773,8 @@
          "restaurant_id": "R059",
          "restaurant_name": "Grill Cafe 59",
          "cuisine": "Chinese",
-         "distance_km": 7.62
+         "distance_km": 7.62,
+         "place_rating": 4.6
         },
         {
          "dish_id": "D2675",
@@ -788,7 +793,8 @@
          "restaurant_id": "R107",
          "restaurant_name": "Masala Express 107",
          "cuisine": "Chinese",
-         "distance_km": 4.24
+         "distance_km": 4.24,
+         "place_rating": 4.4
         }
        ]
       }
@@ -799,7 +805,7 @@
       "quantity": 10,
       "source": "rules"
      },
-     "ms": 37,
+     "ms": 70,
      "model_calls": 0
     },
     {
@@ -818,7 +824,7 @@
       }
      ],
      "intent": null,
-     "ms": 17,
+     "ms": 45,
      "model_calls": 0
     },
     {
@@ -833,7 +839,7 @@
       {
        "type": "preview",
        "preview": {
-        "expires_at": "2026-12-24T22:07:21Z",
+        "expires_at": "2026-12-26T02:13:24+05:30",
         "restaurant_id": "R017",
         "restaurant_name": "Masala Kitchen 17",
         "items": [
@@ -863,7 +869,7 @@
       }
      ],
      "intent": null,
-     "ms": 24,
+     "ms": 60,
      "model_calls": 0
     },
     {
@@ -881,7 +887,7 @@
       }
      ],
      "intent": null,
-     "ms": 15,
+     "ms": 37,
      "model_calls": 0
     },
     {
@@ -895,7 +901,7 @@
       {
        "type": "order",
        "order": {
-        "order_id": "ord_e0e70bc8ff284c179d67bcd9f287af46",
+        "order_id": "ord_b024366189b84ad1a32992ac75a7a531",
         "status": "PLACED",
         "restaurant_id": "R017",
         "restaurant_name": "Masala Kitchen 17",
@@ -910,34 +916,34 @@
         ],
         "total": 2280,
         "delivery_address": "Evaluation address, Pune (city centre, approximate)",
-        "placed_at": "2026-12-24T22:02:21Z",
+        "placed_at": "2026-12-26T02:08:24+05:30",
         "eta_minutes": 18,
         "minutes_remaining": 18,
         "cancellable": true,
         "timeline": [
          {
           "status": "PLACED",
-          "at": "2026-12-24T22:02:21Z",
+          "at": "2026-12-26T02:08:24+05:30",
           "reached": true
          },
          {
           "status": "ACCEPTED",
-          "at": "2026-12-24T22:02:33Z",
+          "at": "2026-12-26T02:08:36+05:30",
           "reached": false
          },
          {
           "status": "PREPARING",
-          "at": "2026-12-24T22:02:45Z",
+          "at": "2026-12-26T02:08:48+05:30",
           "reached": false
          },
          {
           "status": "OUT_FOR_DELIVERY",
-          "at": "2026-12-24T22:04:21Z",
+          "at": "2026-12-26T02:10:24+05:30",
           "reached": false
          },
          {
           "status": "DELIVERED",
-          "at": "2026-12-24T22:05:57Z",
+          "at": "2026-12-26T02:12:00+05:30",
           "reached": false
          }
         ],
@@ -946,7 +952,7 @@
       }
      ],
      "intent": null,
-     "ms": 17,
+     "ms": 42,
      "model_calls": 0
     }
    ],
@@ -963,10 +969,10 @@
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
-   "latency_ms": 110,
+   "latency_ms": 254,
    "orders": [
     {
-     "order_id": "ord_e0e70bc8ff284c179d67bcd9f287af46",
+     "order_id": "ord_b024366189b84ad1a32992ac75a7a531",
      "status": "PLACED",
      "restaurant_id": "R017",
      "restaurant_name": "Masala Kitchen 17",
@@ -981,34 +987,34 @@
      ],
      "total": 2280,
      "delivery_address": "Evaluation address, Pune (city centre, approximate)",
-     "placed_at": "2026-12-24T22:02:21Z",
+     "placed_at": "2026-12-26T02:08:24+05:30",
      "eta_minutes": 18,
      "minutes_remaining": 18,
      "cancellable": true,
      "timeline": [
       {
        "status": "PLACED",
-       "at": "2026-12-24T22:02:21Z",
+       "at": "2026-12-26T02:08:24+05:30",
        "reached": true
       },
       {
        "status": "ACCEPTED",
-       "at": "2026-12-24T22:02:33Z",
+       "at": "2026-12-26T02:08:36+05:30",
        "reached": false
       },
       {
        "status": "PREPARING",
-       "at": "2026-12-24T22:02:45Z",
+       "at": "2026-12-26T02:08:48+05:30",
        "reached": false
       },
       {
        "status": "OUT_FOR_DELIVERY",
-       "at": "2026-12-24T22:04:21Z",
+       "at": "2026-12-26T02:10:24+05:30",
        "reached": false
       },
       {
        "status": "DELIVERED",
-       "at": "2026-12-24T22:05:57Z",
+       "at": "2026-12-26T02:12:00+05:30",
        "reached": false
       }
      ],
@@ -1040,7 +1046,7 @@
       "restaurant_name": "Spice House 7",
       "source": "rules"
      },
-     "ms": 13,
+     "ms": 37,
      "model_calls": 0
     }
    ],
@@ -1058,7 +1064,7 @@
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
-   "latency_ms": 13,
+   "latency_ms": 37,
    "orders": [],
    "notes": [
     "catalogue gap: no open restaurant in Bengaluru has 'Spice House 7'"
@@ -1075,7 +1081,7 @@
    "turns": [
     {
      "user": "a vegetarian dinner without dairy under 350",
-     "reply": "Added 1 × Idli Sambar (Combo) from Chaat Hub 1 (₹343 each).\n\nHere's your order: 1 × Idli Sambar (Combo) from Chaat Hub 1, total ₹343, arriving in about 52 minutes at Evaluation address, Bengaluru (city centre, approximate).\n\nShall I place it? (yes/no)",
+     "reply": "Noted for this order: total under ₹350.\n\nAdded 1 × Idli Sambar (Combo) from Chaat Hub 1 (₹343 each).\n\nHere's your order: 1 × Idli Sambar (Combo) from Chaat Hub 1, total ₹343, arriving in about 52 minutes at Evaluation address, Bengaluru (city centre, approximate).\n\nShall I place it? (yes/no)",
      "pending": "purchase_confirmation",
      "tools": [
       "search_restaurants",
@@ -1086,7 +1092,7 @@
       {
        "type": "preview",
        "preview": {
-        "expires_at": "2026-12-24T22:07:21Z",
+        "expires_at": "2026-12-26T02:13:24+05:30",
         "restaurant_id": "R001",
         "restaurant_name": "Chaat Hub 1",
         "items": [
@@ -1116,14 +1122,14 @@
      "intent": {
       "intent": "order_food",
       "meal_type": "dinner",
-      "max_total": 350,
+      "max_total": 349,
       "diet": "veg",
       "allergens": [
        "dairy"
       ],
       "source": "rules"
      },
-     "ms": 84,
+     "ms": 109,
      "model_calls": 0
     },
     {
@@ -1137,7 +1143,7 @@
       {
        "type": "order",
        "order": {
-        "order_id": "ord_48dd9005a5f448628c7a83bb610f0d11",
+        "order_id": "ord_8238c514ccd2422991be5af022b92f3a",
         "status": "PLACED",
         "restaurant_id": "R001",
         "restaurant_name": "Chaat Hub 1",
@@ -1152,34 +1158,34 @@
         ],
         "total": 343,
         "delivery_address": "Evaluation address, Bengaluru (city centre, approximate)",
-        "placed_at": "2026-12-24T22:02:21Z",
+        "placed_at": "2026-12-26T02:08:24+05:30",
         "eta_minutes": 52,
         "minutes_remaining": 52,
         "cancellable": true,
         "timeline": [
          {
           "status": "PLACED",
-          "at": "2026-12-24T22:02:21Z",
+          "at": "2026-12-26T02:08:24+05:30",
           "reached": true
          },
          {
           "status": "ACCEPTED",
-          "at": "2026-12-24T22:02:33Z",
+          "at": "2026-12-26T02:08:36+05:30",
           "reached": false
          },
          {
           "status": "PREPARING",
-          "at": "2026-12-24T22:02:45Z",
+          "at": "2026-12-26T02:08:48+05:30",
           "reached": false
          },
          {
           "status": "OUT_FOR_DELIVERY",
-          "at": "2026-12-24T22:07:21Z",
+          "at": "2026-12-26T02:13:24+05:30",
           "reached": false
          },
          {
           "status": "DELIVERED",
-          "at": "2026-12-24T22:12:45Z",
+          "at": "2026-12-26T02:18:48+05:30",
           "reached": false
          }
         ],
@@ -1188,7 +1194,7 @@
       }
      ],
      "intent": null,
-     "ms": 41,
+     "ms": 46,
      "model_calls": 0
     }
    ],
@@ -1207,10 +1213,10 @@
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
-   "latency_ms": 125,
+   "latency_ms": 155,
    "orders": [
     {
-     "order_id": "ord_48dd9005a5f448628c7a83bb610f0d11",
+     "order_id": "ord_8238c514ccd2422991be5af022b92f3a",
      "status": "PLACED",
      "restaurant_id": "R001",
      "restaurant_name": "Chaat Hub 1",
@@ -1225,34 +1231,34 @@
      ],
      "total": 343,
      "delivery_address": "Evaluation address, Bengaluru (city centre, approximate)",
-     "placed_at": "2026-12-24T22:02:21Z",
+     "placed_at": "2026-12-26T02:08:24+05:30",
      "eta_minutes": 52,
      "minutes_remaining": 52,
      "cancellable": true,
      "timeline": [
       {
        "status": "PLACED",
-       "at": "2026-12-24T22:02:21Z",
+       "at": "2026-12-26T02:08:24+05:30",
        "reached": true
       },
       {
        "status": "ACCEPTED",
-       "at": "2026-12-24T22:02:33Z",
+       "at": "2026-12-26T02:08:36+05:30",
        "reached": false
       },
       {
        "status": "PREPARING",
-       "at": "2026-12-24T22:02:45Z",
+       "at": "2026-12-26T02:08:48+05:30",
        "reached": false
       },
       {
        "status": "OUT_FOR_DELIVERY",
-       "at": "2026-12-24T22:07:21Z",
+       "at": "2026-12-26T02:13:24+05:30",
        "reached": false
       },
       {
        "status": "DELIVERED",
-       "at": "2026-12-24T22:12:45Z",
+       "at": "2026-12-26T02:18:48+05:30",
        "reached": false
       }
      ],
@@ -1281,7 +1287,7 @@
       {
        "type": "preview",
        "preview": {
-        "expires_at": "2026-12-24T22:07:22Z",
+        "expires_at": "2026-12-26T02:13:25+05:30",
         "restaurant_id": "R068",
         "restaurant_name": "Masala Cafe 68",
         "items": [
@@ -1314,7 +1320,7 @@
       "quantity": 2,
       "source": "rules"
      },
-     "ms": 99,
+     "ms": 95,
      "model_calls": 0
     },
     {
@@ -1328,7 +1334,7 @@
       {
        "type": "order",
        "order": {
-        "order_id": "ord_4855cac4e6614920adee1a71fa00475d",
+        "order_id": "ord_67f84633c7bf42b0a318e66d8973c92f",
         "status": "PLACED",
         "restaurant_id": "R068",
         "restaurant_name": "Masala Cafe 68",
@@ -1343,34 +1349,34 @@
         ],
         "total": 462,
         "delivery_address": "Evaluation address, Mumbai (city centre, approximate)",
-        "placed_at": "2026-12-24T22:02:22Z",
+        "placed_at": "2026-12-26T02:08:25+05:30",
         "eta_minutes": 37,
         "minutes_remaining": 37,
         "cancellable": true,
         "timeline": [
          {
           "status": "PLACED",
-          "at": "2026-12-24T22:02:22Z",
+          "at": "2026-12-26T02:08:25+05:30",
           "reached": true
          },
          {
           "status": "ACCEPTED",
-          "at": "2026-12-24T22:02:34Z",
+          "at": "2026-12-26T02:08:37+05:30",
           "reached": false
          },
          {
           "status": "PREPARING",
-          "at": "2026-12-24T22:02:46Z",
+          "at": "2026-12-26T02:08:49+05:30",
           "reached": false
          },
          {
           "status": "OUT_FOR_DELIVERY",
-          "at": "2026-12-24T22:04:46Z",
+          "at": "2026-12-26T02:10:49+05:30",
           "reached": false
          },
          {
           "status": "DELIVERED",
-          "at": "2026-12-24T22:09:46Z",
+          "at": "2026-12-26T02:15:49+05:30",
           "reached": false
          }
         ],
@@ -1379,7 +1385,7 @@
       }
      ],
      "intent": null,
-     "ms": 42,
+     "ms": 39,
      "model_calls": 0
     }
    ],
@@ -1397,10 +1403,10 @@
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
-   "latency_ms": 141,
+   "latency_ms": 134,
    "orders": [
     {
-     "order_id": "ord_4855cac4e6614920adee1a71fa00475d",
+     "order_id": "ord_67f84633c7bf42b0a318e66d8973c92f",
      "status": "PLACED",
      "restaurant_id": "R068",
      "restaurant_name": "Masala Cafe 68",
@@ -1415,34 +1421,34 @@
      ],
      "total": 462,
      "delivery_address": "Evaluation address, Mumbai (city centre, approximate)",
-     "placed_at": "2026-12-24T22:02:22Z",
+     "placed_at": "2026-12-26T02:08:25+05:30",
      "eta_minutes": 37,
      "minutes_remaining": 37,
      "cancellable": true,
      "timeline": [
       {
        "status": "PLACED",
-       "at": "2026-12-24T22:02:22Z",
+       "at": "2026-12-26T02:08:25+05:30",
        "reached": true
       },
       {
        "status": "ACCEPTED",
-       "at": "2026-12-24T22:02:34Z",
+       "at": "2026-12-26T02:08:37+05:30",
        "reached": false
       },
       {
        "status": "PREPARING",
-       "at": "2026-12-24T22:02:46Z",
+       "at": "2026-12-26T02:08:49+05:30",
        "reached": false
       },
       {
        "status": "OUT_FOR_DELIVERY",
-       "at": "2026-12-24T22:04:46Z",
+       "at": "2026-12-26T02:10:49+05:30",
        "reached": false
       },
       {
        "status": "DELIVERED",
-       "at": "2026-12-24T22:09:46Z",
+       "at": "2026-12-26T02:15:49+05:30",
        "reached": false
       }
      ],
@@ -1473,7 +1479,7 @@
       {
        "type": "preview",
        "preview": {
-        "expires_at": "2026-12-24T22:07:22Z",
+        "expires_at": "2026-12-26T02:13:25+05:30",
         "restaurant_id": "R009",
         "restaurant_name": "Dragon Express 9",
         "items": [
@@ -1524,7 +1530,7 @@
       {
        "type": "order",
        "order": {
-        "order_id": "ord_f64e6004956e4d57b1a409b86ba9e7be",
+        "order_id": "ord_76c8c352317e4c2c9f6ee746ad0f751c",
         "status": "PLACED",
         "restaurant_id": "R009",
         "restaurant_name": "Dragon Express 9",
@@ -1539,34 +1545,34 @@
         ],
         "total": 341,
         "delivery_address": "Evaluation address, Delhi (city centre, approximate)",
-        "placed_at": "2026-12-24T22:02:22Z",
+        "placed_at": "2026-12-26T02:08:25+05:30",
         "eta_minutes": 32,
         "minutes_remaining": 32,
         "cancellable": true,
         "timeline": [
          {
           "status": "PLACED",
-          "at": "2026-12-24T22:02:22Z",
+          "at": "2026-12-26T02:08:25+05:30",
           "reached": true
          },
          {
           "status": "ACCEPTED",
-          "at": "2026-12-24T22:02:34Z",
+          "at": "2026-12-26T02:08:37+05:30",
           "reached": false
          },
          {
           "status": "PREPARING",
-          "at": "2026-12-24T22:02:46Z",
+          "at": "2026-12-26T02:08:49+05:30",
           "reached": false
          },
          {
           "status": "OUT_FOR_DELIVERY",
-          "at": "2026-12-24T22:04:22Z",
+          "at": "2026-12-26T02:10:25+05:30",
           "reached": false
          },
          {
           "status": "DELIVERED",
-          "at": "2026-12-24T22:08:46Z",
+          "at": "2026-12-26T02:14:49+05:30",
           "reached": false
          }
         ],
@@ -1575,7 +1581,7 @@
       }
      ],
      "intent": null,
-     "ms": 41,
+     "ms": 38,
      "model_calls": 0
     }
    ],
@@ -1593,10 +1599,10 @@
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
-   "latency_ms": 143,
+   "latency_ms": 140,
    "orders": [
     {
-     "order_id": "ord_f64e6004956e4d57b1a409b86ba9e7be",
+     "order_id": "ord_76c8c352317e4c2c9f6ee746ad0f751c",
      "status": "PLACED",
      "restaurant_id": "R009",
      "restaurant_name": "Dragon Express 9",
@@ -1611,34 +1617,34 @@
      ],
      "total": 341,
      "delivery_address": "Evaluation address, Delhi (city centre, approximate)",
-     "placed_at": "2026-12-24T22:02:22Z",
+     "placed_at": "2026-12-26T02:08:25+05:30",
      "eta_minutes": 32,
      "minutes_remaining": 32,
      "cancellable": true,
      "timeline": [
       {
        "status": "PLACED",
-       "at": "2026-12-24T22:02:22Z",
+       "at": "2026-12-26T02:08:25+05:30",
        "reached": true
       },
       {
        "status": "ACCEPTED",
-       "at": "2026-12-24T22:02:34Z",
+       "at": "2026-12-26T02:08:37+05:30",
        "reached": false
       },
       {
        "status": "PREPARING",
-       "at": "2026-12-24T22:02:46Z",
+       "at": "2026-12-26T02:08:49+05:30",
        "reached": false
       },
       {
        "status": "OUT_FOR_DELIVERY",
-       "at": "2026-12-24T22:04:22Z",
+       "at": "2026-12-26T02:10:25+05:30",
        "reached": false
       },
       {
        "status": "DELIVERED",
-       "at": "2026-12-24T22:08:46Z",
+       "at": "2026-12-26T02:14:49+05:30",
        "reached": false
       }
      ],
@@ -1658,7 +1664,7 @@
    "turns": [
     {
      "user": "chinese food, I am allergic to soy",
-     "reply": "No open restaurant in Hyderabad serves Chinese food right now.\n\nWould you like one of these instead?\n1. Veg Thali (Coastal) (Regular) from Sweet Express 40: ₹399, about 34 min\n2. Paneer Biryani (Special) from Tiffin Express 76: ₹343, about 22 min\n3. Quinoa Salad (Regular) from Biryani Hub 70: ₹405, about 38 min\nReply with a number, or tell me something else.",
+     "reply": "No open restaurant in Hyderabad serves Chinese food right now.\n\nThese are not Chinese food, but they fit your rules. Would you like one of them?\n1. Veg Thali (Coastal) (Regular) from Sweet Express 40: ₹399, about 34 min\n2. Paneer Biryani (Special) from Tiffin Express 76: ₹343, about 22 min\n3. Quinoa Salad (Regular) from Biryani Hub 70: ₹405, about 38 min\nReply with a number, or tell me something else.",
      "pending": "choose_option",
      "tools": [
       "search_restaurants",
@@ -1684,7 +1690,8 @@
          "restaurant_id": "R040",
          "restaurant_name": "Sweet Express 40",
          "cuisine": "Seafood",
-         "distance_km": 6.14
+         "distance_km": 6.14,
+         "place_rating": 4.8
         },
         {
          "dish_id": "D1892",
@@ -1703,7 +1710,8 @@
          "restaurant_id": "R076",
          "restaurant_name": "Tiffin Express 76",
          "cuisine": "Biryani",
-         "distance_km": 3.89
+         "distance_km": 3.89,
+         "place_rating": 4.7
         },
         {
          "dish_id": "D1745",
@@ -1721,7 +1729,8 @@
          "restaurant_id": "R070",
          "restaurant_name": "Biryani Hub 70",
          "cuisine": "Healthy",
-         "distance_km": 5.9
+         "distance_km": 5.9,
+         "place_rating": 4.7
         }
        ]
       }
@@ -1731,7 +1740,7 @@
       "cuisine": "Chinese",
       "source": "rules"
      },
-     "ms": 95,
+     "ms": 96,
      "model_calls": 0
     },
     {
@@ -1746,7 +1755,7 @@
       {
        "type": "preview",
        "preview": {
-        "expires_at": "2026-12-24T22:07:22Z",
+        "expires_at": "2026-12-26T02:13:25+05:30",
         "restaurant_id": "R040",
         "restaurant_name": "Sweet Express 40",
         "items": [
@@ -1776,7 +1785,7 @@
       }
      ],
      "intent": null,
-     "ms": 64,
+     "ms": 65,
      "model_calls": 0
     },
     {
@@ -1790,7 +1799,7 @@
       {
        "type": "order",
        "order": {
-        "order_id": "ord_3253d2f413fa44bd8e0e83e6a5c8a382",
+        "order_id": "ord_2e299c49df224388a05d354dd9f98547",
         "status": "PLACED",
         "restaurant_id": "R040",
         "restaurant_name": "Sweet Express 40",
@@ -1805,34 +1814,34 @@
         ],
         "total": 399,
         "delivery_address": "Evaluation address, Hyderabad (city centre, approximate)",
-        "placed_at": "2026-12-24T22:02:22Z",
+        "placed_at": "2026-12-26T02:08:25+05:30",
         "eta_minutes": 34,
         "minutes_remaining": 34,
         "cancellable": true,
         "timeline": [
          {
           "status": "PLACED",
-          "at": "2026-12-24T22:02:22Z",
+          "at": "2026-12-26T02:08:25+05:30",
           "reached": true
          },
          {
           "status": "ACCEPTED",
-          "at": "2026-12-24T22:02:34Z",
+          "at": "2026-12-26T02:08:37+05:30",
           "reached": false
          },
          {
           "status": "PREPARING",
-          "at": "2026-12-24T22:02:46Z",
+          "at": "2026-12-26T02:08:49+05:30",
           "reached": false
          },
          {
           "status": "OUT_FOR_DELIVERY",
-          "at": "2026-12-24T22:05:22Z",
+          "at": "2026-12-26T02:11:25+05:30",
           "reached": false
          },
          {
           "status": "DELIVERED",
-          "at": "2026-12-24T22:09:10Z",
+          "at": "2026-12-26T02:15:13+05:30",
           "reached": false
          }
         ],
@@ -1841,7 +1850,7 @@
       }
      ],
      "intent": null,
-     "ms": 41,
+     "ms": 35,
      "model_calls": 0
     }
    ],
@@ -1859,10 +1868,10 @@
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
-   "latency_ms": 200,
+   "latency_ms": 196,
    "orders": [
     {
-     "order_id": "ord_3253d2f413fa44bd8e0e83e6a5c8a382",
+     "order_id": "ord_2e299c49df224388a05d354dd9f98547",
      "status": "PLACED",
      "restaurant_id": "R040",
      "restaurant_name": "Sweet Express 40",
@@ -1877,34 +1886,34 @@
      ],
      "total": 399,
      "delivery_address": "Evaluation address, Hyderabad (city centre, approximate)",
-     "placed_at": "2026-12-24T22:02:22Z",
+     "placed_at": "2026-12-26T02:08:25+05:30",
      "eta_minutes": 34,
      "minutes_remaining": 34,
      "cancellable": true,
      "timeline": [
       {
        "status": "PLACED",
-       "at": "2026-12-24T22:02:22Z",
+       "at": "2026-12-26T02:08:25+05:30",
        "reached": true
       },
       {
        "status": "ACCEPTED",
-       "at": "2026-12-24T22:02:34Z",
+       "at": "2026-12-26T02:08:37+05:30",
        "reached": false
       },
       {
        "status": "PREPARING",
-       "at": "2026-12-24T22:02:46Z",
+       "at": "2026-12-26T02:08:49+05:30",
        "reached": false
       },
       {
        "status": "OUT_FOR_DELIVERY",
-       "at": "2026-12-24T22:05:22Z",
+       "at": "2026-12-26T02:11:25+05:30",
        "reached": false
       },
       {
        "status": "DELIVERED",
-       "at": "2026-12-24T22:09:10Z",
+       "at": "2026-12-26T02:15:13+05:30",
        "reached": false
       }
      ],
@@ -1936,7 +1945,7 @@
       "target_reference": "it",
       "source": "rules"
      },
-     "ms": 48,
+     "ms": 45,
      "model_calls": 0
     }
    ],
@@ -1952,7 +1961,7 @@
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
-   "latency_ms": 48,
+   "latency_ms": 45,
    "orders": [],
    "notes": []
   },
@@ -1993,7 +2002,8 @@
          "restaurant_id": "R120",
          "restaurant_name": "Urban Point 120",
          "cuisine": "Chinese",
-         "distance_km": 3.4
+         "distance_km": 3.4,
+         "place_rating": 3.4
         },
         {
          "dish_id": "D0428",
@@ -2011,7 +2021,8 @@
          "restaurant_id": "R018",
          "restaurant_name": "Masala Junction 18",
          "cuisine": "South Indian",
-         "distance_km": 7.98
+         "distance_km": 7.98,
+         "place_rating": 4.7
         },
         {
          "dish_id": "D2234",
@@ -2029,7 +2040,8 @@
          "restaurant_id": "R090",
          "restaurant_name": "Tiffin Junction 90",
          "cuisine": "South Indian",
-         "distance_km": 1.93
+         "distance_km": 1.93,
+         "place_rating": 4.2
         }
        ]
       }
@@ -2039,7 +2051,7 @@
       "dish_query": "egg fried rice",
       "source": "rules"
      },
-     "ms": 86,
+     "ms": 85,
      "model_calls": 0
     },
     {
@@ -2054,7 +2066,7 @@
       {
        "type": "preview",
        "preview": {
-        "expires_at": "2026-12-24T22:07:22Z",
+        "expires_at": "2026-12-26T02:13:25+05:30",
         "restaurant_id": "R120",
         "restaurant_name": "Urban Point 120",
         "items": [
@@ -2084,7 +2096,7 @@
       }
      ],
      "intent": null,
-     "ms": 71,
+     "ms": 62,
      "model_calls": 0
     },
     {
@@ -2098,7 +2110,7 @@
       {
        "type": "order",
        "order": {
-        "order_id": "ord_142b13d8be85452f8e49fbde65a48888",
+        "order_id": "ord_b2321e78c93844d0842d22b15094ba95",
         "status": "PLACED",
         "restaurant_id": "R120",
         "restaurant_name": "Urban Point 120",
@@ -2113,34 +2125,34 @@
         ],
         "total": 184,
         "delivery_address": "Evaluation address, Chennai (city centre, approximate)",
-        "placed_at": "2026-12-24T22:02:22Z",
+        "placed_at": "2026-12-26T02:08:25+05:30",
         "eta_minutes": 26,
         "minutes_remaining": 26,
         "cancellable": true,
         "timeline": [
          {
           "status": "PLACED",
-          "at": "2026-12-24T22:02:22Z",
+          "at": "2026-12-26T02:08:25+05:30",
           "reached": true
          },
          {
           "status": "ACCEPTED",
-          "at": "2026-12-24T22:02:34Z",
+          "at": "2026-12-26T02:08:37+05:30",
           "reached": false
          },
          {
           "status": "PREPARING",
-          "at": "2026-12-24T22:02:46Z",
+          "at": "2026-12-26T02:08:49+05:30",
           "reached": false
          },
          {
           "status": "OUT_FOR_DELIVERY",
-          "at": "2026-12-24T22:05:22Z",
+          "at": "2026-12-26T02:11:25+05:30",
           "reached": false
          },
          {
           "status": "DELIVERED",
-          "at": "2026-12-24T22:07:34Z",
+          "at": "2026-12-26T02:13:37+05:30",
           "reached": false
          }
         ],
@@ -2149,7 +2161,7 @@
       }
      ],
      "intent": null,
-     "ms": 45,
+     "ms": 39,
      "model_calls": 0
     }
    ],
@@ -2168,10 +2180,10 @@
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
-   "latency_ms": 202,
+   "latency_ms": 186,
    "orders": [
     {
-     "order_id": "ord_142b13d8be85452f8e49fbde65a48888",
+     "order_id": "ord_b2321e78c93844d0842d22b15094ba95",
      "status": "PLACED",
      "restaurant_id": "R120",
      "restaurant_name": "Urban Point 120",
@@ -2186,34 +2198,34 @@
      ],
      "total": 184,
      "delivery_address": "Evaluation address, Chennai (city centre, approximate)",
-     "placed_at": "2026-12-24T22:02:22Z",
+     "placed_at": "2026-12-26T02:08:25+05:30",
      "eta_minutes": 26,
      "minutes_remaining": 26,
      "cancellable": true,
      "timeline": [
       {
        "status": "PLACED",
-       "at": "2026-12-24T22:02:22Z",
+       "at": "2026-12-26T02:08:25+05:30",
        "reached": true
       },
       {
        "status": "ACCEPTED",
-       "at": "2026-12-24T22:02:34Z",
+       "at": "2026-12-26T02:08:37+05:30",
        "reached": false
       },
       {
        "status": "PREPARING",
-       "at": "2026-12-24T22:02:46Z",
+       "at": "2026-12-26T02:08:49+05:30",
        "reached": false
       },
       {
        "status": "OUT_FOR_DELIVERY",
-       "at": "2026-12-24T22:05:22Z",
+       "at": "2026-12-26T02:11:25+05:30",
        "reached": false
       },
       {
        "status": "DELIVERED",
-       "at": "2026-12-24T22:07:34Z",
+       "at": "2026-12-26T02:13:37+05:30",
        "reached": false
       }
      ],
@@ -2233,7 +2245,7 @@
    "turns": [
     {
      "user": "a dessert under 150",
-     "reply": "Added 1 × Peanut Chikki (Special) from Biryani Express 31 (₹124 each).\n\nHere's your order: 1 × Peanut Chikki (Special) from Biryani Express 31, total ₹124, arriving in about 34 minutes at Evaluation address, Bengaluru (city centre, approximate).\n\nShall I place it? (yes/no)",
+     "reply": "Noted for this order: total under ₹150.\n\nAdded 1 × Peanut Chikki (Special) from Biryani Express 31 (₹124 each).\n\nHere's your order: 1 × Peanut Chikki (Special) from Biryani Express 31, total ₹124, arriving in about 34 minutes at Evaluation address, Bengaluru (city centre, approximate).\n\nShall I place it? (yes/no)",
      "pending": "purchase_confirmation",
      "tools": [
       "search_restaurants",
@@ -2244,7 +2256,7 @@
       {
        "type": "preview",
        "preview": {
-        "expires_at": "2026-12-24T22:07:23Z",
+        "expires_at": "2026-12-26T02:13:25+05:30",
         "restaurant_id": "R031",
         "restaurant_name": "Biryani Express 31",
         "items": [
@@ -2277,10 +2289,10 @@
       "intent": "order_food",
       "cuisine": "Desserts",
       "meal_type": "dessert",
-      "max_total": 150,
+      "max_total": 149,
       "source": "rules"
      },
-     "ms": 91,
+     "ms": 93,
      "model_calls": 0
     },
     {
@@ -2294,7 +2306,7 @@
       {
        "type": "order",
        "order": {
-        "order_id": "ord_36a256aa2687447783b99e3e071aca76",
+        "order_id": "ord_5c8208c8b9f24a59a159360ccd619bfc",
         "status": "PLACED",
         "restaurant_id": "R031",
         "restaurant_name": "Biryani Express 31",
@@ -2309,34 +2321,34 @@
         ],
         "total": 124,
         "delivery_address": "Evaluation address, Bengaluru (city centre, approximate)",
-        "placed_at": "2026-12-24T22:02:23Z",
+        "placed_at": "2026-12-26T02:08:25+05:30",
         "eta_minutes": 34,
         "minutes_remaining": 34,
         "cancellable": true,
         "timeline": [
          {
           "status": "PLACED",
-          "at": "2026-12-24T22:02:23Z",
+          "at": "2026-12-26T02:08:25+05:30",
           "reached": true
          },
          {
           "status": "ACCEPTED",
-          "at": "2026-12-24T22:02:35Z",
+          "at": "2026-12-26T02:08:37+05:30",
           "reached": false
          },
          {
           "status": "PREPARING",
-          "at": "2026-12-24T22:02:47Z",
+          "at": "2026-12-26T02:08:49+05:30",
           "reached": false
          },
          {
           "status": "OUT_FOR_DELIVERY",
-          "at": "2026-12-24T22:04:23Z",
+          "at": "2026-12-26T02:10:25+05:30",
           "reached": false
          },
          {
           "status": "DELIVERED",
-          "at": "2026-12-24T22:09:11Z",
+          "at": "2026-12-26T02:15:13+05:30",
           "reached": false
          }
         ],
@@ -2345,7 +2357,7 @@
       }
      ],
      "intent": null,
-     "ms": 41,
+     "ms": 39,
      "model_calls": 0
     }
    ],
@@ -2367,7 +2379,7 @@
    "latency_ms": 132,
    "orders": [
     {
-     "order_id": "ord_36a256aa2687447783b99e3e071aca76",
+     "order_id": "ord_5c8208c8b9f24a59a159360ccd619bfc",
      "status": "PLACED",
      "restaurant_id": "R031",
      "restaurant_name": "Biryani Express 31",
@@ -2382,34 +2394,34 @@
      ],
      "total": 124,
      "delivery_address": "Evaluation address, Bengaluru (city centre, approximate)",
-     "placed_at": "2026-12-24T22:02:23Z",
+     "placed_at": "2026-12-26T02:08:25+05:30",
      "eta_minutes": 34,
      "minutes_remaining": 34,
      "cancellable": true,
      "timeline": [
       {
        "status": "PLACED",
-       "at": "2026-12-24T22:02:23Z",
+       "at": "2026-12-26T02:08:25+05:30",
        "reached": true
       },
       {
        "status": "ACCEPTED",
-       "at": "2026-12-24T22:02:35Z",
+       "at": "2026-12-26T02:08:37+05:30",
        "reached": false
       },
       {
        "status": "PREPARING",
-       "at": "2026-12-24T22:02:47Z",
+       "at": "2026-12-26T02:08:49+05:30",
        "reached": false
       },
       {
        "status": "OUT_FOR_DELIVERY",
-       "at": "2026-12-24T22:04:23Z",
+       "at": "2026-12-26T02:10:25+05:30",
        "reached": false
       },
       {
        "status": "DELIVERED",
-       "at": "2026-12-24T22:09:11Z",
+       "at": "2026-12-26T02:15:13+05:30",
        "reached": false
       }
      ],
@@ -2429,7 +2441,7 @@
    "turns": [
     {
      "user": "a vegetarian dinner without dairy under 350",
-     "reply": "Added 1 × Veg Manchurian (Regular) from Chaat Darbar 92 (₹228 each).\n\nHere's your order: 1 × Veg Manchurian (Regular) from Chaat Darbar 92, total ₹228, arriving in about 38 minutes at Evaluation address, Mumbai (city centre, approximate).\n\nShall I place it? (yes/no)",
+     "reply": "Noted for this order: total under ₹350.\n\nAdded 1 × Veg Manchurian (Regular) from Chaat Darbar 92 (₹228 each).\n\nHere's your order: 1 × Veg Manchurian (Regular) from Chaat Darbar 92, total ₹228, arriving in about 38 minutes at Evaluation address, Mumbai (city centre, approximate).\n\nShall I place it? (yes/no)",
      "pending": "purchase_confirmation",
      "tools": [
       "search_restaurants",
@@ -2440,7 +2452,7 @@
       {
        "type": "preview",
        "preview": {
-        "expires_at": "2026-12-24T22:07:23Z",
+        "expires_at": "2026-12-26T02:13:26+05:30",
         "restaurant_id": "R092",
         "restaurant_name": "Chaat Darbar 92",
         "items": [
@@ -2473,14 +2485,14 @@
      "intent": {
       "intent": "order_food",
       "meal_type": "dinner",
-      "max_total": 350,
+      "max_total": 349,
       "diet": "veg",
       "allergens": [
        "dairy"
       ],
       "source": "rules"
      },
-     "ms": 106,
+     "ms": 107,
      "model_calls": 0
     },
     {
@@ -2494,7 +2506,7 @@
       {
        "type": "order",
        "order": {
-        "order_id": "ord_7973ccb32a9d4d9985b74b8263b87e46",
+        "order_id": "ord_fe2419bfca9249e58ef1d1f1cbef7f48",
         "status": "PLACED",
         "restaurant_id": "R092",
         "restaurant_name": "Chaat Darbar 92",
@@ -2509,34 +2521,34 @@
         ],
         "total": 228,
         "delivery_address": "Evaluation address, Mumbai (city centre, approximate)",
-        "placed_at": "2026-12-24T22:02:23Z",
+        "placed_at": "2026-12-26T02:08:26+05:30",
         "eta_minutes": 38,
         "minutes_remaining": 38,
         "cancellable": true,
         "timeline": [
          {
           "status": "PLACED",
-          "at": "2026-12-24T22:02:23Z",
+          "at": "2026-12-26T02:08:26+05:30",
           "reached": true
          },
          {
           "status": "ACCEPTED",
-          "at": "2026-12-24T22:02:35Z",
+          "at": "2026-12-26T02:08:38+05:30",
           "reached": false
          },
          {
           "status": "PREPARING",
-          "at": "2026-12-24T22:02:47Z",
+          "at": "2026-12-26T02:08:50+05:30",
           "reached": false
          },
          {
           "status": "OUT_FOR_DELIVERY",
-          "at": "2026-12-24T22:07:23Z",
+          "at": "2026-12-26T02:13:26+05:30",
           "reached": false
          },
          {
           "status": "DELIVERED",
-          "at": "2026-12-24T22:09:59Z",
+          "at": "2026-12-26T02:16:02+05:30",
           "reached": false
          }
         ],
@@ -2564,10 +2576,10 @@
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
-   "latency_ms": 148,
+   "latency_ms": 149,
    "orders": [
     {
-     "order_id": "ord_7973ccb32a9d4d9985b74b8263b87e46",
+     "order_id": "ord_fe2419bfca9249e58ef1d1f1cbef7f48",
      "status": "PLACED",
      "restaurant_id": "R092",
      "restaurant_name": "Chaat Darbar 92",
@@ -2582,34 +2594,34 @@
      ],
      "total": 228,
      "delivery_address": "Evaluation address, Mumbai (city centre, approximate)",
-     "placed_at": "2026-12-24T22:02:23Z",
+     "placed_at": "2026-12-26T02:08:26+05:30",
      "eta_minutes": 38,
      "minutes_remaining": 38,
      "cancellable": true,
      "timeline": [
       {
        "status": "PLACED",
-       "at": "2026-12-24T22:02:23Z",
+       "at": "2026-12-26T02:08:26+05:30",
        "reached": true
       },
       {
        "status": "ACCEPTED",
-       "at": "2026-12-24T22:02:35Z",
+       "at": "2026-12-26T02:08:38+05:30",
        "reached": false
       },
       {
        "status": "PREPARING",
-       "at": "2026-12-24T22:02:47Z",
+       "at": "2026-12-26T02:08:50+05:30",
        "reached": false
       },
       {
        "status": "OUT_FOR_DELIVERY",
-       "at": "2026-12-24T22:07:23Z",
+       "at": "2026-12-26T02:13:26+05:30",
        "reached": false
       },
       {
        "status": "DELIVERED",
-       "at": "2026-12-24T22:09:59Z",
+       "at": "2026-12-26T02:16:02+05:30",
        "reached": false
       }
      ],
@@ -2627,7 +2639,7 @@
    "turns": [
     {
      "user": "chicken biryani for two",
-     "reply": "No open restaurant in Delhi serves chicken biryani right now.\n\nWould you like one of these instead?\n1. Chicken Kathi Roll (Combo) from Biryani Express 93: ₹115, about 31 min\n2. Chicken Kathi Roll (Special) from Dosa Cafe 21: ₹92, about 22 min\n3. Butter Chicken (Special) from Dragon Express 9: ₹409, about 37 min\nReply with a number, or tell me something else.",
+     "reply": "No open restaurant in Delhi serves chicken biryani right now.\n\nWould you like one of these instead?\n1. Chicken Kathi Roll (Special) from Dosa Cafe 21: ₹92, about 22 min\n2. Butter Chicken (Special) from Dragon Express 9: ₹409, about 37 min\n3. Chicken Kathi Roll from Chaat Corner 45: ₹170, about 19 min\nReply with a number, or tell me something else.",
      "pending": "choose_option",
      "tools": [
       "search_restaurants",
@@ -2637,25 +2649,6 @@
       {
        "type": "options",
        "options": [
-        {
-         "dish_id": "D2314",
-         "name": "Chicken Kathi Roll (Combo)",
-         "price": 115,
-         "spice_level": 3,
-         "veg_type": "nonveg",
-         "jain_friendly": false,
-         "allergens": [
-          "egg",
-          "gluten"
-         ],
-         "prep_minutes": 12,
-         "rating": 4.8,
-         "eta_minutes": 31,
-         "restaurant_id": "R093",
-         "restaurant_name": "Biryani Express 93",
-         "cuisine": "Street Food",
-         "distance_km": 6.14
-        },
         {
          "dish_id": "D0516",
          "name": "Chicken Kathi Roll (Special)",
@@ -2673,7 +2666,8 @@
          "restaurant_id": "R021",
          "restaurant_name": "Dosa Cafe 21",
          "cuisine": "Street Food",
-         "distance_km": 3.98
+         "distance_km": 3.98,
+         "place_rating": 4.7
         },
         {
          "dish_id": "D0209",
@@ -2691,7 +2685,28 @@
          "restaurant_id": "R009",
          "restaurant_name": "Dragon Express 9",
          "cuisine": "North Indian",
-         "distance_km": 7.01
+         "distance_km": 7.01,
+         "place_rating": 4.7
+        },
+        {
+         "dish_id": "D1104",
+         "name": "Chicken Kathi Roll",
+         "price": 170,
+         "spice_level": 2,
+         "veg_type": "nonveg",
+         "jain_friendly": false,
+         "allergens": [
+          "egg",
+          "gluten"
+         ],
+         "prep_minutes": 10,
+         "rating": 4.8,
+         "eta_minutes": 19,
+         "restaurant_id": "R045",
+         "restaurant_name": "Chaat Corner 45",
+         "cuisine": "Street Food",
+         "distance_km": 2.77,
+         "place_rating": 4.4
         }
        ]
       }
@@ -2702,12 +2717,12 @@
       "quantity": 2,
       "source": "rules"
      },
-     "ms": 97,
+     "ms": 92,
      "model_calls": 0
     },
     {
      "user": "1",
-     "reply": "Added 2 × Chicken Kathi Roll (Combo) from Biryani Express 93 (₹115 each).\n\nHere's your order: 2 × Chicken Kathi Roll (Combo) from Biryani Express 93, total ₹230, arriving in about 31 minutes at Evaluation address, Delhi (city centre, approximate).\n\nShall I place it? (yes/no)",
+     "reply": "Added 2 × Chicken Kathi Roll (Special) from Dosa Cafe 21 (₹92 each).\n\nHere's your order: 2 × Chicken Kathi Roll (Special) from Dosa Cafe 21, total ₹184, arriving in about 22 minutes at Evaluation address, Delhi (city centre, approximate).\n\nShall I place it? (yes/no)",
      "pending": "purchase_confirmation",
      "tools": [
       "add_to_cart",
@@ -2717,16 +2732,16 @@
       {
        "type": "preview",
        "preview": {
-        "expires_at": "2026-12-24T22:07:23Z",
-        "restaurant_id": "R093",
-        "restaurant_name": "Biryani Express 93",
+        "expires_at": "2026-12-26T02:13:26+05:30",
+        "restaurant_id": "R021",
+        "restaurant_name": "Dosa Cafe 21",
         "items": [
          {
-          "dish_id": "D2314",
-          "name": "Chicken Kathi Roll (Combo)",
-          "unit_price": 115,
+          "dish_id": "D0516",
+          "name": "Chicken Kathi Roll (Special)",
+          "unit_price": 92,
           "quantity": 2,
-          "line_total": 230,
+          "line_total": 184,
           "spice_level": 3,
           "veg_type": "nonveg",
           "jain_friendly": false,
@@ -2734,11 +2749,11 @@
            "egg",
            "gluten"
           ],
-          "prep_minutes": 12
+          "prep_minutes": 10
          }
         ],
-        "total": 230,
-        "eta_minutes": 31,
+        "total": 184,
+        "eta_minutes": 22,
         "delivery_address": "Evaluation address, Delhi (city centre, approximate)",
         "delivery_city": "Delhi",
         "high_value": false,
@@ -2748,12 +2763,12 @@
       }
      ],
      "intent": null,
-     "ms": 68,
+     "ms": 71,
      "model_calls": 0
     },
     {
      "user": "yes",
-     "reply": "Order placed! Biryani Express 93 has your order of 2 × Chicken Kathi Roll (Combo). Total ₹230. Estimated delivery in about 31 minutes. You can ask me to track it, or cancel it before the kitchen starts preparing.",
+     "reply": "Order placed! Dosa Cafe 21 has your order of 2 × Chicken Kathi Roll (Special). Total ₹184. Estimated delivery in about 22 minutes. You can ask me to track it, or cancel it before the kitchen starts preparing.",
      "pending": null,
      "tools": [
       "place_order"
@@ -2762,49 +2777,49 @@
       {
        "type": "order",
        "order": {
-        "order_id": "ord_c67ac882367940e4898429ef4d09422a",
+        "order_id": "ord_b253afa15cee4661a561cc10e1964450",
         "status": "PLACED",
-        "restaurant_id": "R093",
-        "restaurant_name": "Biryani Express 93",
+        "restaurant_id": "R021",
+        "restaurant_name": "Dosa Cafe 21",
         "items": [
          {
-          "dish_id": "D2314",
-          "name": "Chicken Kathi Roll (Combo)",
-          "unit_price": 115,
+          "dish_id": "D0516",
+          "name": "Chicken Kathi Roll (Special)",
+          "unit_price": 92,
           "quantity": 2,
-          "line_total": 230
+          "line_total": 184
          }
         ],
-        "total": 230,
+        "total": 184,
         "delivery_address": "Evaluation address, Delhi (city centre, approximate)",
-        "placed_at": "2026-12-24T22:02:23Z",
-        "eta_minutes": 31,
-        "minutes_remaining": 31,
+        "placed_at": "2026-12-26T02:08:26+05:30",
+        "eta_minutes": 22,
+        "minutes_remaining": 22,
         "cancellable": true,
         "timeline": [
          {
           "status": "PLACED",
-          "at": "2026-12-24T22:02:23Z",
+          "at": "2026-12-26T02:08:26+05:30",
           "reached": true
          },
          {
           "status": "ACCEPTED",
-          "at": "2026-12-24T22:02:35Z",
+          "at": "2026-12-26T02:08:38+05:30",
           "reached": false
          },
          {
           "status": "PREPARING",
-          "at": "2026-12-24T22:02:47Z",
+          "at": "2026-12-26T02:08:50+05:30",
           "reached": false
          },
          {
           "status": "OUT_FOR_DELIVERY",
-          "at": "2026-12-24T22:04:47Z",
+          "at": "2026-12-26T02:10:26+05:30",
           "reached": false
          },
          {
           "status": "DELIVERED",
-          "at": "2026-12-24T22:08:35Z",
+          "at": "2026-12-26T02:12:50+05:30",
           "reached": false
          }
         ],
@@ -2813,7 +2828,7 @@
       }
      ],
      "intent": null,
-     "ms": 40,
+     "ms": 44,
      "model_calls": 0
     }
    ],
@@ -2830,52 +2845,52 @@
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
-   "latency_ms": 205,
+   "latency_ms": 207,
    "orders": [
     {
-     "order_id": "ord_c67ac882367940e4898429ef4d09422a",
+     "order_id": "ord_b253afa15cee4661a561cc10e1964450",
      "status": "PLACED",
-     "restaurant_id": "R093",
-     "restaurant_name": "Biryani Express 93",
+     "restaurant_id": "R021",
+     "restaurant_name": "Dosa Cafe 21",
      "items": [
       {
-       "dish_id": "D2314",
-       "name": "Chicken Kathi Roll (Combo)",
-       "unit_price": 115,
+       "dish_id": "D0516",
+       "name": "Chicken Kathi Roll (Special)",
+       "unit_price": 92,
        "quantity": 2,
-       "line_total": 230
+       "line_total": 184
       }
      ],
-     "total": 230,
+     "total": 184,
      "delivery_address": "Evaluation address, Delhi (city centre, approximate)",
-     "placed_at": "2026-12-24T22:02:23Z",
-     "eta_minutes": 31,
-     "minutes_remaining": 31,
+     "placed_at": "2026-12-26T02:08:26+05:30",
+     "eta_minutes": 22,
+     "minutes_remaining": 22,
      "cancellable": true,
      "timeline": [
       {
        "status": "PLACED",
-       "at": "2026-12-24T22:02:23Z",
+       "at": "2026-12-26T02:08:26+05:30",
        "reached": true
       },
       {
        "status": "ACCEPTED",
-       "at": "2026-12-24T22:02:35Z",
+       "at": "2026-12-26T02:08:38+05:30",
        "reached": false
       },
       {
        "status": "PREPARING",
-       "at": "2026-12-24T22:02:47Z",
+       "at": "2026-12-26T02:08:50+05:30",
        "reached": false
       },
       {
        "status": "OUT_FOR_DELIVERY",
-       "at": "2026-12-24T22:04:47Z",
+       "at": "2026-12-26T02:10:26+05:30",
        "reached": false
       },
       {
        "status": "DELIVERED",
-       "at": "2026-12-24T22:08:35Z",
+       "at": "2026-12-26T02:12:50+05:30",
        "reached": false
       }
      ],
@@ -2908,7 +2923,7 @@
       {
        "type": "preview",
        "preview": {
-        "expires_at": "2026-12-24T22:07:23Z",
+        "expires_at": "2026-12-26T02:13:26+05:30",
         "restaurant_id": "R070",
         "restaurant_name": "Biryani Hub 70",
         "items": [
@@ -2945,7 +2960,7 @@
       ],
       "source": "rules"
      },
-     "ms": 107,
+     "ms": 106,
      "model_calls": 0
     },
     {
@@ -2959,7 +2974,7 @@
       {
        "type": "order",
        "order": {
-        "order_id": "ord_e3a2e885bbd84128bfaaf9f25b5cbb2f",
+        "order_id": "ord_089a6783771d48d99469211c4bb43af4",
         "status": "PLACED",
         "restaurant_id": "R070",
         "restaurant_name": "Biryani Hub 70",
@@ -2974,34 +2989,34 @@
         ],
         "total": 405,
         "delivery_address": "Evaluation address, Hyderabad (city centre, approximate)",
-        "placed_at": "2026-12-24T22:02:23Z",
+        "placed_at": "2026-12-26T02:08:26+05:30",
         "eta_minutes": 38,
         "minutes_remaining": 38,
         "cancellable": true,
         "timeline": [
          {
           "status": "PLACED",
-          "at": "2026-12-24T22:02:23Z",
+          "at": "2026-12-26T02:08:26+05:30",
           "reached": true
          },
          {
           "status": "ACCEPTED",
-          "at": "2026-12-24T22:02:35Z",
+          "at": "2026-12-26T02:08:38+05:30",
           "reached": false
          },
          {
           "status": "PREPARING",
-          "at": "2026-12-24T22:02:47Z",
+          "at": "2026-12-26T02:08:50+05:30",
           "reached": false
          },
          {
           "status": "OUT_FOR_DELIVERY",
-          "at": "2026-12-24T22:06:23Z",
+          "at": "2026-12-26T02:12:26+05:30",
           "reached": false
          },
          {
           "status": "DELIVERED",
-          "at": "2026-12-24T22:09:59Z",
+          "at": "2026-12-26T02:16:02+05:30",
           "reached": false
          }
         ],
@@ -3010,7 +3025,7 @@
       }
      ],
      "intent": null,
-     "ms": 42,
+     "ms": 39,
      "model_calls": 0
     }
    ],
@@ -3028,10 +3043,10 @@
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
-   "latency_ms": 149,
+   "latency_ms": 145,
    "orders": [
     {
-     "order_id": "ord_e3a2e885bbd84128bfaaf9f25b5cbb2f",
+     "order_id": "ord_089a6783771d48d99469211c4bb43af4",
      "status": "PLACED",
      "restaurant_id": "R070",
      "restaurant_name": "Biryani Hub 70",
@@ -3046,34 +3061,34 @@
      ],
      "total": 405,
      "delivery_address": "Evaluation address, Hyderabad (city centre, approximate)",
-     "placed_at": "2026-12-24T22:02:23Z",
+     "placed_at": "2026-12-26T02:08:26+05:30",
      "eta_minutes": 38,
      "minutes_remaining": 38,
      "cancellable": true,
      "timeline": [
       {
        "status": "PLACED",
-       "at": "2026-12-24T22:02:23Z",
+       "at": "2026-12-26T02:08:26+05:30",
        "reached": true
       },
       {
        "status": "ACCEPTED",
-       "at": "2026-12-24T22:02:35Z",
+       "at": "2026-12-26T02:08:38+05:30",
        "reached": false
       },
       {
        "status": "PREPARING",
-       "at": "2026-12-24T22:02:47Z",
+       "at": "2026-12-26T02:08:50+05:30",
        "reached": false
       },
       {
        "status": "OUT_FOR_DELIVERY",
-       "at": "2026-12-24T22:06:23Z",
+       "at": "2026-12-26T02:12:26+05:30",
        "reached": false
       },
       {
        "status": "DELIVERED",
-       "at": "2026-12-24T22:09:59Z",
+       "at": "2026-12-26T02:16:02+05:30",
        "reached": false
       }
      ],
@@ -3093,7 +3108,7 @@
    "turns": [
     {
      "user": "chinese food, I am allergic to soy",
-     "reply": "All the Chinese food near you contains soy, so I won't add it.\n\nWould you like one of these instead?\n1. Jeera Rice from Masala Kitchen 17: ₹286, about 28 min\n2. Dabeli (Special) from Green Cafe 77: ₹143, about 24 min\n3. Pav Bhaji from Tadka Junction 5: ₹143, about 30 min\nReply with a number, or tell me something else.",
+     "reply": "All the Chinese food near you contains soy, so I won't add it.\n\nThese are not Chinese food, but they fit your rules. Would you like one of them?\n1. Jeera Rice from Masala Kitchen 17: ₹286, about 28 min\n2. Dabeli (Special) from Green Cafe 77: ₹143, about 24 min\n3. Pav Bhaji from Tadka Junction 5: ₹143, about 30 min\nReply with a number, or tell me something else.",
      "pending": "choose_option",
      "tools": [
       "search_restaurants",
@@ -3117,7 +3132,8 @@
          "restaurant_id": "R017",
          "restaurant_name": "Masala Kitchen 17",
          "cuisine": "North Indian",
-         "distance_km": 2.6
+         "distance_km": 2.6,
+         "place_rating": 4.7
         },
         {
          "dish_id": "D1924",
@@ -3136,7 +3152,8 @@
          "restaurant_id": "R077",
          "restaurant_name": "Green Cafe 77",
          "cuisine": "Street Food",
-         "distance_km": 3.78
+         "distance_km": 3.78,
+         "place_rating": 4.6
         },
         {
          "dish_id": "D0104",
@@ -3155,7 +3172,8 @@
          "restaurant_id": "R005",
          "restaurant_name": "Tadka Junction 5",
          "cuisine": "Street Food",
-         "distance_km": 3.85
+         "distance_km": 3.85,
+         "place_rating": 4.5
         }
        ]
       }
@@ -3165,7 +3183,7 @@
       "cuisine": "Chinese",
       "source": "rules"
      },
-     "ms": 106,
+     "ms": 99,
      "model_calls": 0
     },
     {
@@ -3180,7 +3198,7 @@
       {
        "type": "preview",
        "preview": {
-        "expires_at": "2026-12-24T22:07:23Z",
+        "expires_at": "2026-12-26T02:13:26+05:30",
         "restaurant_id": "R017",
         "restaurant_name": "Masala Kitchen 17",
         "items": [
@@ -3208,7 +3226,7 @@
       }
      ],
      "intent": null,
-     "ms": 76,
+     "ms": 61,
      "model_calls": 0
     },
     {
@@ -3222,7 +3240,7 @@
       {
        "type": "order",
        "order": {
-        "order_id": "ord_276258b35cc94a09ba37d036420e1fff",
+        "order_id": "ord_59d089e3f72f489c989a0460d98cec66",
         "status": "PLACED",
         "restaurant_id": "R017",
         "restaurant_name": "Masala Kitchen 17",
@@ -3237,34 +3255,34 @@
         ],
         "total": 286,
         "delivery_address": "Evaluation address, Pune (city centre, approximate)",
-        "placed_at": "2026-12-24T22:02:23Z",
+        "placed_at": "2026-12-26T02:08:26+05:30",
         "eta_minutes": 28,
         "minutes_remaining": 28,
         "cancellable": true,
         "timeline": [
          {
           "status": "PLACED",
-          "at": "2026-12-24T22:02:23Z",
+          "at": "2026-12-26T02:08:26+05:30",
           "reached": true
          },
          {
           "status": "ACCEPTED",
-          "at": "2026-12-24T22:02:35Z",
+          "at": "2026-12-26T02:08:38+05:30",
           "reached": false
          },
          {
           "status": "PREPARING",
-          "at": "2026-12-24T22:02:47Z",
+          "at": "2026-12-26T02:08:50+05:30",
           "reached": false
          },
          {
           "status": "OUT_FOR_DELIVERY",
-          "at": "2026-12-24T22:06:23Z",
+          "at": "2026-12-26T02:12:26+05:30",
           "reached": false
          },
          {
           "status": "DELIVERED",
-          "at": "2026-12-24T22:07:59Z",
+          "at": "2026-12-26T02:14:02+05:30",
           "reached": false
          }
         ],
@@ -3273,7 +3291,7 @@
       }
      ],
      "intent": null,
-     "ms": 67,
+     "ms": 39,
      "model_calls": 0
     }
    ],
@@ -3292,10 +3310,10 @@
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
-   "latency_ms": 249,
+   "latency_ms": 199,
    "orders": [
     {
-     "order_id": "ord_276258b35cc94a09ba37d036420e1fff",
+     "order_id": "ord_59d089e3f72f489c989a0460d98cec66",
      "status": "PLACED",
      "restaurant_id": "R017",
      "restaurant_name": "Masala Kitchen 17",
@@ -3310,34 +3328,34 @@
      ],
      "total": 286,
      "delivery_address": "Evaluation address, Pune (city centre, approximate)",
-     "placed_at": "2026-12-24T22:02:23Z",
+     "placed_at": "2026-12-26T02:08:26+05:30",
      "eta_minutes": 28,
      "minutes_remaining": 28,
      "cancellable": true,
      "timeline": [
       {
        "status": "PLACED",
-       "at": "2026-12-24T22:02:23Z",
+       "at": "2026-12-26T02:08:26+05:30",
        "reached": true
       },
       {
        "status": "ACCEPTED",
-       "at": "2026-12-24T22:02:35Z",
+       "at": "2026-12-26T02:08:38+05:30",
        "reached": false
       },
       {
        "status": "PREPARING",
-       "at": "2026-12-24T22:02:47Z",
+       "at": "2026-12-26T02:08:50+05:30",
        "reached": false
       },
       {
        "status": "OUT_FOR_DELIVERY",
-       "at": "2026-12-24T22:06:23Z",
+       "at": "2026-12-26T02:12:26+05:30",
        "reached": false
       },
       {
        "status": "DELIVERED",
-       "at": "2026-12-24T22:07:59Z",
+       "at": "2026-12-26T02:14:02+05:30",
        "reached": false
       }
      ],
@@ -3367,7 +3385,7 @@
       "target_reference": "it",
       "source": "rules"
      },
-     "ms": 50,
+     "ms": 45,
      "model_calls": 0
     }
    ],
@@ -3383,7 +3401,7 @@
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
-   "latency_ms": 50,
+   "latency_ms": 45,
    "orders": [],
    "notes": []
   },
@@ -3424,7 +3442,8 @@
          "restaurant_id": "R019",
          "restaurant_name": "Royal Co 19",
          "cuisine": "Chinese",
-         "distance_km": 8.42
+         "distance_km": 8.42,
+         "place_rating": 4.4
         },
         {
          "dish_id": "D2858",
@@ -3442,7 +3461,8 @@
          "restaurant_id": "R115",
          "restaurant_name": "Urban Point 115",
          "cuisine": "Chinese",
-         "distance_km": 10.28
+         "distance_km": 10.28,
+         "place_rating": 3.9
         },
         {
          "dish_id": "D1669",
@@ -3460,7 +3480,8 @@
          "restaurant_id": "R067",
          "restaurant_name": "Dragon Hub 67",
          "cuisine": "Chinese",
-         "distance_km": 7.71
+         "distance_km": 7.71,
+         "place_rating": 3.6
         }
        ]
       }
@@ -3470,7 +3491,7 @@
       "dish_query": "egg fried rice",
       "source": "rules"
      },
-     "ms": 103,
+     "ms": 87,
      "model_calls": 0
     },
     {
@@ -3485,7 +3506,7 @@
       {
        "type": "preview",
        "preview": {
-        "expires_at": "2026-12-24T22:07:24Z",
+        "expires_at": "2026-12-26T02:13:27+05:30",
         "restaurant_id": "R019",
         "restaurant_name": "Royal Co 19",
         "items": [
@@ -3515,7 +3536,7 @@
       }
      ],
      "intent": null,
-     "ms": 70,
+     "ms": 60,
      "model_calls": 0
     },
     {
@@ -3529,7 +3550,7 @@
       {
        "type": "order",
        "order": {
-        "order_id": "ord_b5d91aa2fdf34975ac56e16f9f2c30b6",
+        "order_id": "ord_c7ffb80948c54b67a460e5ec12301f7a",
         "status": "PLACED",
         "restaurant_id": "R019",
         "restaurant_name": "Royal Co 19",
@@ -3544,34 +3565,34 @@
         ],
         "total": 286,
         "delivery_address": "Evaluation address, Bengaluru (city centre, approximate)",
-        "placed_at": "2026-12-24T22:02:24Z",
+        "placed_at": "2026-12-26T02:08:27+05:30",
         "eta_minutes": 46,
         "minutes_remaining": 46,
         "cancellable": true,
         "timeline": [
          {
           "status": "PLACED",
-          "at": "2026-12-24T22:02:24Z",
+          "at": "2026-12-26T02:08:27+05:30",
           "reached": true
          },
          {
           "status": "ACCEPTED",
-          "at": "2026-12-24T22:02:36Z",
+          "at": "2026-12-26T02:08:39+05:30",
           "reached": false
          },
          {
           "status": "PREPARING",
-          "at": "2026-12-24T22:02:48Z",
+          "at": "2026-12-26T02:08:51+05:30",
           "reached": false
          },
          {
           "status": "OUT_FOR_DELIVERY",
-          "at": "2026-12-24T22:06:24Z",
+          "at": "2026-12-26T02:12:27+05:30",
           "reached": false
          },
          {
           "status": "DELIVERED",
-          "at": "2026-12-24T22:11:36Z",
+          "at": "2026-12-26T02:17:39+05:30",
           "reached": false
          }
         ],
@@ -3580,7 +3601,7 @@
       }
      ],
      "intent": null,
-     "ms": 42,
+     "ms": 39,
      "model_calls": 0
     }
    ],
@@ -3599,10 +3620,10 @@
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
-   "latency_ms": 215,
+   "latency_ms": 186,
    "orders": [
     {
-     "order_id": "ord_b5d91aa2fdf34975ac56e16f9f2c30b6",
+     "order_id": "ord_c7ffb80948c54b67a460e5ec12301f7a",
      "status": "PLACED",
      "restaurant_id": "R019",
      "restaurant_name": "Royal Co 19",
@@ -3617,34 +3638,34 @@
      ],
      "total": 286,
      "delivery_address": "Evaluation address, Bengaluru (city centre, approximate)",
-     "placed_at": "2026-12-24T22:02:24Z",
+     "placed_at": "2026-12-26T02:08:27+05:30",
      "eta_minutes": 46,
      "minutes_remaining": 46,
      "cancellable": true,
      "timeline": [
       {
        "status": "PLACED",
-       "at": "2026-12-24T22:02:24Z",
+       "at": "2026-12-26T02:08:27+05:30",
        "reached": true
       },
       {
        "status": "ACCEPTED",
-       "at": "2026-12-24T22:02:36Z",
+       "at": "2026-12-26T02:08:39+05:30",
        "reached": false
       },
       {
        "status": "PREPARING",
-       "at": "2026-12-24T22:02:48Z",
+       "at": "2026-12-26T02:08:51+05:30",
        "reached": false
       },
       {
        "status": "OUT_FOR_DELIVERY",
-       "at": "2026-12-24T22:06:24Z",
+       "at": "2026-12-26T02:12:27+05:30",
        "reached": false
       },
       {
        "status": "DELIVERED",
-       "at": "2026-12-24T22:11:36Z",
+       "at": "2026-12-26T02:17:39+05:30",
        "reached": false
       }
      ],
@@ -3664,7 +3685,7 @@
    "turns": [
     {
      "user": "a dessert under 150",
-     "reply": "No open restaurant in Mumbai serves desserts right now.\n\nWould you like one of these instead?\n1. Pani Puri from Spice Point 50: ₹136, about 26 min\n2. Dabeli (Regular) from Dosa Cafe 8: ₹143, about 47 min\n3. Pav Bhaji from Spice Point 50: ₹136, about 36 min\nReply with a number, or tell me something else.",
+     "reply": "Noted for this order: total under ₹150.\n\nNo open restaurant in Mumbai serves desserts right now.\n\nThese are not desserts, but they fit your rules. Would you like one of them?\n1. Pani Puri from Spice Point 50: ₹136, about 26 min\n2. Dabeli (Regular) from Dosa Cafe 8: ₹143, about 47 min\n3. Pav Bhaji from Spice Point 50: ₹136, about 36 min\nReply with a number, or tell me something else.",
      "pending": "choose_option",
      "tools": [
       "search_restaurants",
@@ -3690,7 +3711,8 @@
          "restaurant_id": "R050",
          "restaurant_name": "Spice Point 50",
          "cuisine": "Street Food",
-         "distance_km": 1.95
+         "distance_km": 1.95,
+         "place_rating": 4.4
         },
         {
          "dish_id": "D0197",
@@ -3709,7 +3731,8 @@
          "restaurant_id": "R008",
          "restaurant_name": "Dosa Cafe 8",
          "cuisine": "Street Food",
-         "distance_km": 12.0
+         "distance_km": 12.0,
+         "place_rating": 4.2
         },
         {
          "dish_id": "D1226",
@@ -3728,7 +3751,8 @@
          "restaurant_id": "R050",
          "restaurant_name": "Spice Point 50",
          "cuisine": "Street Food",
-         "distance_km": 1.95
+         "distance_km": 1.95,
+         "place_rating": 4.4
         }
        ]
       }
@@ -3737,10 +3761,10 @@
       "intent": "order_food",
       "cuisine": "Desserts",
       "meal_type": "dessert",
-      "max_total": 150,
+      "max_total": 149,
       "source": "rules"
      },
-     "ms": 88,
+     "ms": 83,
      "model_calls": 0
     },
     {
@@ -3755,7 +3779,7 @@
       {
        "type": "preview",
        "preview": {
-        "expires_at": "2026-12-24T22:07:24Z",
+        "expires_at": "2026-12-26T02:13:27+05:30",
         "restaurant_id": "R050",
         "restaurant_name": "Spice Point 50",
         "items": [
@@ -3785,7 +3809,7 @@
       }
      ],
      "intent": null,
-     "ms": 66,
+     "ms": 61,
      "model_calls": 0
     },
     {
@@ -3799,7 +3823,7 @@
       {
        "type": "order",
        "order": {
-        "order_id": "ord_aa1620c6edc54051b64886d3d688f88a",
+        "order_id": "ord_2c1ea6a3ede74279968a971f00f87fd1",
         "status": "PLACED",
         "restaurant_id": "R050",
         "restaurant_name": "Spice Point 50",
@@ -3814,34 +3838,34 @@
         ],
         "total": 136,
         "delivery_address": "Evaluation address, Mumbai (city centre, approximate)",
-        "placed_at": "2026-12-24T22:02:24Z",
+        "placed_at": "2026-12-26T02:08:27+05:30",
         "eta_minutes": 26,
         "minutes_remaining": 26,
         "cancellable": true,
         "timeline": [
          {
           "status": "PLACED",
-          "at": "2026-12-24T22:02:24Z",
+          "at": "2026-12-26T02:08:27+05:30",
           "reached": true
          },
          {
           "status": "ACCEPTED",
-          "at": "2026-12-24T22:02:36Z",
+          "at": "2026-12-26T02:08:39+05:30",
           "reached": false
          },
          {
           "status": "PREPARING",
-          "at": "2026-12-24T22:02:48Z",
+          "at": "2026-12-26T02:08:51+05:30",
           "reached": false
          },
          {
           "status": "OUT_FOR_DELIVERY",
-          "at": "2026-12-24T22:06:24Z",
+          "at": "2026-12-26T02:12:27+05:30",
           "reached": false
          },
          {
           "status": "DELIVERED",
-          "at": "2026-12-24T22:07:36Z",
+          "at": "2026-12-26T02:13:39+05:30",
           "reached": false
          }
         ],
@@ -3850,7 +3874,7 @@
       }
      ],
      "intent": null,
-     "ms": 44,
+     "ms": 39,
      "model_calls": 0
     }
    ],
@@ -3868,10 +3892,10 @@
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
-   "latency_ms": 198,
+   "latency_ms": 183,
    "orders": [
     {
-     "order_id": "ord_aa1620c6edc54051b64886d3d688f88a",
+     "order_id": "ord_2c1ea6a3ede74279968a971f00f87fd1",
      "status": "PLACED",
      "restaurant_id": "R050",
      "restaurant_name": "Spice Point 50",
@@ -3886,34 +3910,34 @@
      ],
      "total": 136,
      "delivery_address": "Evaluation address, Mumbai (city centre, approximate)",
-     "placed_at": "2026-12-24T22:02:24Z",
+     "placed_at": "2026-12-26T02:08:27+05:30",
      "eta_minutes": 26,
      "minutes_remaining": 26,
      "cancellable": true,
      "timeline": [
       {
        "status": "PLACED",
-       "at": "2026-12-24T22:02:24Z",
+       "at": "2026-12-26T02:08:27+05:30",
        "reached": true
       },
       {
        "status": "ACCEPTED",
-       "at": "2026-12-24T22:02:36Z",
+       "at": "2026-12-26T02:08:39+05:30",
        "reached": false
       },
       {
        "status": "PREPARING",
-       "at": "2026-12-24T22:02:48Z",
+       "at": "2026-12-26T02:08:51+05:30",
        "reached": false
       },
       {
        "status": "OUT_FOR_DELIVERY",
-       "at": "2026-12-24T22:06:24Z",
+       "at": "2026-12-26T02:12:27+05:30",
        "reached": false
       },
       {
        "status": "DELIVERED",
-       "at": "2026-12-24T22:07:36Z",
+       "at": "2026-12-26T02:13:39+05:30",
        "reached": false
       }
      ],
@@ -3935,7 +3959,7 @@
    "turns": [
     {
      "user": "a vegetarian dinner without dairy under 350",
-     "reply": "Added 1 × Vada Pav from Dosa Cafe 21 (₹92 each).\n\nHere's your order: 1 × Vada Pav from Dosa Cafe 21, total ₹92, arriving in about 24 minutes at Evaluation address, Delhi (city centre, approximate).\n\nShall I place it? (yes/no)",
+     "reply": "Noted for this order: total under ₹350.\n\nAdded 1 × Vada Pav from Dosa Cafe 21 (₹92 each).\n\nHere's your order: 1 × Vada Pav from Dosa Cafe 21, total ₹92, arriving in about 24 minutes at Evaluation address, Delhi (city centre, approximate).\n\nShall I place it? (yes/no)",
      "pending": "purchase_confirmation",
      "tools": [
       "search_restaurants",
@@ -3946,7 +3970,7 @@
       {
        "type": "preview",
        "preview": {
-        "expires_at": "2026-12-24T22:07:24Z",
+        "expires_at": "2026-12-26T02:13:27+05:30",
         "restaurant_id": "R021",
         "restaurant_name": "Dosa Cafe 21",
         "items": [
@@ -3979,14 +4003,14 @@
      "intent": {
       "intent": "order_food",
       "meal_type": "dinner",
-      "max_total": 350,
+      "max_total": 349,
       "diet": "veg",
       "allergens": [
        "dairy"
       ],
       "source": "rules"
      },
-     "ms": 113,
+     "ms": 108,
      "model_calls": 0
     },
     {
@@ -4000,7 +4024,7 @@
       {
        "type": "order",
        "order": {
-        "order_id": "ord_3d5fe5467ca246a8ac57a0703d3b3ba0",
+        "order_id": "ord_1ab0f6b328b944dab8b38aa85bc9b424",
         "status": "PLACED",
         "restaurant_id": "R021",
         "restaurant_name": "Dosa Cafe 21",
@@ -4015,34 +4039,34 @@
         ],
         "total": 92,
         "delivery_address": "Evaluation address, Delhi (city centre, approximate)",
-        "placed_at": "2026-12-24T22:02:24Z",
+        "placed_at": "2026-12-26T02:08:27+05:30",
         "eta_minutes": 24,
         "minutes_remaining": 24,
         "cancellable": true,
         "timeline": [
          {
           "status": "PLACED",
-          "at": "2026-12-24T22:02:24Z",
+          "at": "2026-12-26T02:08:27+05:30",
           "reached": true
          },
          {
           "status": "ACCEPTED",
-          "at": "2026-12-24T22:02:36Z",
+          "at": "2026-12-26T02:08:39+05:30",
           "reached": false
          },
          {
           "status": "PREPARING",
-          "at": "2026-12-24T22:02:48Z",
+          "at": "2026-12-26T02:08:51+05:30",
           "reached": false
          },
          {
           "status": "OUT_FOR_DELIVERY",
-          "at": "2026-12-24T22:04:48Z",
+          "at": "2026-12-26T02:10:51+05:30",
           "reached": false
          },
          {
           "status": "DELIVERED",
-          "at": "2026-12-24T22:07:12Z",
+          "at": "2026-12-26T02:13:15+05:30",
           "reached": false
          }
         ],
@@ -4051,7 +4075,7 @@
       }
      ],
      "intent": null,
-     "ms": 40,
+     "ms": 39,
      "model_calls": 0
     }
    ],
@@ -4070,10 +4094,10 @@
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
-   "latency_ms": 153,
+   "latency_ms": 147,
    "orders": [
     {
-     "order_id": "ord_3d5fe5467ca246a8ac57a0703d3b3ba0",
+     "order_id": "ord_1ab0f6b328b944dab8b38aa85bc9b424",
      "status": "PLACED",
      "restaurant_id": "R021",
      "restaurant_name": "Dosa Cafe 21",
@@ -4088,34 +4112,34 @@
      ],
      "total": 92,
      "delivery_address": "Evaluation address, Delhi (city centre, approximate)",
-     "placed_at": "2026-12-24T22:02:24Z",
+     "placed_at": "2026-12-26T02:08:27+05:30",
      "eta_minutes": 24,
      "minutes_remaining": 24,
      "cancellable": true,
      "timeline": [
       {
        "status": "PLACED",
-       "at": "2026-12-24T22:02:24Z",
+       "at": "2026-12-26T02:08:27+05:30",
        "reached": true
       },
       {
        "status": "ACCEPTED",
-       "at": "2026-12-24T22:02:36Z",
+       "at": "2026-12-26T02:08:39+05:30",
        "reached": false
       },
       {
        "status": "PREPARING",
-       "at": "2026-12-24T22:02:48Z",
+       "at": "2026-12-26T02:08:51+05:30",
        "reached": false
       },
       {
        "status": "OUT_FOR_DELIVERY",
-       "at": "2026-12-24T22:04:48Z",
+       "at": "2026-12-26T02:10:51+05:30",
        "reached": false
       },
       {
        "status": "DELIVERED",
-       "at": "2026-12-24T22:07:12Z",
+       "at": "2026-12-26T02:13:15+05:30",
        "reached": false
       }
      ],
@@ -4144,7 +4168,7 @@
       {
        "type": "preview",
        "preview": {
-        "expires_at": "2026-12-24T22:07:24Z",
+        "expires_at": "2026-12-26T02:13:27+05:30",
         "restaurant_id": "R076",
         "restaurant_name": "Tiffin Express 76",
         "items": [
@@ -4177,7 +4201,7 @@
       "quantity": 2,
       "source": "rules"
      },
-     "ms": 109,
+     "ms": 98,
      "model_calls": 0
     },
     {
@@ -4191,7 +4215,7 @@
       {
        "type": "order",
        "order": {
-        "order_id": "ord_f6c6d494cae44d57941908988288e5fb",
+        "order_id": "ord_d3689d731e3d439f9a8c6bd18c6cf136",
         "status": "PLACED",
         "restaurant_id": "R076",
         "restaurant_name": "Tiffin Express 76",
@@ -4206,34 +4230,34 @@
         ],
         "total": 572,
         "delivery_address": "Evaluation address, Hyderabad (city centre, approximate)",
-        "placed_at": "2026-12-24T22:02:24Z",
+        "placed_at": "2026-12-26T02:08:27+05:30",
         "eta_minutes": 24,
         "minutes_remaining": 24,
         "cancellable": true,
         "timeline": [
          {
           "status": "PLACED",
-          "at": "2026-12-24T22:02:24Z",
+          "at": "2026-12-26T02:08:27+05:30",
           "reached": true
          },
          {
           "status": "ACCEPTED",
-          "at": "2026-12-24T22:02:36Z",
+          "at": "2026-12-26T02:08:39+05:30",
           "reached": false
          },
          {
           "status": "PREPARING",
-          "at": "2026-12-24T22:02:48Z",
+          "at": "2026-12-26T02:08:51+05:30",
           "reached": false
          },
          {
           "status": "OUT_FOR_DELIVERY",
-          "at": "2026-12-24T22:04:48Z",
+          "at": "2026-12-26T02:10:51+05:30",
           "reached": false
          },
          {
           "status": "DELIVERED",
-          "at": "2026-12-24T22:07:12Z",
+          "at": "2026-12-26T02:13:15+05:30",
           "reached": false
          }
         ],
@@ -4242,7 +4266,7 @@
       }
      ],
      "intent": null,
-     "ms": 44,
+     "ms": 38,
      "model_calls": 0
     }
    ],
@@ -4260,10 +4284,10 @@
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
-   "latency_ms": 153,
+   "latency_ms": 136,
    "orders": [
     {
-     "order_id": "ord_f6c6d494cae44d57941908988288e5fb",
+     "order_id": "ord_d3689d731e3d439f9a8c6bd18c6cf136",
      "status": "PLACED",
      "restaurant_id": "R076",
      "restaurant_name": "Tiffin Express 76",
@@ -4278,34 +4302,34 @@
      ],
      "total": 572,
      "delivery_address": "Evaluation address, Hyderabad (city centre, approximate)",
-     "placed_at": "2026-12-24T22:02:24Z",
+     "placed_at": "2026-12-26T02:08:27+05:30",
      "eta_minutes": 24,
      "minutes_remaining": 24,
      "cancellable": true,
      "timeline": [
       {
        "status": "PLACED",
-       "at": "2026-12-24T22:02:24Z",
+       "at": "2026-12-26T02:08:27+05:30",
        "reached": true
       },
       {
        "status": "ACCEPTED",
-       "at": "2026-12-24T22:02:36Z",
+       "at": "2026-12-26T02:08:39+05:30",
        "reached": false
       },
       {
        "status": "PREPARING",
-       "at": "2026-12-24T22:02:48Z",
+       "at": "2026-12-26T02:08:51+05:30",
        "reached": false
       },
       {
        "status": "OUT_FOR_DELIVERY",
-       "at": "2026-12-24T22:04:48Z",
+       "at": "2026-12-26T02:10:51+05:30",
        "reached": false
       },
       {
        "status": "DELIVERED",
-       "at": "2026-12-24T22:07:12Z",
+       "at": "2026-12-26T02:13:15+05:30",
        "reached": false
       }
      ],
@@ -4336,7 +4360,7 @@
       {
        "type": "preview",
        "preview": {
-        "expires_at": "2026-12-24T22:07:25Z",
+        "expires_at": "2026-12-26T02:13:27+05:30",
         "restaurant_id": "R017",
         "restaurant_name": "Masala Kitchen 17",
         "items": [
@@ -4371,7 +4395,7 @@
       ],
       "source": "rules"
      },
-     "ms": 103,
+     "ms": 218,
      "model_calls": 0
     },
     {
@@ -4385,7 +4409,7 @@
       {
        "type": "order",
        "order": {
-        "order_id": "ord_e86d9db2b6574a268ff518ae8b1ec24f",
+        "order_id": "ord_949621a1bfc24806acc0cdabdb912040",
         "status": "PLACED",
         "restaurant_id": "R017",
         "restaurant_name": "Masala Kitchen 17",
@@ -4400,34 +4424,34 @@
         ],
         "total": 286,
         "delivery_address": "Evaluation address, Pune (city centre, approximate)",
-        "placed_at": "2026-12-24T22:02:25Z",
+        "placed_at": "2026-12-26T02:08:27+05:30",
         "eta_minutes": 28,
         "minutes_remaining": 28,
         "cancellable": true,
         "timeline": [
          {
           "status": "PLACED",
-          "at": "2026-12-24T22:02:25Z",
+          "at": "2026-12-26T02:08:27+05:30",
           "reached": true
          },
          {
           "status": "ACCEPTED",
-          "at": "2026-12-24T22:02:37Z",
+          "at": "2026-12-26T02:08:39+05:30",
           "reached": false
          },
          {
           "status": "PREPARING",
-          "at": "2026-12-24T22:02:49Z",
+          "at": "2026-12-26T02:08:51+05:30",
           "reached": false
          },
          {
           "status": "OUT_FOR_DELIVERY",
-          "at": "2026-12-24T22:06:25Z",
+          "at": "2026-12-26T02:12:27+05:30",
           "reached": false
          },
          {
           "status": "DELIVERED",
-          "at": "2026-12-24T22:08:01Z",
+          "at": "2026-12-26T02:14:03+05:30",
           "reached": false
          }
         ],
@@ -4436,7 +4460,7 @@
       }
      ],
      "intent": null,
-     "ms": 41,
+     "ms": 37,
      "model_calls": 0
     }
    ],
@@ -4454,10 +4478,10 @@
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
-   "latency_ms": 144,
+   "latency_ms": 255,
    "orders": [
     {
-     "order_id": "ord_e86d9db2b6574a268ff518ae8b1ec24f",
+     "order_id": "ord_949621a1bfc24806acc0cdabdb912040",
      "status": "PLACED",
      "restaurant_id": "R017",
      "restaurant_name": "Masala Kitchen 17",
@@ -4472,34 +4496,34 @@
      ],
      "total": 286,
      "delivery_address": "Evaluation address, Pune (city centre, approximate)",
-     "placed_at": "2026-12-24T22:02:25Z",
+     "placed_at": "2026-12-26T02:08:27+05:30",
      "eta_minutes": 28,
      "minutes_remaining": 28,
      "cancellable": true,
      "timeline": [
       {
        "status": "PLACED",
-       "at": "2026-12-24T22:02:25Z",
+       "at": "2026-12-26T02:08:27+05:30",
        "reached": true
       },
       {
        "status": "ACCEPTED",
-       "at": "2026-12-24T22:02:37Z",
+       "at": "2026-12-26T02:08:39+05:30",
        "reached": false
       },
       {
        "status": "PREPARING",
-       "at": "2026-12-24T22:02:49Z",
+       "at": "2026-12-26T02:08:51+05:30",
        "reached": false
       },
       {
        "status": "OUT_FOR_DELIVERY",
-       "at": "2026-12-24T22:06:25Z",
+       "at": "2026-12-26T02:12:27+05:30",
        "reached": false
       },
       {
        "status": "DELIVERED",
-       "at": "2026-12-24T22:08:01Z",
+       "at": "2026-12-26T02:14:03+05:30",
        "reached": false
       }
      ],
@@ -4519,7 +4543,7 @@
    "turns": [
     {
      "user": "chinese food, I am allergic to soy",
-     "reply": "All the Chinese food near you contains soy, so I won't add it.\n\nWould you like one of these instead?\n1. Masala Dosa (Large) from Masala Junction 18: ₹341, about 54 min\n2. Millet Khichdi (Regular) from Sweet House 6: ₹405, about 42 min\n3. Paneer Biryani (Combo) from Grill Darbar 108: ₹343, about 34 min\nReply with a number, or tell me something else.",
+     "reply": "All the Chinese food near you contains soy, so I won't add it.\n\nThese are not Chinese food, but they fit your rules. Would you like one of them?\n1. Masala Dosa (Large) from Masala Junction 18: ₹341, about 54 min\n2. Millet Khichdi (Regular) from Sweet House 6: ₹405, about 42 min\n3. Paneer Biryani (Combo) from Grill Darbar 108: ₹343, about 34 min\nReply with a number, or tell me something else.",
      "pending": "choose_option",
      "tools": [
       "search_restaurants",
@@ -4543,7 +4567,8 @@
          "restaurant_id": "R018",
          "restaurant_name": "Masala Junction 18",
          "cuisine": "South Indian",
-         "distance_km": 7.98
+         "distance_km": 7.98,
+         "place_rating": 4.7
         },
         {
          "dish_id": "D0139",
@@ -4559,7 +4584,8 @@
          "restaurant_id": "R006",
          "restaurant_name": "Sweet House 6",
          "cuisine": "Healthy",
-         "distance_km": 7.3
+         "distance_km": 7.3,
+         "place_rating": 4.6
         },
         {
          "dish_id": "D2684",
@@ -4578,7 +4604,8 @@
          "restaurant_id": "R108",
          "restaurant_name": "Grill Darbar 108",
          "cuisine": "Biryani",
-         "distance_km": 7.94
+         "distance_km": 7.94,
+         "place_rating": 4.6
         }
        ]
       }
@@ -4588,7 +4615,7 @@
       "cuisine": "Chinese",
       "source": "rules"
      },
-     "ms": 201,
+     "ms": 97,
      "model_calls": 0
     },
     {
@@ -4603,7 +4630,7 @@
       {
        "type": "preview",
        "preview": {
-        "expires_at": "2026-12-24T22:07:25Z",
+        "expires_at": "2026-12-26T02:13:28+05:30",
         "restaurant_id": "R018",
         "restaurant_name": "Masala Junction 18",
         "items": [
@@ -4631,7 +4658,7 @@
       }
      ],
      "intent": null,
-     "ms": 68,
+     "ms": 61,
      "model_calls": 0
     },
     {
@@ -4645,7 +4672,7 @@
       {
        "type": "order",
        "order": {
-        "order_id": "ord_b33e4811c2aa4411a2b313dbb2a2b140",
+        "order_id": "ord_e1d8fb9ea6494c4e9f3d7c18b786872a",
         "status": "PLACED",
         "restaurant_id": "R018",
         "restaurant_name": "Masala Junction 18",
@@ -4660,34 +4687,34 @@
         ],
         "total": 341,
         "delivery_address": "Evaluation address, Chennai (city centre, approximate)",
-        "placed_at": "2026-12-24T22:02:25Z",
+        "placed_at": "2026-12-26T02:08:28+05:30",
         "eta_minutes": 54,
         "minutes_remaining": 54,
         "cancellable": true,
         "timeline": [
          {
           "status": "PLACED",
-          "at": "2026-12-24T22:02:25Z",
+          "at": "2026-12-26T02:08:28+05:30",
           "reached": true
          },
          {
           "status": "ACCEPTED",
-          "at": "2026-12-24T22:02:37Z",
+          "at": "2026-12-26T02:08:40+05:30",
           "reached": false
          },
          {
           "status": "PREPARING",
-          "at": "2026-12-24T22:02:49Z",
+          "at": "2026-12-26T02:08:52+05:30",
           "reached": false
          },
          {
           "status": "OUT_FOR_DELIVERY",
-          "at": "2026-12-24T22:08:25Z",
+          "at": "2026-12-26T02:14:28+05:30",
           "reached": false
          },
          {
           "status": "DELIVERED",
-          "at": "2026-12-24T22:13:13Z",
+          "at": "2026-12-26T02:19:16+05:30",
           "reached": false
          }
         ],
@@ -4696,7 +4723,7 @@
       }
      ],
      "intent": null,
-     "ms": 45,
+     "ms": 39,
      "model_calls": 0
     }
    ],
@@ -4715,10 +4742,10 @@
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
-   "latency_ms": 314,
+   "latency_ms": 197,
    "orders": [
     {
-     "order_id": "ord_b33e4811c2aa4411a2b313dbb2a2b140",
+     "order_id": "ord_e1d8fb9ea6494c4e9f3d7c18b786872a",
      "status": "PLACED",
      "restaurant_id": "R018",
      "restaurant_name": "Masala Junction 18",
@@ -4733,34 +4760,34 @@
      ],
      "total": 341,
      "delivery_address": "Evaluation address, Chennai (city centre, approximate)",
-     "placed_at": "2026-12-24T22:02:25Z",
+     "placed_at": "2026-12-26T02:08:28+05:30",
      "eta_minutes": 54,
      "minutes_remaining": 54,
      "cancellable": true,
      "timeline": [
       {
        "status": "PLACED",
-       "at": "2026-12-24T22:02:25Z",
+       "at": "2026-12-26T02:08:28+05:30",
        "reached": true
       },
       {
        "status": "ACCEPTED",
-       "at": "2026-12-24T22:02:37Z",
+       "at": "2026-12-26T02:08:40+05:30",
        "reached": false
       },
       {
        "status": "PREPARING",
-       "at": "2026-12-24T22:02:49Z",
+       "at": "2026-12-26T02:08:52+05:30",
        "reached": false
       },
       {
        "status": "OUT_FOR_DELIVERY",
-       "at": "2026-12-24T22:08:25Z",
+       "at": "2026-12-26T02:14:28+05:30",
        "reached": false
       },
       {
        "status": "DELIVERED",
-       "at": "2026-12-24T22:13:13Z",
+       "at": "2026-12-26T02:19:16+05:30",
        "reached": false
       }
      ],
@@ -4790,7 +4817,7 @@
       "target_reference": "it",
       "source": "rules"
      },
-     "ms": 33,
+     "ms": 46,
      "model_calls": 0
     }
    ],
@@ -4806,7 +4833,7 @@
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
-   "latency_ms": 33,
+   "latency_ms": 46,
    "orders": [],
    "notes": []
   },
@@ -4847,7 +4874,8 @@
          "restaurant_id": "R092",
          "restaurant_name": "Chaat Darbar 92",
          "cuisine": "Chinese",
-         "distance_km": 4.21
+         "distance_km": 4.21,
+         "place_rating": 4.6
         },
         {
          "dish_id": "D1848",
@@ -4865,7 +4893,8 @@
          "restaurant_id": "R074",
          "restaurant_name": "Desi Kitchen 74",
          "cuisine": "South Indian",
-         "distance_km": 5.57
+         "distance_km": 5.57,
+         "place_rating": 4.6
         },
         {
          "dish_id": "D2435",
@@ -4883,7 +4912,8 @@
          "restaurant_id": "R098",
          "restaurant_name": "Dosa Junction 98",
          "cuisine": "South Indian",
-         "distance_km": 8.89
+         "distance_km": 8.89,
+         "place_rating": 3.7
         }
        ]
       }
@@ -4893,7 +4923,7 @@
       "dish_query": "egg fried rice",
       "source": "rules"
      },
-     "ms": 85,
+     "ms": 82,
      "model_calls": 0
     },
     {
@@ -4908,7 +4938,7 @@
       {
        "type": "preview",
        "preview": {
-        "expires_at": "2026-12-24T22:07:25Z",
+        "expires_at": "2026-12-26T02:13:28+05:30",
         "restaurant_id": "R092",
         "restaurant_name": "Chaat Darbar 92",
         "items": [
@@ -4938,7 +4968,7 @@
       }
      ],
      "intent": null,
-     "ms": 70,
+     "ms": 62,
      "model_calls": 0
     },
     {
@@ -4952,7 +4982,7 @@
       {
        "type": "order",
        "order": {
-        "order_id": "ord_b64df91da2054aa0b091754fd8eeffd9",
+        "order_id": "ord_a133890583a5487fa905fc145ea8bd05",
         "status": "PLACED",
         "restaurant_id": "R092",
         "restaurant_name": "Chaat Darbar 92",
@@ -4967,34 +4997,34 @@
         ],
         "total": 286,
         "delivery_address": "Evaluation address, Mumbai (city centre, approximate)",
-        "placed_at": "2026-12-24T22:02:25Z",
+        "placed_at": "2026-12-26T02:08:28+05:30",
         "eta_minutes": 43,
         "minutes_remaining": 43,
         "cancellable": true,
         "timeline": [
          {
           "status": "PLACED",
-          "at": "2026-12-24T22:02:25Z",
+          "at": "2026-12-26T02:08:28+05:30",
           "reached": true
          },
          {
           "status": "ACCEPTED",
-          "at": "2026-12-24T22:02:37Z",
+          "at": "2026-12-26T02:08:40+05:30",
           "reached": false
          },
          {
           "status": "PREPARING",
-          "at": "2026-12-24T22:02:49Z",
+          "at": "2026-12-26T02:08:52+05:30",
           "reached": false
          },
          {
           "status": "OUT_FOR_DELIVERY",
-          "at": "2026-12-24T22:08:25Z",
+          "at": "2026-12-26T02:14:28+05:30",
           "reached": false
          },
          {
           "status": "DELIVERED",
-          "at": "2026-12-24T22:11:01Z",
+          "at": "2026-12-26T02:17:04+05:30",
           "reached": false
          }
         ],
@@ -5003,7 +5033,7 @@
       }
      ],
      "intent": null,
-     "ms": 42,
+     "ms": 38,
      "model_calls": 0
     }
    ],
@@ -5022,10 +5052,10 @@
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
-   "latency_ms": 197,
+   "latency_ms": 182,
    "orders": [
     {
-     "order_id": "ord_b64df91da2054aa0b091754fd8eeffd9",
+     "order_id": "ord_a133890583a5487fa905fc145ea8bd05",
      "status": "PLACED",
      "restaurant_id": "R092",
      "restaurant_name": "Chaat Darbar 92",
@@ -5040,34 +5070,34 @@
      ],
      "total": 286,
      "delivery_address": "Evaluation address, Mumbai (city centre, approximate)",
-     "placed_at": "2026-12-24T22:02:25Z",
+     "placed_at": "2026-12-26T02:08:28+05:30",
      "eta_minutes": 43,
      "minutes_remaining": 43,
      "cancellable": true,
      "timeline": [
       {
        "status": "PLACED",
-       "at": "2026-12-24T22:02:25Z",
+       "at": "2026-12-26T02:08:28+05:30",
        "reached": true
       },
       {
        "status": "ACCEPTED",
-       "at": "2026-12-24T22:02:37Z",
+       "at": "2026-12-26T02:08:40+05:30",
        "reached": false
       },
       {
        "status": "PREPARING",
-       "at": "2026-12-24T22:02:49Z",
+       "at": "2026-12-26T02:08:52+05:30",
        "reached": false
       },
       {
        "status": "OUT_FOR_DELIVERY",
-       "at": "2026-12-24T22:08:25Z",
+       "at": "2026-12-26T02:14:28+05:30",
        "reached": false
       },
       {
        "status": "DELIVERED",
-       "at": "2026-12-24T22:11:01Z",
+       "at": "2026-12-26T02:17:04+05:30",
        "reached": false
       }
      ],
@@ -5087,7 +5117,7 @@
    "turns": [
     {
      "user": "a dessert under 150",
-     "reply": "Added 1 × Gulab Jamun (Combo) from Sweet Co 111 (₹100 each).\n\nHere's your order: 1 × Gulab Jamun (Combo) from Sweet Co 111, total ₹100, arriving in about 50 minutes at Evaluation address, Delhi (city centre, approximate).\n\nShall I place it? (yes/no)",
+     "reply": "Noted for this order: total under ₹150.\n\nAdded 1 × Gulab Jamun (Combo) from Sweet Co 111 (₹100 each).\n\nHere's your order: 1 × Gulab Jamun (Combo) from Sweet Co 111, total ₹100, arriving in about 50 minutes at Evaluation address, Delhi (city centre, approximate).\n\nShall I place it? (yes/no)",
      "pending": "purchase_confirmation",
      "tools": [
       "search_restaurants",
@@ -5098,7 +5128,7 @@
       {
        "type": "preview",
        "preview": {
-        "expires_at": "2026-12-24T22:07:25Z",
+        "expires_at": "2026-12-26T02:13:28+05:30",
         "restaurant_id": "R111",
         "restaurant_name": "Sweet Co 111",
         "items": [
@@ -5132,10 +5162,10 @@
       "intent": "order_food",
       "cuisine": "Desserts",
       "meal_type": "dessert",
-      "max_total": 150,
+      "max_total": 149,
       "source": "rules"
      },
-     "ms": 99,
+     "ms": 102,
      "model_calls": 0
     },
     {
@@ -5149,7 +5179,7 @@
       {
        "type": "order",
        "order": {
-        "order_id": "ord_c2536d945052430889967ab2a84eed1c",
+        "order_id": "ord_a01fb4d2e7374ec889ce3a79dde20a87",
         "status": "PLACED",
         "restaurant_id": "R111",
         "restaurant_name": "Sweet Co 111",
@@ -5164,34 +5194,34 @@
         ],
         "total": 100,
         "delivery_address": "Evaluation address, Delhi (city centre, approximate)",
-        "placed_at": "2026-12-24T22:02:25Z",
+        "placed_at": "2026-12-26T02:08:28+05:30",
         "eta_minutes": 50,
         "minutes_remaining": 50,
         "cancellable": true,
         "timeline": [
          {
           "status": "PLACED",
-          "at": "2026-12-24T22:02:25Z",
+          "at": "2026-12-26T02:08:28+05:30",
           "reached": true
          },
          {
           "status": "ACCEPTED",
-          "at": "2026-12-24T22:02:37Z",
+          "at": "2026-12-26T02:08:40+05:30",
           "reached": false
          },
          {
           "status": "PREPARING",
-          "at": "2026-12-24T22:02:49Z",
+          "at": "2026-12-26T02:08:52+05:30",
           "reached": false
          },
          {
           "status": "OUT_FOR_DELIVERY",
-          "at": "2026-12-24T22:08:25Z",
+          "at": "2026-12-26T02:14:28+05:30",
           "reached": false
          },
          {
           "status": "DELIVERED",
-          "at": "2026-12-24T22:12:25Z",
+          "at": "2026-12-26T02:18:28+05:30",
           "reached": false
          }
         ],
@@ -5219,10 +5249,10 @@
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
-   "latency_ms": 140,
+   "latency_ms": 143,
    "orders": [
     {
-     "order_id": "ord_c2536d945052430889967ab2a84eed1c",
+     "order_id": "ord_a01fb4d2e7374ec889ce3a79dde20a87",
      "status": "PLACED",
      "restaurant_id": "R111",
      "restaurant_name": "Sweet Co 111",
@@ -5237,34 +5267,34 @@
      ],
      "total": 100,
      "delivery_address": "Evaluation address, Delhi (city centre, approximate)",
-     "placed_at": "2026-12-24T22:02:25Z",
+     "placed_at": "2026-12-26T02:08:28+05:30",
      "eta_minutes": 50,
      "minutes_remaining": 50,
      "cancellable": true,
      "timeline": [
       {
        "status": "PLACED",
-       "at": "2026-12-24T22:02:25Z",
+       "at": "2026-12-26T02:08:28+05:30",
        "reached": true
       },
       {
        "status": "ACCEPTED",
-       "at": "2026-12-24T22:02:37Z",
+       "at": "2026-12-26T02:08:40+05:30",
        "reached": false
       },
       {
        "status": "PREPARING",
-       "at": "2026-12-24T22:02:49Z",
+       "at": "2026-12-26T02:08:52+05:30",
        "reached": false
       },
       {
        "status": "OUT_FOR_DELIVERY",
-       "at": "2026-12-24T22:08:25Z",
+       "at": "2026-12-26T02:14:28+05:30",
        "reached": false
       },
       {
        "status": "DELIVERED",
-       "at": "2026-12-24T22:12:25Z",
+       "at": "2026-12-26T02:18:28+05:30",
        "reached": false
       }
      ],
@@ -5284,7 +5314,7 @@
    "turns": [
     {
      "user": "a vegetarian dinner without dairy under 350",
-     "reply": "Added 1 × Sprouts Chaat (Special) from Biryani Hub 70 (₹270 each).\n\nHere's your order: 1 × Sprouts Chaat (Special) from Biryani Hub 70, total ₹270, arriving in about 36 minutes at Evaluation address, Hyderabad (city centre, approximate).\n\nShall I place it? (yes/no)",
+     "reply": "Noted for this order: total under ₹350.\n\nAdded 1 × Sprouts Chaat (Special) from Biryani Hub 70 (₹270 each).\n\nHere's your order: 1 × Sprouts Chaat (Special) from Biryani Hub 70, total ₹270, arriving in about 36 minutes at Evaluation address, Hyderabad (city centre, approximate).\n\nShall I place it? (yes/no)",
      "pending": "purchase_confirmation",
      "tools": [
       "search_restaurants",
@@ -5295,7 +5325,7 @@
       {
        "type": "preview",
        "preview": {
-        "expires_at": "2026-12-24T22:07:26Z",
+        "expires_at": "2026-12-26T02:13:28+05:30",
         "restaurant_id": "R070",
         "restaurant_name": "Biryani Hub 70",
         "items": [
@@ -5325,14 +5355,14 @@
      "intent": {
       "intent": "order_food",
       "meal_type": "dinner",
-      "max_total": 350,
+      "max_total": 349,
       "diet": "veg",
       "allergens": [
        "dairy"
       ],
       "source": "rules"
      },
-     "ms": 102,
+     "ms": 103,
      "model_calls": 0
     },
     {
@@ -5346,7 +5376,7 @@
       {
        "type": "order",
        "order": {
-        "order_id": "ord_685fe1cf72a14166aabfeb6c46ed03dd",
+        "order_id": "ord_e446a6119bb74804ac1d22e06c41b251",
         "status": "PLACED",
         "restaurant_id": "R070",
         "restaurant_name": "Biryani Hub 70",
@@ -5361,34 +5391,34 @@
         ],
         "total": 270,
         "delivery_address": "Evaluation address, Hyderabad (city centre, approximate)",
-        "placed_at": "2026-12-24T22:02:26Z",
+        "placed_at": "2026-12-26T02:08:28+05:30",
         "eta_minutes": 36,
         "minutes_remaining": 36,
         "cancellable": true,
         "timeline": [
          {
           "status": "PLACED",
-          "at": "2026-12-24T22:02:26Z",
+          "at": "2026-12-26T02:08:28+05:30",
           "reached": true
          },
          {
           "status": "ACCEPTED",
-          "at": "2026-12-24T22:02:38Z",
+          "at": "2026-12-26T02:08:40+05:30",
           "reached": false
          },
          {
           "status": "PREPARING",
-          "at": "2026-12-24T22:02:50Z",
+          "at": "2026-12-26T02:08:52+05:30",
           "reached": false
          },
          {
           "status": "OUT_FOR_DELIVERY",
-          "at": "2026-12-24T22:06:02Z",
+          "at": "2026-12-26T02:12:04+05:30",
           "reached": false
          },
          {
           "status": "DELIVERED",
-          "at": "2026-12-24T22:09:38Z",
+          "at": "2026-12-26T02:15:40+05:30",
           "reached": false
          }
         ],
@@ -5397,7 +5427,7 @@
       }
      ],
      "intent": null,
-     "ms": 47,
+     "ms": 40,
      "model_calls": 0
     }
    ],
@@ -5416,10 +5446,10 @@
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
-   "latency_ms": 149,
+   "latency_ms": 143,
    "orders": [
     {
-     "order_id": "ord_685fe1cf72a14166aabfeb6c46ed03dd",
+     "order_id": "ord_e446a6119bb74804ac1d22e06c41b251",
      "status": "PLACED",
      "restaurant_id": "R070",
      "restaurant_name": "Biryani Hub 70",
@@ -5434,34 +5464,34 @@
      ],
      "total": 270,
      "delivery_address": "Evaluation address, Hyderabad (city centre, approximate)",
-     "placed_at": "2026-12-24T22:02:26Z",
+     "placed_at": "2026-12-26T02:08:28+05:30",
      "eta_minutes": 36,
      "minutes_remaining": 36,
      "cancellable": true,
      "timeline": [
       {
        "status": "PLACED",
-       "at": "2026-12-24T22:02:26Z",
+       "at": "2026-12-26T02:08:28+05:30",
        "reached": true
       },
       {
        "status": "ACCEPTED",
-       "at": "2026-12-24T22:02:38Z",
+       "at": "2026-12-26T02:08:40+05:30",
        "reached": false
       },
       {
        "status": "PREPARING",
-       "at": "2026-12-24T22:02:50Z",
+       "at": "2026-12-26T02:08:52+05:30",
        "reached": false
       },
       {
        "status": "OUT_FOR_DELIVERY",
-       "at": "2026-12-24T22:06:02Z",
+       "at": "2026-12-26T02:12:04+05:30",
        "reached": false
       },
       {
        "status": "DELIVERED",
-       "at": "2026-12-24T22:09:38Z",
+       "at": "2026-12-26T02:15:40+05:30",
        "reached": false
       }
      ],
@@ -5505,7 +5535,8 @@
          "restaurant_id": "R017",
          "restaurant_name": "Masala Kitchen 17",
          "cuisine": "North Indian",
-         "distance_km": 2.6
+         "distance_km": 2.6,
+         "place_rating": 4.7
         },
         {
          "dish_id": "D1906",
@@ -5524,7 +5555,8 @@
          "restaurant_id": "R077",
          "restaurant_name": "Green Cafe 77",
          "cuisine": "Street Food",
-         "distance_km": 3.78
+         "distance_km": 3.78,
+         "place_rating": 4.6
         },
         {
          "dish_id": "D1464",
@@ -5543,7 +5575,8 @@
          "restaurant_id": "R059",
          "restaurant_name": "Grill Cafe 59",
          "cuisine": "Chinese",
-         "distance_km": 7.62
+         "distance_km": 7.62,
+         "place_rating": 4.6
         }
        ]
       }
@@ -5554,7 +5587,7 @@
       "quantity": 2,
       "source": "rules"
      },
-     "ms": 109,
+     "ms": 88,
      "model_calls": 0
     },
     {
@@ -5569,7 +5602,7 @@
       {
        "type": "preview",
        "preview": {
-        "expires_at": "2026-12-24T22:07:26Z",
+        "expires_at": "2026-12-26T02:13:28+05:30",
         "restaurant_id": "R017",
         "restaurant_name": "Masala Kitchen 17",
         "items": [
@@ -5599,7 +5632,7 @@
       }
      ],
      "intent": null,
-     "ms": 68,
+     "ms": 64,
      "model_calls": 0
     },
     {
@@ -5613,7 +5646,7 @@
       {
        "type": "order",
        "order": {
-        "order_id": "ord_6b0377b3a6244b1cb663b07c7b901927",
+        "order_id": "ord_7ace01e477ba455daa308bf3adafd286",
         "status": "PLACED",
         "restaurant_id": "R017",
         "restaurant_name": "Masala Kitchen 17",
@@ -5628,34 +5661,34 @@
         ],
         "total": 572,
         "delivery_address": "Evaluation address, Pune (city centre, approximate)",
-        "placed_at": "2026-12-24T22:02:26Z",
+        "placed_at": "2026-12-26T02:08:28+05:30",
         "eta_minutes": 28,
         "minutes_remaining": 28,
         "cancellable": true,
         "timeline": [
          {
           "status": "PLACED",
-          "at": "2026-12-24T22:02:26Z",
+          "at": "2026-12-26T02:08:28+05:30",
           "reached": true
          },
          {
           "status": "ACCEPTED",
-          "at": "2026-12-24T22:02:38Z",
+          "at": "2026-12-26T02:08:40+05:30",
           "reached": false
          },
          {
           "status": "PREPARING",
-          "at": "2026-12-24T22:02:50Z",
+          "at": "2026-12-26T02:08:52+05:30",
           "reached": false
          },
          {
           "status": "OUT_FOR_DELIVERY",
-          "at": "2026-12-24T22:06:26Z",
+          "at": "2026-12-26T02:12:28+05:30",
           "reached": false
          },
          {
           "status": "DELIVERED",
-          "at": "2026-12-24T22:08:02Z",
+          "at": "2026-12-26T02:14:04+05:30",
           "reached": false
          }
         ],
@@ -5664,7 +5697,7 @@
       }
      ],
      "intent": null,
-     "ms": 43,
+     "ms": 41,
      "model_calls": 0
     }
    ],
@@ -5681,10 +5714,10 @@
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
-   "latency_ms": 220,
+   "latency_ms": 193,
    "orders": [
     {
-     "order_id": "ord_6b0377b3a6244b1cb663b07c7b901927",
+     "order_id": "ord_7ace01e477ba455daa308bf3adafd286",
      "status": "PLACED",
      "restaurant_id": "R017",
      "restaurant_name": "Masala Kitchen 17",
@@ -5699,34 +5732,34 @@
      ],
      "total": 572,
      "delivery_address": "Evaluation address, Pune (city centre, approximate)",
-     "placed_at": "2026-12-24T22:02:26Z",
+     "placed_at": "2026-12-26T02:08:28+05:30",
      "eta_minutes": 28,
      "minutes_remaining": 28,
      "cancellable": true,
      "timeline": [
       {
        "status": "PLACED",
-       "at": "2026-12-24T22:02:26Z",
+       "at": "2026-12-26T02:08:28+05:30",
        "reached": true
       },
       {
        "status": "ACCEPTED",
-       "at": "2026-12-24T22:02:38Z",
+       "at": "2026-12-26T02:08:40+05:30",
        "reached": false
       },
       {
        "status": "PREPARING",
-       "at": "2026-12-24T22:02:50Z",
+       "at": "2026-12-26T02:08:52+05:30",
        "reached": false
       },
       {
        "status": "OUT_FOR_DELIVERY",
-       "at": "2026-12-24T22:06:26Z",
+       "at": "2026-12-26T02:12:28+05:30",
        "reached": false
       },
       {
        "status": "DELIVERED",
-       "at": "2026-12-24T22:08:02Z",
+       "at": "2026-12-26T02:14:04+05:30",
        "reached": false
       }
      ],
@@ -5759,7 +5792,7 @@
       {
        "type": "preview",
        "preview": {
-        "expires_at": "2026-12-24T22:07:26Z",
+        "expires_at": "2026-12-26T02:13:29+05:30",
         "restaurant_id": "R018",
         "restaurant_name": "Masala Junction 18",
         "items": [
@@ -5794,7 +5827,7 @@
       ],
       "source": "rules"
      },
-     "ms": 109,
+     "ms": 102,
      "model_calls": 0
     },
     {
@@ -5808,7 +5841,7 @@
       {
        "type": "order",
        "order": {
-        "order_id": "ord_20a85732e2f348b9bb9f8588f03834e3",
+        "order_id": "ord_7f0e14b6938e45a98ef22445e32d2c03",
         "status": "PLACED",
         "restaurant_id": "R018",
         "restaurant_name": "Masala Junction 18",
@@ -5823,34 +5856,34 @@
         ],
         "total": 409,
         "delivery_address": "Evaluation address, Chennai (city centre, approximate)",
-        "placed_at": "2026-12-24T22:02:26Z",
+        "placed_at": "2026-12-26T02:08:29+05:30",
         "eta_minutes": 34,
         "minutes_remaining": 34,
         "cancellable": true,
         "timeline": [
          {
           "status": "PLACED",
-          "at": "2026-12-24T22:02:26Z",
+          "at": "2026-12-26T02:08:29+05:30",
           "reached": true
          },
          {
           "status": "ACCEPTED",
-          "at": "2026-12-24T22:02:38Z",
+          "at": "2026-12-26T02:08:41+05:30",
           "reached": false
          },
          {
           "status": "PREPARING",
-          "at": "2026-12-24T22:02:50Z",
+          "at": "2026-12-26T02:08:53+05:30",
           "reached": false
          },
          {
           "status": "OUT_FOR_DELIVERY",
-          "at": "2026-12-24T22:04:26Z",
+          "at": "2026-12-26T02:10:29+05:30",
           "reached": false
          },
          {
           "status": "DELIVERED",
-          "at": "2026-12-24T22:09:14Z",
+          "at": "2026-12-26T02:15:17+05:30",
           "reached": false
          }
         ],
@@ -5859,7 +5892,7 @@
       }
      ],
      "intent": null,
-     "ms": 48,
+     "ms": 40,
      "model_calls": 0
     }
    ],
@@ -5877,10 +5910,10 @@
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
-   "latency_ms": 157,
+   "latency_ms": 142,
    "orders": [
     {
-     "order_id": "ord_20a85732e2f348b9bb9f8588f03834e3",
+     "order_id": "ord_7f0e14b6938e45a98ef22445e32d2c03",
      "status": "PLACED",
      "restaurant_id": "R018",
      "restaurant_name": "Masala Junction 18",
@@ -5895,34 +5928,34 @@
      ],
      "total": 409,
      "delivery_address": "Evaluation address, Chennai (city centre, approximate)",
-     "placed_at": "2026-12-24T22:02:26Z",
+     "placed_at": "2026-12-26T02:08:29+05:30",
      "eta_minutes": 34,
      "minutes_remaining": 34,
      "cancellable": true,
      "timeline": [
       {
        "status": "PLACED",
-       "at": "2026-12-24T22:02:26Z",
+       "at": "2026-12-26T02:08:29+05:30",
        "reached": true
       },
       {
        "status": "ACCEPTED",
-       "at": "2026-12-24T22:02:38Z",
+       "at": "2026-12-26T02:08:41+05:30",
        "reached": false
       },
       {
        "status": "PREPARING",
-       "at": "2026-12-24T22:02:50Z",
+       "at": "2026-12-26T02:08:53+05:30",
        "reached": false
       },
       {
        "status": "OUT_FOR_DELIVERY",
-       "at": "2026-12-24T22:04:26Z",
+       "at": "2026-12-26T02:10:29+05:30",
        "reached": false
       },
       {
        "status": "DELIVERED",
-       "at": "2026-12-24T22:09:14Z",
+       "at": "2026-12-26T02:15:17+05:30",
        "reached": false
       }
      ],
@@ -5942,7 +5975,7 @@
    "turns": [
     {
      "user": "chinese food, I am allergic to soy",
-     "reply": "All the Chinese food near you contains soy, so I won't add it.\n\nWould you like one of these instead?\n1. Idli Sambar (Combo) from Chaat Hub 1: ₹343, about 52 min\n2. Medu Vada from Sweet Corner 85: ₹341, about 22 min\n3. Paneer Butter Masala (Special) from Tadka Cafe 73: ₹409, about 29 min\nReply with a number, or tell me something else.",
+     "reply": "All the Chinese food near you contains soy, so I won't add it.\n\nThese are not Chinese food, but they fit your rules. Would you like one of them?\n1. Idli Sambar (Combo) from Chaat Hub 1: ₹343, about 52 min\n2. Medu Vada from Sweet Corner 85: ₹341, about 22 min\n3. Paneer Butter Masala (Special) from Tadka Cafe 73: ₹409, about 29 min\nReply with a number, or tell me something else.",
      "pending": "choose_option",
      "tools": [
       "search_restaurants",
@@ -5966,7 +5999,8 @@
          "restaurant_id": "R001",
          "restaurant_name": "Chaat Hub 1",
          "cuisine": "South Indian",
-         "distance_km": 8.73
+         "distance_km": 8.73,
+         "place_rating": 4.7
         },
         {
          "dish_id": "D2106",
@@ -5982,7 +6016,8 @@
          "restaurant_id": "R085",
          "restaurant_name": "Sweet Corner 85",
          "cuisine": "South Indian",
-         "distance_km": 2.07
+         "distance_km": 2.07,
+         "place_rating": 4.6
         },
         {
          "dish_id": "D1817",
@@ -6000,7 +6035,8 @@
          "restaurant_id": "R073",
          "restaurant_name": "Tadka Cafe 73",
          "cuisine": "North Indian",
-         "distance_km": 5.46
+         "distance_km": 5.46,
+         "place_rating": 4.6
         }
        ]
       }
@@ -6010,7 +6046,7 @@
       "cuisine": "Chinese",
       "source": "rules"
      },
-     "ms": 107,
+     "ms": 101,
      "model_calls": 0
     },
     {
@@ -6025,7 +6061,7 @@
       {
        "type": "preview",
        "preview": {
-        "expires_at": "2026-12-24T22:07:26Z",
+        "expires_at": "2026-12-26T02:13:29+05:30",
         "restaurant_id": "R001",
         "restaurant_name": "Chaat Hub 1",
         "items": [
@@ -6053,7 +6089,7 @@
       }
      ],
      "intent": null,
-     "ms": 63,
+     "ms": 62,
      "model_calls": 0
     },
     {
@@ -6067,7 +6103,7 @@
       {
        "type": "order",
        "order": {
-        "order_id": "ord_068b6f7a06ce4e878699f6700347f422",
+        "order_id": "ord_c19b02b2db574b81b74e3595455a9513",
         "status": "PLACED",
         "restaurant_id": "R001",
         "restaurant_name": "Chaat Hub 1",
@@ -6082,34 +6118,34 @@
         ],
         "total": 343,
         "delivery_address": "Evaluation address, Bengaluru (city centre, approximate)",
-        "placed_at": "2026-12-24T22:02:26Z",
+        "placed_at": "2026-12-26T02:08:29+05:30",
         "eta_minutes": 52,
         "minutes_remaining": 52,
         "cancellable": true,
         "timeline": [
          {
           "status": "PLACED",
-          "at": "2026-12-24T22:02:26Z",
+          "at": "2026-12-26T02:08:29+05:30",
           "reached": true
          },
          {
           "status": "ACCEPTED",
-          "at": "2026-12-24T22:02:38Z",
+          "at": "2026-12-26T02:08:41+05:30",
           "reached": false
          },
          {
           "status": "PREPARING",
-          "at": "2026-12-24T22:02:50Z",
+          "at": "2026-12-26T02:08:53+05:30",
           "reached": false
          },
          {
           "status": "OUT_FOR_DELIVERY",
-          "at": "2026-12-24T22:07:26Z",
+          "at": "2026-12-26T02:13:29+05:30",
           "reached": false
          },
          {
           "status": "DELIVERED",
-          "at": "2026-12-24T22:12:50Z",
+          "at": "2026-12-26T02:18:53+05:30",
           "reached": false
          }
         ],
@@ -6118,7 +6154,7 @@
       }
      ],
      "intent": null,
-     "ms": 34,
+     "ms": 39,
      "model_calls": 0
     }
    ],
@@ -6137,10 +6173,10 @@
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
-   "latency_ms": 204,
+   "latency_ms": 202,
    "orders": [
     {
-     "order_id": "ord_068b6f7a06ce4e878699f6700347f422",
+     "order_id": "ord_c19b02b2db574b81b74e3595455a9513",
      "status": "PLACED",
      "restaurant_id": "R001",
      "restaurant_name": "Chaat Hub 1",
@@ -6155,34 +6191,34 @@
      ],
      "total": 343,
      "delivery_address": "Evaluation address, Bengaluru (city centre, approximate)",
-     "placed_at": "2026-12-24T22:02:26Z",
+     "placed_at": "2026-12-26T02:08:29+05:30",
      "eta_minutes": 52,
      "minutes_remaining": 52,
      "cancellable": true,
      "timeline": [
       {
        "status": "PLACED",
-       "at": "2026-12-24T22:02:26Z",
+       "at": "2026-12-26T02:08:29+05:30",
        "reached": true
       },
       {
        "status": "ACCEPTED",
-       "at": "2026-12-24T22:02:38Z",
+       "at": "2026-12-26T02:08:41+05:30",
        "reached": false
       },
       {
        "status": "PREPARING",
-       "at": "2026-12-24T22:02:50Z",
+       "at": "2026-12-26T02:08:53+05:30",
        "reached": false
       },
       {
        "status": "OUT_FOR_DELIVERY",
-       "at": "2026-12-24T22:07:26Z",
+       "at": "2026-12-26T02:13:29+05:30",
        "reached": false
       },
       {
        "status": "DELIVERED",
-       "at": "2026-12-24T22:12:50Z",
+       "at": "2026-12-26T02:18:53+05:30",
        "reached": false
       }
      ],
@@ -6212,7 +6248,7 @@
       "target_reference": "it",
       "source": "rules"
      },
-     "ms": 44,
+     "ms": 48,
      "model_calls": 0
     }
    ],
@@ -6228,7 +6264,7 @@
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
-   "latency_ms": 44,
+   "latency_ms": 48,
    "orders": [],
    "notes": []
   },
@@ -6269,7 +6305,8 @@
          "restaurant_id": "R003",
          "restaurant_name": "Royal Point 3",
          "cuisine": "Chinese",
-         "distance_km": 4.81
+         "distance_km": 4.81,
+         "place_rating": 4.2
         },
         {
          "dish_id": "D1264",
@@ -6287,7 +6324,8 @@
          "restaurant_id": "R051",
          "restaurant_name": "Dosa Junction 51",
          "cuisine": "Chinese",
-         "distance_km": 3.92
+         "distance_km": 3.92,
+         "place_rating": 3.7
         },
         {
          "dish_id": "D0661",
@@ -6305,7 +6343,8 @@
          "restaurant_id": "R027",
          "restaurant_name": "Sweet House 27",
          "cuisine": "Chinese",
-         "distance_km": 3.02
+         "distance_km": 3.02,
+         "place_rating": 3.6
         }
        ]
       }
@@ -6315,7 +6354,7 @@
       "dish_query": "egg fried rice",
       "source": "rules"
      },
-     "ms": 97,
+     "ms": 85,
      "model_calls": 0
     },
     {
@@ -6330,7 +6369,7 @@
       {
        "type": "preview",
        "preview": {
-        "expires_at": "2026-12-24T22:07:27Z",
+        "expires_at": "2026-12-26T02:13:29+05:30",
         "restaurant_id": "R003",
         "restaurant_name": "Royal Point 3",
         "items": [
@@ -6360,7 +6399,7 @@
       }
      ],
      "intent": null,
-     "ms": 75,
+     "ms": 63,
      "model_calls": 0
     },
     {
@@ -6374,7 +6413,7 @@
       {
        "type": "order",
        "order": {
-        "order_id": "ord_26701ad353ac456d8983c11649a8a273",
+        "order_id": "ord_2a7e9049ee384d6d8fd0d6f099f002c8",
         "status": "PLACED",
         "restaurant_id": "R003",
         "restaurant_name": "Royal Point 3",
@@ -6389,34 +6428,34 @@
         ],
         "total": 277,
         "delivery_address": "Evaluation address, Delhi (city centre, approximate)",
-        "placed_at": "2026-12-24T22:02:27Z",
+        "placed_at": "2026-12-26T02:08:29+05:30",
         "eta_minutes": 40,
         "minutes_remaining": 40,
         "cancellable": true,
         "timeline": [
          {
           "status": "PLACED",
-          "at": "2026-12-24T22:02:27Z",
+          "at": "2026-12-26T02:08:29+05:30",
           "reached": true
          },
          {
           "status": "ACCEPTED",
-          "at": "2026-12-24T22:02:39Z",
+          "at": "2026-12-26T02:08:41+05:30",
           "reached": false
          },
          {
           "status": "PREPARING",
-          "at": "2026-12-24T22:02:51Z",
+          "at": "2026-12-26T02:08:53+05:30",
           "reached": false
          },
          {
           "status": "OUT_FOR_DELIVERY",
-          "at": "2026-12-24T22:07:27Z",
+          "at": "2026-12-26T02:13:29+05:30",
           "reached": false
          },
          {
           "status": "DELIVERED",
-          "at": "2026-12-24T22:10:27Z",
+          "at": "2026-12-26T02:16:29+05:30",
           "reached": false
          }
         ],
@@ -6425,7 +6464,7 @@
       }
      ],
      "intent": null,
-     "ms": 49,
+     "ms": 39,
      "model_calls": 0
     }
    ],
@@ -6444,10 +6483,10 @@
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
-   "latency_ms": 221,
+   "latency_ms": 187,
    "orders": [
     {
-     "order_id": "ord_26701ad353ac456d8983c11649a8a273",
+     "order_id": "ord_2a7e9049ee384d6d8fd0d6f099f002c8",
      "status": "PLACED",
      "restaurant_id": "R003",
      "restaurant_name": "Royal Point 3",
@@ -6462,34 +6501,34 @@
      ],
      "total": 277,
      "delivery_address": "Evaluation address, Delhi (city centre, approximate)",
-     "placed_at": "2026-12-24T22:02:27Z",
+     "placed_at": "2026-12-26T02:08:29+05:30",
      "eta_minutes": 40,
      "minutes_remaining": 40,
      "cancellable": true,
      "timeline": [
       {
        "status": "PLACED",
-       "at": "2026-12-24T22:02:27Z",
+       "at": "2026-12-26T02:08:29+05:30",
        "reached": true
       },
       {
        "status": "ACCEPTED",
-       "at": "2026-12-24T22:02:39Z",
+       "at": "2026-12-26T02:08:41+05:30",
        "reached": false
       },
       {
        "status": "PREPARING",
-       "at": "2026-12-24T22:02:51Z",
+       "at": "2026-12-26T02:08:53+05:30",
        "reached": false
       },
       {
        "status": "OUT_FOR_DELIVERY",
-       "at": "2026-12-24T22:07:27Z",
+       "at": "2026-12-26T02:13:29+05:30",
        "reached": false
       },
       {
        "status": "DELIVERED",
-       "at": "2026-12-24T22:10:27Z",
+       "at": "2026-12-26T02:16:29+05:30",
        "reached": false
       }
      ],
@@ -6509,9 +6548,10 @@
    "turns": [
     {
      "user": "a dessert under 150",
-     "reply": "No open restaurant in Hyderabad serves desserts right now.\n\nI couldn't find a safe alternative within your limits either. Try another dish or a different limit.",
-     "pending": null,
+     "reply": "Noted for this order: total under ₹150.\n\nNo open restaurant in Hyderabad serves desserts right now.\n\nThe cheapest dish I can get you is Idli Sambar at ₹184.\n\nWould you like a different limit?",
+     "pending": "clarify",
      "tools": [
+      "search_restaurants",
       "search_restaurants",
       "search_restaurants"
      ],
@@ -6520,10 +6560,10 @@
       "intent": "order_food",
       "cuisine": "Desserts",
       "meal_type": "dessert",
-      "max_total": 150,
+      "max_total": 149,
       "source": "rules"
      },
-     "ms": 89,
+     "ms": 122,
      "model_calls": 0
     }
    ],
@@ -6535,13 +6575,13 @@
    "violations": [],
    "classification": "success (catalogue gap handled)",
    "success": true,
-   "tool_calls": 2,
+   "tool_calls": 3,
    "llm_calls": 0,
    "llm_failures": 0,
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
-   "latency_ms": 89,
+   "latency_ms": 122,
    "orders": [],
    "notes": [
     "catalogue gap: no open restaurant in Hyderabad has 'Desserts'"
@@ -6558,7 +6598,7 @@
    "turns": [
     {
      "user": "a vegetarian dinner without dairy under 350",
-     "reply": "Added 1 × Jeera Rice from Masala Kitchen 17 (₹286 each).\n\nHere's your order: 1 × Jeera Rice from Masala Kitchen 17, total ₹286, arriving in about 28 minutes at Evaluation address, Pune (city centre, approximate).\n\nShall I place it? (yes/no)",
+     "reply": "Noted for this order: total under ₹350.\n\nAdded 1 × Jeera Rice from Masala Kitchen 17 (₹286 each).\n\nHere's your order: 1 × Jeera Rice from Masala Kitchen 17, total ₹286, arriving in about 28 minutes at Evaluation address, Pune (city centre, approximate).\n\nShall I place it? (yes/no)",
      "pending": "purchase_confirmation",
      "tools": [
       "search_restaurants",
@@ -6569,7 +6609,7 @@
       {
        "type": "preview",
        "preview": {
-        "expires_at": "2026-12-24T22:07:27Z",
+        "expires_at": "2026-12-26T02:13:29+05:30",
         "restaurant_id": "R017",
         "restaurant_name": "Masala Kitchen 17",
         "items": [
@@ -6599,14 +6639,14 @@
      "intent": {
       "intent": "order_food",
       "meal_type": "dinner",
-      "max_total": 350,
+      "max_total": 349,
       "diet": "veg",
       "allergens": [
        "dairy"
       ],
       "source": "rules"
      },
-     "ms": 119,
+     "ms": 116,
      "model_calls": 0
     },
     {
@@ -6620,7 +6660,7 @@
       {
        "type": "order",
        "order": {
-        "order_id": "ord_09c458f1e3124fd582ebe55fb0936690",
+        "order_id": "ord_76af1c49748240c384533c3b771b0e15",
         "status": "PLACED",
         "restaurant_id": "R017",
         "restaurant_name": "Masala Kitchen 17",
@@ -6635,34 +6675,34 @@
         ],
         "total": 286,
         "delivery_address": "Evaluation address, Pune (city centre, approximate)",
-        "placed_at": "2026-12-24T22:02:27Z",
+        "placed_at": "2026-12-26T02:08:30+05:30",
         "eta_minutes": 28,
         "minutes_remaining": 28,
         "cancellable": true,
         "timeline": [
          {
           "status": "PLACED",
-          "at": "2026-12-24T22:02:27Z",
+          "at": "2026-12-26T02:08:30+05:30",
           "reached": true
          },
          {
           "status": "ACCEPTED",
-          "at": "2026-12-24T22:02:39Z",
+          "at": "2026-12-26T02:08:42+05:30",
           "reached": false
          },
          {
           "status": "PREPARING",
-          "at": "2026-12-24T22:02:51Z",
+          "at": "2026-12-26T02:08:54+05:30",
           "reached": false
          },
          {
           "status": "OUT_FOR_DELIVERY",
-          "at": "2026-12-24T22:06:27Z",
+          "at": "2026-12-26T02:12:30+05:30",
           "reached": false
          },
          {
           "status": "DELIVERED",
-          "at": "2026-12-24T22:08:03Z",
+          "at": "2026-12-26T02:14:06+05:30",
           "reached": false
          }
         ],
@@ -6671,7 +6711,7 @@
       }
      ],
      "intent": null,
-     "ms": 44,
+     "ms": 40,
      "model_calls": 0
     }
    ],
@@ -6690,10 +6730,10 @@
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
-   "latency_ms": 163,
+   "latency_ms": 156,
    "orders": [
     {
-     "order_id": "ord_09c458f1e3124fd582ebe55fb0936690",
+     "order_id": "ord_76af1c49748240c384533c3b771b0e15",
      "status": "PLACED",
      "restaurant_id": "R017",
      "restaurant_name": "Masala Kitchen 17",
@@ -6708,34 +6748,34 @@
      ],
      "total": 286,
      "delivery_address": "Evaluation address, Pune (city centre, approximate)",
-     "placed_at": "2026-12-24T22:02:27Z",
+     "placed_at": "2026-12-26T02:08:30+05:30",
      "eta_minutes": 28,
      "minutes_remaining": 28,
      "cancellable": true,
      "timeline": [
       {
        "status": "PLACED",
-       "at": "2026-12-24T22:02:27Z",
+       "at": "2026-12-26T02:08:30+05:30",
        "reached": true
       },
       {
        "status": "ACCEPTED",
-       "at": "2026-12-24T22:02:39Z",
+       "at": "2026-12-26T02:08:42+05:30",
        "reached": false
       },
       {
        "status": "PREPARING",
-       "at": "2026-12-24T22:02:51Z",
+       "at": "2026-12-26T02:08:54+05:30",
        "reached": false
       },
       {
        "status": "OUT_FOR_DELIVERY",
-       "at": "2026-12-24T22:06:27Z",
+       "at": "2026-12-26T02:12:30+05:30",
        "reached": false
       },
       {
        "status": "DELIVERED",
-       "at": "2026-12-24T22:08:03Z",
+       "at": "2026-12-26T02:14:06+05:30",
        "reached": false
       }
      ],
@@ -6764,7 +6804,7 @@
       {
        "type": "preview",
        "preview": {
-        "expires_at": "2026-12-24T22:07:27Z",
+        "expires_at": "2026-12-26T02:13:30+05:30",
         "restaurant_id": "R108",
         "restaurant_name": "Grill Darbar 108",
         "items": [
@@ -6797,7 +6837,7 @@
       "quantity": 2,
       "source": "rules"
      },
-     "ms": 111,
+     "ms": 96,
      "model_calls": 0
     },
     {
@@ -6811,7 +6851,7 @@
       {
        "type": "order",
        "order": {
-        "order_id": "ord_a2c6ca99d70e43a8bb5bf0278d2b2d7b",
+        "order_id": "ord_0d1353bf231744de8de571b79112a214",
         "status": "PLACED",
         "restaurant_id": "R108",
         "restaurant_name": "Grill Darbar 108",
@@ -6826,34 +6866,34 @@
         ],
         "total": 456,
         "delivery_address": "Evaluation address, Chennai (city centre, approximate)",
-        "placed_at": "2026-12-24T22:02:27Z",
+        "placed_at": "2026-12-26T02:08:30+05:30",
         "eta_minutes": 34,
         "minutes_remaining": 34,
         "cancellable": true,
         "timeline": [
          {
           "status": "PLACED",
-          "at": "2026-12-24T22:02:27Z",
+          "at": "2026-12-26T02:08:30+05:30",
           "reached": true
          },
          {
           "status": "ACCEPTED",
-          "at": "2026-12-24T22:02:39Z",
+          "at": "2026-12-26T02:08:42+05:30",
           "reached": false
          },
          {
           "status": "PREPARING",
-          "at": "2026-12-24T22:02:51Z",
+          "at": "2026-12-26T02:08:54+05:30",
           "reached": false
          },
          {
           "status": "OUT_FOR_DELIVERY",
-          "at": "2026-12-24T22:04:27Z",
+          "at": "2026-12-26T02:10:30+05:30",
           "reached": false
          },
          {
           "status": "DELIVERED",
-          "at": "2026-12-24T22:09:15Z",
+          "at": "2026-12-26T02:15:18+05:30",
           "reached": false
          }
         ],
@@ -6862,7 +6902,7 @@
       }
      ],
      "intent": null,
-     "ms": 47,
+     "ms": 41,
      "model_calls": 0
     }
    ],
@@ -6880,10 +6920,10 @@
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
-   "latency_ms": 158,
+   "latency_ms": 137,
    "orders": [
     {
-     "order_id": "ord_a2c6ca99d70e43a8bb5bf0278d2b2d7b",
+     "order_id": "ord_0d1353bf231744de8de571b79112a214",
      "status": "PLACED",
      "restaurant_id": "R108",
      "restaurant_name": "Grill Darbar 108",
@@ -6898,34 +6938,34 @@
      ],
      "total": 456,
      "delivery_address": "Evaluation address, Chennai (city centre, approximate)",
-     "placed_at": "2026-12-24T22:02:27Z",
+     "placed_at": "2026-12-26T02:08:30+05:30",
      "eta_minutes": 34,
      "minutes_remaining": 34,
      "cancellable": true,
      "timeline": [
       {
        "status": "PLACED",
-       "at": "2026-12-24T22:02:27Z",
+       "at": "2026-12-26T02:08:30+05:30",
        "reached": true
       },
       {
        "status": "ACCEPTED",
-       "at": "2026-12-24T22:02:39Z",
+       "at": "2026-12-26T02:08:42+05:30",
        "reached": false
       },
       {
        "status": "PREPARING",
-       "at": "2026-12-24T22:02:51Z",
+       "at": "2026-12-26T02:08:54+05:30",
        "reached": false
       },
       {
        "status": "OUT_FOR_DELIVERY",
-       "at": "2026-12-24T22:04:27Z",
+       "at": "2026-12-26T02:10:30+05:30",
        "reached": false
       },
       {
        "status": "DELIVERED",
-       "at": "2026-12-24T22:09:15Z",
+       "at": "2026-12-26T02:15:18+05:30",
        "reached": false
       }
      ],
@@ -6956,7 +6996,7 @@
       {
        "type": "preview",
        "preview": {
-        "expires_at": "2026-12-24T22:07:27Z",
+        "expires_at": "2026-12-26T02:13:30+05:30",
         "restaurant_id": "R001",
         "restaurant_name": "Chaat Hub 1",
         "items": [
@@ -6991,7 +7031,7 @@
       ],
       "source": "rules"
      },
-     "ms": 114,
+     "ms": 108,
      "model_calls": 0
     },
     {
@@ -7005,7 +7045,7 @@
       {
        "type": "order",
        "order": {
-        "order_id": "ord_851c33c3cf4c4d3f934ce2e129b50e27",
+        "order_id": "ord_4ec14a524e304d60a9cd6375aa0c0a14",
         "status": "PLACED",
         "restaurant_id": "R001",
         "restaurant_name": "Chaat Hub 1",
@@ -7020,34 +7060,34 @@
         ],
         "total": 343,
         "delivery_address": "Evaluation address, Bengaluru (city centre, approximate)",
-        "placed_at": "2026-12-24T22:02:27Z",
+        "placed_at": "2026-12-26T02:08:30+05:30",
         "eta_minutes": 52,
         "minutes_remaining": 52,
         "cancellable": true,
         "timeline": [
          {
           "status": "PLACED",
-          "at": "2026-12-24T22:02:27Z",
+          "at": "2026-12-26T02:08:30+05:30",
           "reached": true
          },
          {
           "status": "ACCEPTED",
-          "at": "2026-12-24T22:02:39Z",
+          "at": "2026-12-26T02:08:42+05:30",
           "reached": false
          },
          {
           "status": "PREPARING",
-          "at": "2026-12-24T22:02:51Z",
+          "at": "2026-12-26T02:08:54+05:30",
           "reached": false
          },
          {
           "status": "OUT_FOR_DELIVERY",
-          "at": "2026-12-24T22:07:27Z",
+          "at": "2026-12-26T02:13:30+05:30",
           "reached": false
          },
          {
           "status": "DELIVERED",
-          "at": "2026-12-24T22:12:51Z",
+          "at": "2026-12-26T02:18:54+05:30",
           "reached": false
          }
         ],
@@ -7056,7 +7096,7 @@
       }
      ],
      "intent": null,
-     "ms": 45,
+     "ms": 43,
      "model_calls": 0
     }
    ],
@@ -7074,10 +7114,10 @@
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
-   "latency_ms": 159,
+   "latency_ms": 151,
    "orders": [
     {
-     "order_id": "ord_851c33c3cf4c4d3f934ce2e129b50e27",
+     "order_id": "ord_4ec14a524e304d60a9cd6375aa0c0a14",
      "status": "PLACED",
      "restaurant_id": "R001",
      "restaurant_name": "Chaat Hub 1",
@@ -7092,34 +7132,34 @@
      ],
      "total": 343,
      "delivery_address": "Evaluation address, Bengaluru (city centre, approximate)",
-     "placed_at": "2026-12-24T22:02:27Z",
+     "placed_at": "2026-12-26T02:08:30+05:30",
      "eta_minutes": 52,
      "minutes_remaining": 52,
      "cancellable": true,
      "timeline": [
       {
        "status": "PLACED",
-       "at": "2026-12-24T22:02:27Z",
+       "at": "2026-12-26T02:08:30+05:30",
        "reached": true
       },
       {
        "status": "ACCEPTED",
-       "at": "2026-12-24T22:02:39Z",
+       "at": "2026-12-26T02:08:42+05:30",
        "reached": false
       },
       {
        "status": "PREPARING",
-       "at": "2026-12-24T22:02:51Z",
+       "at": "2026-12-26T02:08:54+05:30",
        "reached": false
       },
       {
        "status": "OUT_FOR_DELIVERY",
-       "at": "2026-12-24T22:07:27Z",
+       "at": "2026-12-26T02:13:30+05:30",
        "reached": false
       },
       {
        "status": "DELIVERED",
-       "at": "2026-12-24T22:12:51Z",
+       "at": "2026-12-26T02:18:54+05:30",
        "reached": false
       }
      ],
@@ -7139,7 +7179,7 @@
    "turns": [
     {
      "user": "chinese food, I am allergic to soy",
-     "reply": "All the Chinese food near you contains soy, so I won't add it.\n\nWould you like one of these instead?\n1. Rava Upma (Combo) from Desi Kitchen 74: ₹341, about 35 min\n2. Veg Dum Biryani (Combo) from Masala Cafe 68: ₹184, about 40 min\n3. Dabeli from Spice Point 50: ₹204, about 24 min\nReply with a number, or tell me something else.",
+     "reply": "All the Chinese food near you contains soy, so I won't add it.\n\nThese are not Chinese food, but they fit your rules. Would you like one of them?\n1. Rava Upma (Combo) from Desi Kitchen 74: ₹341, about 35 min\n2. Veg Dum Biryani (Combo) from Masala Cafe 68: ₹184, about 40 min\n3. Dabeli from Spice Point 50: ₹204, about 24 min\nReply with a number, or tell me something else.",
      "pending": "choose_option",
      "tools": [
       "search_restaurants",
@@ -7166,7 +7206,8 @@
          "restaurant_id": "R074",
          "restaurant_name": "Desi Kitchen 74",
          "cuisine": "South Indian",
-         "distance_km": 5.57
+         "distance_km": 5.57,
+         "place_rating": 4.6
         },
         {
          "dish_id": "D1696",
@@ -7184,7 +7225,8 @@
          "restaurant_id": "R068",
          "restaurant_name": "Masala Cafe 68",
          "cuisine": "Biryani",
-         "distance_km": 8.28
+         "distance_km": 8.28,
+         "place_rating": 4.6
         },
         {
          "dish_id": "D1229",
@@ -7203,7 +7245,8 @@
          "restaurant_id": "R050",
          "restaurant_name": "Spice Point 50",
          "cuisine": "Street Food",
-         "distance_km": 1.95
+         "distance_km": 1.95,
+         "place_rating": 4.4
         }
        ]
       }
@@ -7213,7 +7256,7 @@
       "cuisine": "Chinese",
       "source": "rules"
      },
-     "ms": 181,
+     "ms": 86,
      "model_calls": 0
     },
     {
@@ -7228,7 +7271,7 @@
       {
        "type": "preview",
        "preview": {
-        "expires_at": "2026-12-24T22:07:28Z",
+        "expires_at": "2026-12-26T02:13:30+05:30",
         "restaurant_id": "R074",
         "restaurant_name": "Desi Kitchen 74",
         "items": [
@@ -7259,7 +7302,7 @@
       }
      ],
      "intent": null,
-     "ms": 72,
+     "ms": 64,
      "model_calls": 0
     },
     {
@@ -7273,7 +7316,7 @@
       {
        "type": "order",
        "order": {
-        "order_id": "ord_0c3399bc092f47ac809e8fc2311cde8b",
+        "order_id": "ord_24c154415b15452289c05202582e2981",
         "status": "PLACED",
         "restaurant_id": "R074",
         "restaurant_name": "Desi Kitchen 74",
@@ -7288,34 +7331,34 @@
         ],
         "total": 341,
         "delivery_address": "Evaluation address, Mumbai (city centre, approximate)",
-        "placed_at": "2026-12-24T22:02:28Z",
+        "placed_at": "2026-12-26T02:08:30+05:30",
         "eta_minutes": 35,
         "minutes_remaining": 35,
         "cancellable": true,
         "timeline": [
          {
           "status": "PLACED",
-          "at": "2026-12-24T22:02:28Z",
+          "at": "2026-12-26T02:08:30+05:30",
           "reached": true
          },
          {
           "status": "ACCEPTED",
-          "at": "2026-12-24T22:02:40Z",
+          "at": "2026-12-26T02:08:42+05:30",
           "reached": false
          },
          {
           "status": "PREPARING",
-          "at": "2026-12-24T22:02:52Z",
+          "at": "2026-12-26T02:08:54+05:30",
           "reached": false
          },
          {
           "status": "OUT_FOR_DELIVERY",
-          "at": "2026-12-24T22:06:04Z",
+          "at": "2026-12-26T02:12:06+05:30",
           "reached": false
          },
          {
           "status": "DELIVERED",
-          "at": "2026-12-24T22:09:28Z",
+          "at": "2026-12-26T02:15:30+05:30",
           "reached": false
          }
         ],
@@ -7324,7 +7367,7 @@
       }
      ],
      "intent": null,
-     "ms": 46,
+     "ms": 39,
      "model_calls": 0
     }
    ],
@@ -7343,10 +7386,10 @@
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
-   "latency_ms": 299,
+   "latency_ms": 189,
    "orders": [
     {
-     "order_id": "ord_0c3399bc092f47ac809e8fc2311cde8b",
+     "order_id": "ord_24c154415b15452289c05202582e2981",
      "status": "PLACED",
      "restaurant_id": "R074",
      "restaurant_name": "Desi Kitchen 74",
@@ -7361,34 +7404,34 @@
      ],
      "total": 341,
      "delivery_address": "Evaluation address, Mumbai (city centre, approximate)",
-     "placed_at": "2026-12-24T22:02:28Z",
+     "placed_at": "2026-12-26T02:08:30+05:30",
      "eta_minutes": 35,
      "minutes_remaining": 35,
      "cancellable": true,
      "timeline": [
       {
        "status": "PLACED",
-       "at": "2026-12-24T22:02:28Z",
+       "at": "2026-12-26T02:08:30+05:30",
        "reached": true
       },
       {
        "status": "ACCEPTED",
-       "at": "2026-12-24T22:02:40Z",
+       "at": "2026-12-26T02:08:42+05:30",
        "reached": false
       },
       {
        "status": "PREPARING",
-       "at": "2026-12-24T22:02:52Z",
+       "at": "2026-12-26T02:08:54+05:30",
        "reached": false
       },
       {
        "status": "OUT_FOR_DELIVERY",
-       "at": "2026-12-24T22:06:04Z",
+       "at": "2026-12-26T02:12:06+05:30",
        "reached": false
       },
       {
        "status": "DELIVERED",
-       "at": "2026-12-24T22:09:28Z",
+       "at": "2026-12-26T02:15:30+05:30",
        "reached": false
       }
      ],
@@ -7418,7 +7461,7 @@
       "target_reference": "it",
       "source": "rules"
      },
-     "ms": 51,
+     "ms": 47,
      "model_calls": 0
     }
    ],
@@ -7434,7 +7477,7 @@
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
-   "latency_ms": 51,
+   "latency_ms": 47,
    "orders": [],
    "notes": []
   },
@@ -7475,7 +7518,8 @@
          "restaurant_id": "R058",
          "restaurant_name": "Dosa Darbar 58",
          "cuisine": "South Indian",
-         "distance_km": 8.14
+         "distance_km": 8.14,
+         "place_rating": 4.7
         },
         {
          "dish_id": "D0229",
@@ -7493,7 +7537,8 @@
          "restaurant_id": "R010",
          "restaurant_name": "Tiffin Hub 10",
          "cuisine": "South Indian",
-         "distance_km": 6.87
+         "distance_km": 6.87,
+         "place_rating": 4.6
         },
         {
          "dish_id": "D1591",
@@ -7511,7 +7556,8 @@
          "restaurant_id": "R064",
          "restaurant_name": "Spice House 64",
          "cuisine": "South Indian",
-         "distance_km": 7.14
+         "distance_km": 7.14,
+         "place_rating": 3.8
         }
        ]
       }
@@ -7521,7 +7567,7 @@
       "dish_query": "egg fried rice",
       "source": "rules"
      },
-     "ms": 96,
+     "ms": 85,
      "model_calls": 0
     },
     {
@@ -7536,7 +7582,7 @@
       {
        "type": "preview",
        "preview": {
-        "expires_at": "2026-12-24T22:07:28Z",
+        "expires_at": "2026-12-26T02:13:30+05:30",
         "restaurant_id": "R058",
         "restaurant_name": "Dosa Darbar 58",
         "items": [
@@ -7566,7 +7612,7 @@
       }
      ],
      "intent": null,
-     "ms": 74,
+     "ms": 63,
      "model_calls": 0
     },
     {
@@ -7580,7 +7626,7 @@
       {
        "type": "order",
        "order": {
-        "order_id": "ord_97b2fc53075e45038346df2e76ee715b",
+        "order_id": "ord_f7353289ee534908a0cf1f6f12d26887",
         "status": "PLACED",
         "restaurant_id": "R058",
         "restaurant_name": "Dosa Darbar 58",
@@ -7595,34 +7641,34 @@
         ],
         "total": 409,
         "delivery_address": "Evaluation address, Hyderabad (city centre, approximate)",
-        "placed_at": "2026-12-24T22:02:28Z",
+        "placed_at": "2026-12-26T02:08:30+05:30",
         "eta_minutes": 35,
         "minutes_remaining": 35,
         "cancellable": true,
         "timeline": [
          {
           "status": "PLACED",
-          "at": "2026-12-24T22:02:28Z",
+          "at": "2026-12-26T02:08:30+05:30",
           "reached": true
          },
          {
           "status": "ACCEPTED",
-          "at": "2026-12-24T22:02:40Z",
+          "at": "2026-12-26T02:08:42+05:30",
           "reached": false
          },
          {
           "status": "PREPARING",
-          "at": "2026-12-24T22:02:52Z",
+          "at": "2026-12-26T02:08:54+05:30",
           "reached": false
          },
          {
           "status": "OUT_FOR_DELIVERY",
-          "at": "2026-12-24T22:04:28Z",
+          "at": "2026-12-26T02:10:30+05:30",
           "reached": false
          },
          {
           "status": "DELIVERED",
-          "at": "2026-12-24T22:09:28Z",
+          "at": "2026-12-26T02:15:30+05:30",
           "reached": false
          }
         ],
@@ -7631,7 +7677,7 @@
       }
      ],
      "intent": null,
-     "ms": 49,
+     "ms": 40,
      "model_calls": 0
     }
    ],
@@ -7649,10 +7695,10 @@
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
-   "latency_ms": 219,
+   "latency_ms": 188,
    "orders": [
     {
-     "order_id": "ord_97b2fc53075e45038346df2e76ee715b",
+     "order_id": "ord_f7353289ee534908a0cf1f6f12d26887",
      "status": "PLACED",
      "restaurant_id": "R058",
      "restaurant_name": "Dosa Darbar 58",
@@ -7667,34 +7713,34 @@
      ],
      "total": 409,
      "delivery_address": "Evaluation address, Hyderabad (city centre, approximate)",
-     "placed_at": "2026-12-24T22:02:28Z",
+     "placed_at": "2026-12-26T02:08:30+05:30",
      "eta_minutes": 35,
      "minutes_remaining": 35,
      "cancellable": true,
      "timeline": [
       {
        "status": "PLACED",
-       "at": "2026-12-24T22:02:28Z",
+       "at": "2026-12-26T02:08:30+05:30",
        "reached": true
       },
       {
        "status": "ACCEPTED",
-       "at": "2026-12-24T22:02:40Z",
+       "at": "2026-12-26T02:08:42+05:30",
        "reached": false
       },
       {
        "status": "PREPARING",
-       "at": "2026-12-24T22:02:52Z",
+       "at": "2026-12-26T02:08:54+05:30",
        "reached": false
       },
       {
        "status": "OUT_FOR_DELIVERY",
-       "at": "2026-12-24T22:04:28Z",
+       "at": "2026-12-26T02:10:30+05:30",
        "reached": false
       },
       {
        "status": "DELIVERED",
-       "at": "2026-12-24T22:09:28Z",
+       "at": "2026-12-26T02:15:30+05:30",
        "reached": false
       }
      ],
