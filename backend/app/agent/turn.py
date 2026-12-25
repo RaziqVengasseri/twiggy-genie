@@ -14,9 +14,9 @@ from app.agent import policy
 from app.agent.intent import Intent, strictest
 from app.agent.llm import LlmUsage
 from app.agent.mcp_client import ToolOutcome, TwiggyMCPClient
-from app.agent.replies import summarise
+from app.agent.replies import line_as_option, summarise
 from app.agent.state import ConversationState, Pending
-from app.agent.vocabulary import words_of
+from app.agent.vocabulary import names_match, size_of, words_of
 from app.agent.workflows import NONE
 from app.commerce.context import UserContext
 
@@ -48,9 +48,12 @@ class Turn:
         self.llm_usage = LlmUsage()
         self.intent: Intent | None = None
         self.allowed: frozenset[str] = NONE  # tools of the running workflow
+        self.cart_now: dict[str, Any] | None = None  # the cart as a tool returned it last in this turn
+        self.asked_dish: dict[str, Any] | None = None  # the message before asked about this dish, which is not in the cart
         self.previous: Pending | None = None  # the question this message replaced instead of answering
         self.more_to_come = False  # more steps of the same message follow, so hold the preview back
         self.preview_due = False
+        self.open_limit: Intent | None = None  # "add a vada under 500" with food in the cart: a limit for the vada or for everything?
         self.home: str | None = None  # restaurant of a dish that is still waiting for approval: look there first
         self.reason_given = False  # already said why a dish was refused
         self.asked = False  # this turn already ends with a question
@@ -95,7 +98,7 @@ class Turn:
         await self.emit({"type": "tool_result", **entry})
         if outcome.ok and tool in ("add_to_cart", "edit_cart", "view_cart"):
             cart = outcome.data.get("cart", outcome.data)
-            self.state.cart = _copy(cart)
+            self.state.cart, self.cart_now = _copy(cart), cart
             await self.emit({"type": "cart", "cart": cart})
         elif outcome.ok and tool == "place_order" and outcome.data.get("order"):
             await self.emit({"type": "cart_cleared"})
@@ -211,6 +214,15 @@ class Turn:
             self.state.order.restaurant = {"id": dish["restaurant_id"], "name": dish["restaurant_name"]}
         if where == "cart":
             policy.settle(self.state.order, dish)
+
+    async def now_about(self, intent: Intent) -> None:
+        """"How much is the dosa?" - "remove it": "it" is the dish of that question, and no longer the one that was added last."""
+        name = intent.dish_query if intent.dish_query and not intent.other_items else intent.avoid_dishes[0] if len(intent.avoid_dishes) == 1 else None
+        lines = [line for line in (self.state.cart or {}).get("items", []) if name and names_match(line["name"], name) and intent.size in (None, size_of(line["name"]))]
+        cart = (self.cart_now or await self.cart_in_progress()) if lines else None
+        if cart:
+            full = [line for line in cart["items"] if line["dish_id"] == lines[0]["dish_id"]]
+            self.state.focus = dict(line_as_option(full[0], cart), where="cart") if full and len(lines) == 1 else None
 
     def note_shown(self, options: list[dict[str, Any]]) -> None:
         self.state.order.suggested = policy.unique(self.state.order.suggested, [o["dish_id"] for o in options])[-40:]

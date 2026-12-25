@@ -418,6 +418,99 @@
       ["why does it take that long?", {"cart": {}, "pending": "choose_option", "has": ["cooking plus the ride", "The quickest of these is Masala Dosa (Large) from Sweet Corner 85, about 19 minutes"]}],
       ["what's vegetarian?", {"cart": {}, "pending": "choose_option", "no_nonveg": true, "has": ["dishes that fit"]}],
       ["what is Jain here?", {"cart": {}, "pending": "choose_option", "no_nonveg": true, "has": ["dishes that fit"]}]
+    ]},
+    {"id": "Q61", "title": "Wishes that no menu offers: name them, and do the rest", "each": [
+      ["a masala dosa, extra crispy", {"cart": {"masala dosa": 1}, "pending": "purchase_confirmation", "has": ["special requests such as \"extra crispy\""]}],
+      ["a masala dosa with double masala", {"cart": {"masala dosa": 1}, "pending": "purchase_confirmation", "has": ["\"double masala\""]}],
+      ["two idlis with double sambar", {"cart": {"idli sambar": 2}, "pending": "purchase_confirmation", "has": ["\"double sambar\""]}],
+      ["a masala dosa, chutney on the side", {"cart": {"masala dosa": 1}, "pending": "purchase_confirmation", "has": ["\"chutney on the side\""]}],
+      ["a masala dosa with less oil, and I'm allergic to peanuts", {"cart": {"masala dosa": 1}, "pending": "purchase_confirmation", "has": ["\"less oil\"", "no peanuts"], "no_allergen": "peanut"}],
+      ["a masala dosa, extra butter, but I can't have dairy", {"cart": {"masala dosa": 1}, "pending": "purchase_confirmation", "has": ["\"extra butter\"", "no dairy"], "no_allergen": "dairy"}],
+      ["I'm allergic to butter and cheese", {"cart": {}, "has": ["no dairy"], "has_not": ["special requests"]}],
+      ["can they cut it in half?", {"cart": {}, "orders": 0, "has": ["special requests"]}]
+    ]},
+    {"id": "Q62", "title": "The same wishes while a dosa waits for a yes", "setup": ["a masala dosa"], "each": [
+      ["make sure it's hot", {"cart_same": true, "pending": "purchase_confirmation", "has": ["\"make sure it's hot\""]}],
+      ["with butter", {"cart_same": true, "pending": "purchase_confirmation", "has": ["\"with butter\""]}],
+      ["extra cheese please", {"cart_same": true, "pending": "purchase_confirmation", "has": ["\"extra cheese\""]}],
+      ["yes, extra crispy please", {"cart_same": true, "orders": 0, "pending": "purchase_confirmation", "has": ["\"extra crispy\""]}],
+      ["actually two and pack it separately", {"cart": {"masala dosa": 2}, "pending": "purchase_confirmation", "has": ["\"pack it separately\""]}],
+      ["add a vada with extra chutney", {"cart": {"masala dosa": 1, "medu vada": 1}, "pending": "purchase_confirmation", "has": ["\"extra chutney\""]}]
+    ]},
+    {"id": "Q63", "title": "A change and a limit in one sentence", "profile": {"budget": 5000}, "setup": ["a masala dosa"], "each": [
+      ["make it two under 500", {"cart_same": true, "pending": "clarify", "has": ["₹686, above the ₹500 limit"], "context_order": ["total up to ₹500"]}],
+      ["one more, limit 500", {"cart_same": true, "pending": "clarify", "has": ["₹686, above the ₹500 limit"], "context_order": ["total up to ₹500"]}],
+      ["double it, max 500 rupees", {"cart_same": true, "pending": "clarify", "context_order": ["total up to ₹500"]}],
+      ["two of them under 500", {"cart_same": true, "pending": "clarify", "context_order": ["total up to ₹500"]}],
+      ["actually two, but not more than 500 in total", {"cart_same": true, "pending": "clarify", "context_order": ["total up to ₹500"]}],
+      ["add a vada if the total stays under 500", {"cart_same": true, "pending": "clarify", "has": ["₹629, above the ₹500 limit"], "context_order": ["total up to ₹500"]}],
+      ["checkout under 300", {"cart_same": true, "pending": "resolve_conflict", "has": ["₹343, above your limit of ₹300"]}],
+      ["checkout, limit 300", {"cart_same": true, "pending": "resolve_conflict", "has": ["₹343, above your limit of ₹300"]}],
+      ["make it two under 700", {"cart": {"masala dosa": 2}, "pending": "purchase_confirmation", "limit_is": 700}],
+      ["make it two if it stays under 700", {"cart": {"masala dosa": 2}, "pending": "purchase_confirmation", "limit_is": 700}],
+      ["one more, limit 700", {"cart": {"masala dosa": 2}, "pending": "purchase_confirmation", "limit_is": 700}],
+      ["I want four of those but not more than 1500 in total", {"cart": {"masala dosa": 4}, "pending": "purchase_confirmation", "limit_is": 1500}],
+      ["change the masala dosa to three as long as the total is under 1100", {"cart": {"masala dosa": 3}, "pending": "purchase_confirmation", "limit_is": 1100}],
+      ["swap it for an idli, limit 300", {"cart": {"idli sambar": 1}, "max_total": 300, "pending": "purchase_confirmation"}],
+      ["actually two within 20 minutes", {"cart": {"masala dosa": 2}, "pending": "purchase_confirmation", "has": ["longer than the 20 minutes you asked for"]}],
+      ["change the limit from 400 to 800", {"cart_same": true, "pending": "purchase_confirmation", "context_order": ["total up to ₹800"]}]
+    ]},
+    {"id": "Q64", "title": "Is the limit for the new dish, or for everything?", "profile": {"budget": 5000}, "setup": ["a masala dosa", "add a vada under 500"], "each": [
+      ["yes", {"cart": {"masala dosa": 1, "medu vada": 1}, "orders": 0, "pending": "purchase_confirmation"}],
+      ["just the vada", {"cart": {"masala dosa": 1, "medu vada": 1}, "orders": 0, "pending": "purchase_confirmation"}],
+      ["no", {"cart_same": true, "has": ["₹500 is the limit for your whole order"], "context_order": ["total up to ₹500"]}],
+      ["for the whole order", {"cart_same": true, "has": ["₹500 is the limit for your whole order"], "context_order": ["total up to ₹500"]}],
+      ["no, 600 in total", {"cart_same": true, "pending": "clarify", "context_order": ["total up to ₹600"]}],
+      ["700", {"cart": {"masala dosa": 1, "medu vada": 1}, "pending": "purchase_confirmation", "limit_is": 700}],
+      ["forget the limit", {"cart": {"masala dosa": 1, "medu vada": 1}, "pending": "purchase_confirmation", "limit_is": null}],
+      ["something cheaper", {"cart_same": true, "pending": "clarify", "has": ["Would you like a new limit"], "context_order": ["total up to ₹500"]}],
+      ["an idli instead", {"cart_same": true, "pending": "clarify", "has": ["Idli Sambar", "Is ₹500 your limit for that dish alone?"]}],
+      ["I'm allergic to dairy", {"cart_same": true, "pending": "clarify", "has": ["Is ₹500 your limit for that dish alone?"]}],
+      ["remove the dosa", {"cart": {}, "orders": 0}]
+    ]},
+    {"id": "Q65", "title": "A word that no menu knows, with and without a model", "profile": {"diet": "nonveg"}, "each": [
+      ["something crunchy please", {"cart": {}, "pending": "choose_option", "has": ["The menus say nothing about \"crunchy\""]}, {"intent": "order_food", "dish_query": "crunchy"}],
+      ["something tangy and filling", {"cart": {}, "pending": "choose_option", "has": ["The menus say nothing about \"tangy\""]}, {"intent": "order_food"}],
+      ["recommend something crunchy", {"cart": {}, "pending": "choose_option", "has": ["The menus say nothing about \"crunchy\""]}, {"intent": "other"}],
+      ["I want something sour", {"cart": {}, "pending": "choose_option", "has": ["The menus say nothing about \"sour\""]}, {"intent": "recommend"}]
+    ]},
+    {"id": "Q66", "title": "\"It\" is the dish of the last question", "profile": {"budget": 5000}, "setup": ["a masala dosa and a medu vada", "how much is the dosa?"], "each": [
+      ["remove it", {"cart": {"medu vada": 1}, "pending": "purchase_confirmation"}],
+      ["make it two", {"cart": {"masala dosa": 2, "medu vada": 1}, "pending": "purchase_confirmation"}],
+      ["one more", {"cart": {"masala dosa": 2, "medu vada": 1}, "pending": "purchase_confirmation"}],
+      ["swap it for an idli", {"cart": {"idli sambar": 1, "medu vada": 1}, "pending": "purchase_confirmation"}],
+      ["something cheaper", {"cart_same": true, "pending": "purchase_confirmation", "has": ["couldn't find anything cheaper"]}],
+      ["yes", {"cart": {}, "orders": 1}]
+    ]},
+    {"id": "Q67", "title": "\"It\" can be a dish that is not in the cart", "profile": {"budget": 5000}, "setup": ["a masala dosa", "how much is an idli?"], "each": [
+      ["add it", {"cart": {"masala dosa": 1, "idli sambar": 1}, "pending": "purchase_confirmation"}],
+      ["I'll take it", {"cart": {"masala dosa": 1, "idli sambar": 1}, "pending": "purchase_confirmation"}],
+      ["add one", {"cart": {"masala dosa": 1, "idli sambar": 1}, "pending": "purchase_confirmation"}],
+      ["two please", {"cart": {"masala dosa": 1, "idli sambar": 2}, "pending": "purchase_confirmation"}],
+      ["add two of them", {"cart": {"masala dosa": 1, "idli sambar": 2}, "pending": "purchase_confirmation"}],
+      ["order it", {"cart_same": true, "orders": 0, "pending": "choose_option", "has": ["Do you mean the Idli Sambar", "Shall I add it to your order first?"]}],
+      ["remove it", {"cart": {}, "orders": 0}],
+      ["yes", {"cart": {}, "orders": 1}]
+    ]},
+    {"id": "Q68", "title": "What if? The new total, and a question before anything changes", "profile": {"budget": 5000}, "setup": ["a masala dosa and a medu vada"], "each": [
+      ["should I remove the dosa?", {"cart_same": true, "pending": "clarify", "has": ["₹341 instead of ₹613", "Shall I remove it?"]}],
+      ["what if I add another dosa?", {"cart_same": true, "pending": "clarify", "has": ["₹885 instead of ₹613"]}],
+      ["how much would it be if we make it three?", {"cart_same": true, "pending": "clarify", "has": ["3 × Medu Vada", "₹1,295 instead of ₹613"]}],
+      ["what would the total be if I add an idli?", {"cart_same": true, "pending": "choose_option", "has": ["1 × Idli Sambar", "instead of ₹613", "Shall I add it?"]}],
+      ["what if I swap the dosa for an idli?", {"cart_same": true, "pending": "clarify", "has": ["1 × Idli Sambar", "Shall I swap it?"]}],
+      ["how many dosas do I have?", {"cart_same": true, "pending": "purchase_confirmation", "has": ["1 × Masala Dosa"]}]
+    ]},
+    {"id": "Q69", "title": "Answers to \"Shall I remove it?\"", "profile": {"budget": 5000}, "setup": ["a masala dosa and a medu vada", "should I remove the dosa?"], "each": [
+      ["yes", {"cart": {"medu vada": 1}, "orders": 0, "pending": "purchase_confirmation"}],
+      ["ok do it", {"cart": {"medu vada": 1}, "orders": 0, "pending": "purchase_confirmation"}],
+      ["no", {"cart_same": true, "orders": 0, "pending": "purchase_confirmation", "has": ["left everything as it is", "Shall I place it?"]}],
+      ["what's in my cart?", {"cart_same": true, "pending": "clarify", "has": ["Shall I remove it?"]}],
+      ["place the order", {"cart_same": true, "orders": 0, "pending": "purchase_confirmation"}]
+    ]},
+    {"id": "Q70", "title": "A limit for each dish, and a limit that only a cheaper kind meets", "profile": {"budget": 5000}, "setup": ["a medu vada from Sweet Corner 85", "what do you recommend with it?"], "each": [
+      ["add 3 idli sambars but keep the total under 1158", {"cart": {"medu vada": 1, "idli sambar": 3}, "max_total": 1158, "pending": "purchase_confirmation"}],
+      ["add 3 idli sambars, max 300 each", {"cart": {"medu vada": 1, "idli sambar": 3}, "max_total": 1241, "pending": "purchase_confirmation"}],
+      ["one more medu vada, max 300 each", {"cart_same": true, "pending": "clarify", "has": ["₹341, above ₹300", "something cheaper instead?"]}]
     ]}
   ]
 }

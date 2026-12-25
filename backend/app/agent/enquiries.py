@@ -9,10 +9,11 @@ from __future__ import annotations
 from typing import Any
 
 from app.agent import policy
-from app.agent.cart_edits import CartSteps
+from app.agent.cart_edits import CartSteps, _new_quantity
 from app.agent.intent import Intent
 from app.agent.ordering import (
     _EXTREME_ORDER,
+    MAX_PER_DISH,
     _best,
     _different_dishes,
     _extreme,
@@ -322,19 +323,20 @@ class EnquirySteps(CartSteps):
             return
         quantity = intent.quantity or 1
         if not intent.dish_query or intent.other_items:
+            self.asked_about(dishes)
             self.say(" ".join(f"{o['name']} is {money(o['price'])} at {o['restaurant_name']}." for o in dishes[:3])
                      + (f" {quantity} would be {money(dishes[0]['price'] * quantity)}." if quantity > 1 and len(dishes) == 1 else "")
                      + " There are no extra taxes or delivery fees.")
             return
         cart = await self.cart_in_progress() if not (intent.restaurant_name or intent.same_restaurant) else None
-        for line in (cart or {}).get("items", []):
-            if names_match(line["name"], intent.dish_query):  # "how much is the idli?" with an idli in the cart
-                self.say(f"The {line['name']} in your cart is {money(line['unit_price'])}.")
+        there = [line for line in (cart or {}).get("items", []) if names_match(line["name"], intent.dish_query)]
+        for line in there:  # "how much is the idli?" with an idli in the cart
+            self.say(f"The {line['name']} in your cart is {money(line['unit_price'])}.")
         by_place: dict[str, list[int]] = {}
         for o in dishes:
             by_place.setdefault(o["restaurant_name"], []).append(o["price"])
         prices = [f"{money(min(p))}{' to ' + money(max(p)) if max(p) > min(p) else ''} at {place}" for place, p in list(by_place.items())[:3]]
-        best = _best(dishes)[0]
+        best = self.asked_about(dishes, intent.quantity)
         name = base_name(best["name"]) if len({base_name(o["name"]) for o in dishes}) == 1 else (intent.dish_query or best["name"]).capitalize()
         self.say(f"{name} costs {join_words(prices)}. There are no extra taxes or delivery fees.")
         if quantity > 1:
@@ -342,9 +344,18 @@ class EnquirySteps(CartSteps):
         problems = self.rules.problems(best)
         if problems:
             self.say(f"Note: it {join_words(problems)}, so I can't order it for you.")
-        elif self.state.pending is None:
-            self.focus_on(best, "offered")
+        elif self.state.pending is None and not there:
+            self.focus_on(self.state.focus or best, "offered")
             self.say("I haven't added anything. Say \"add it\" if you'd like one.")
+
+    def asked_about(self, dishes: list[dict[str, Any]], quantity: int | None = None) -> dict[str, Any]:
+        """"How much is an idli?" - "add it". With food in the cart it is the idli of that restaurant, because one cart holds one restaurant."""
+        cart = self.state.cart or {}
+        here = [d for d in dishes if cart.get("items") and d["restaurant_id"] == cart["restaurant_id"]] or dishes
+        best = _best([d for d in here if self.rules.allows(d)] or here)[0]
+        inside = best["dish_id"] in [line["dish_id"] for line in cart.get("items", [])]
+        self.state.focus = dict(best, where="cart") if inside else dict(best, where="offered", asked=quantity or 1)
+        return best
 
     async def tell_total(self, without: list[str]) -> None:
         waiting = self.state.pending
@@ -382,6 +393,8 @@ class EnquirySteps(CartSteps):
 
     async def tell_info(self, intent: Intent) -> None:
         topic = intent.topic or "general"
+        if intent.what_if and await self.tell_what_if(intent.what_if):
+            return
         if topic in ("price", "total"):
             await self.tell_price(intent)
         elif topic == "preferences":
@@ -399,6 +412,53 @@ class EnquirySteps(CartSteps):
         else:
             self.tell_facts()
 
+    async def tell_what_if(self, wish: Intent) -> bool:
+        """"What if I add another dosa?", "should I remove the vada?": the new total, and then a question. Without a yes nothing changes."""
+        cart = await self.cart_in_progress()
+        lines = self.lines_matching(cart, wish.target_reference) if cart and wish.intent != "add_item" else []
+        line = lines[0] if len(lines) == 1 else None
+        if cart is None or line is None and (lines or wish.intent not in ("add_item", "change_quantity") or not wish.dish_query):
+            return False
+        rest, dish = cart["total"] - (line["line_total"] if line else 0), None
+        quantity = (_new_quantity(wish, line["quantity"]) or 0) if line and wish.intent == "change_quantity" else 0
+        if line and wish.intent == "swap_item" or line is None:
+            quantity = wish.quantity or (line["quantity"] if line else max(1, wish.quantity_change or 1))
+            menu = await self.read_menu(cart["restaurant_id"])
+            order = self._as_order(wish, line["name"] if line else wish.dish_query or "", quantity)
+            fits = [d for d in self.match_menu(menu, order, None, quantity).fits if line is None or d["dish_id"] != line["dish_id"]] if menu else []
+            if not fits:
+                return False
+            dish = min(fits, key=lambda d: (abs(d["price"] - line["unit_price"]), -d["rating"])) if line else _best(fits, wish)[0]
+        if quantity > MAX_PER_DISH or wish.intent == "change_quantity" and line and _new_quantity(wish, 1) is None:
+            return False
+        total = rest + quantity * (dish["price"] if dish else line["unit_price"] if line else 0)
+        change = f"your total would be {money(total)} instead of {money(cart['total'])}" if total != cart["total"] else f"your total would stay at {money(total)}"
+        waiting = self.state.pending
+        data: dict[str, Any] = {"before": waiting.model_dump(mode="json")} if waiting else {}
+        if dish and line is None:
+            what = f"{quantity} × {dish['name']} cost{'s' if quantity == 1 else ''} {money(dish['price'] * quantity)}, so {change}."
+            question = f"Shall I add {'it' if quantity == 1 else 'them'}?"
+            pending = Pending(kind="choose_option", data=data | {"options": [dish], "quantity": quantity, "preview": True})
+        else:
+            assert line is not None
+            name = line["name"]
+            if dish:
+                what, question = f"With {quantity} × {dish['name']} instead of the {name}, {change}.", "Shall I swap it?"
+                step = wish.model_copy(update={"target_reference": name.lower()})
+            elif quantity <= 0:
+                what, question = f"Without the {name}, {change if rest else 'your cart would be empty'}.", "Shall I remove it?"
+                step = Intent(intent="remove_item", target_reference=name.lower(), certain=True)
+            else:
+                what, question = f"With {quantity} × {name}, {change}.", f"Shall I change it to {quantity}?"
+                step = Intent(intent="change_quantity", target_reference=name.lower(), quantity=quantity, certain=True)
+            pending = Pending(kind="clarify", data=data | {"on_yes": step.model_dump(exclude_none=True)})
+        limit = self.state.order.limit
+        if limit and total > max(limit, cart["total"]):
+            self.say(f"{what} That is above your limit of {money(limit)}.")
+        else:
+            self.ask(f"{what} {question} (yes/no)", pending)
+        return True
+
     def tell_facts(self) -> None:
         """"Is that correct?": repeat what is waiting, in full, and keep waiting."""
         waiting = self.state.pending
@@ -414,12 +474,14 @@ class EnquirySteps(CartSteps):
                 self.say("Which dish do you mean?")
             return
         shown = _different_dishes(dishes) if intent.dish_query else dishes
+        if len(shown) == 1:
+            self.asked_about(shown)
         self.say(" ".join(self._describe(o, intent, topic) for o in (shown if intent.every else shown[:3])))
         problems = self.rules.problems(shown[0])
         if problems and len(shown) == 1 and not intent.asked_allergens:
             self.say(f"For you: it {join_words(problems)}, so I can't order it.")
-        elif len(shown) == 1 and self.state.pending is None and intent.dish_query and self.rules.allows(shown[0]):
-            self.focus_on(shown[0], "offered")
+        elif len(shown) == 1 and self.state.pending is None and intent.dish_query and (self.state.focus or {}).get("where") == "offered" and self.rules.allows(shown[0]):
+            self.focus_on(self.state.focus or shown[0], "offered")
 
     def _describe(self, o: dict[str, Any], intent: Intent, topic: str) -> str:
         name, listed = base_name(o["name"]), sorted(dish_allergens(o["veg_type"], o["allergens"]))

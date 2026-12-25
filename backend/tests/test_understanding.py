@@ -5,8 +5,10 @@ Pure functions, no database and no network, so these run in about a second.
 
 from __future__ import annotations
 
+import ast
 import json
 import re
+from collections import Counter
 
 import pytest
 
@@ -14,7 +16,7 @@ from app.agent.answers import classify_answer
 from app.agent.controller import Conversationalist
 from app.agent.intent import READ_ONLY_INTENTS, Intent, _keep_grounded, merge_intents
 from app.agent.parser import extract_with_rules, mentioned_numbers, names_a_dish, split_clauses, split_commands
-from app.config import DATA_DIR
+from app.config import BACKEND_DIR, DATA_DIR
 
 DISHES = sorted({re.sub(r"\s+\((?:Combo|Large|Regular|Special)\)$", "", d["name"])
                  for d in json.loads((DATA_DIR / "dishes.json").read_text(encoding="utf-8"))})
@@ -797,3 +799,13 @@ def test_two_changes_in_one_message(text, parts):
 def test_a_list_with_numbers_or_lines(text, dish, others):
     intent = read(split_commands(text)[0])
     assert intent.dish_query == dish and [item.dish for item in intent.other_items] == others and all((item.quantity or 1) == 1 for item in intent.other_items)
+
+
+@pytest.mark.parametrize("path", sorted((BACKEND_DIR / "app").rglob("*.py")), ids=lambda path: path.stem)
+def test_no_file_defines_a_name_twice(path):
+    """Two word patterns with the same name: the second one silently replaced the first, and "three dosas instead of two" stopped working."""
+    names = Counter()
+    for node in ast.parse(path.read_text(encoding="utf-8")).body:
+        targets = node.targets if isinstance(node, ast.Assign) else [node] if isinstance(node, ast.FunctionDef | ast.ClassDef | ast.AsyncFunctionDef) else []
+        names.update(getattr(target, "id", None) or getattr(target, "name", None) for target in targets)
+    assert not [name for name, count in names.items() if name and count > 1]

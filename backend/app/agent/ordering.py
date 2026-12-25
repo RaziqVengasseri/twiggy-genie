@@ -65,10 +65,13 @@ class OrderingSteps(Turn):
             return
         if intent.option_index or (intent.pick and intent.target_reference):
             focus, listed = self.state.focus or {}, [o["dish_id"] for o in self.state.last_options]
+            if self.asked_dish and intent.quantity == intent.option_index and not (self.previous and self.previous.kind == "choose_option"):  # "how much is an idli?" - "two please"
+                await self.add(self.asked_dish, intent.quantity or 1, preview=True)
+                return
             only_a_number = intent.quantity == intent.option_index and focus.get("where") == "cart"
             another_one = focus.get("picked") and focus["dish_id"] in listed and (intent.quantity or 0) <= len(listed) and listed[(intent.quantity or 1) - 1] != focus["dish_id"]
             if only_a_number and not another_one:  # "sorry, two": two of that dish
-                await self.run_steps([{"intent": {"intent": "change_quantity", "quantity": intent.quantity, "target_reference": "it", "certain": True}}])
+                await self.run_steps([{"intent": {"intent": "change_quantity", "quantity": intent.quantity, "target_reference": "it", "certain": True} | intent.limits}])
             elif self.state.last_options:
                 await self.choose_again(intent)
             else:
@@ -99,7 +102,10 @@ class OrderingSteps(Turn):
             await self.set_preferences(intent)  # "under 300" while something is being discussed
             return
         if not intent.has_food_signal() and not intent.has_hard_constraints() and not intent.avoid_dishes:
-            await self.not_understood(intent)
+            if intent.intent == "add_item":  # "add something"
+                self.ask("What would you like to add? Tell me a dish, a cuisine or a budget.")
+            else:
+                await self.not_understood(intent)
             return
         quantity = intent.quantity or 1
         cart = await self.cart_in_progress()
@@ -232,6 +238,7 @@ class OrderingSteps(Turn):
         first_pick = focus.get("dish_id") if focus.get("where") == "cart" and intent.intent != "add_item" else None
         data = {"options": options, "preview": True, "replace": first_pick if first_pick in [o["dish_id"] for o in options] else None}
         only_a_number = intent.quantity == intent.option_index
+        self.remember_limits(intent, await self.cart_in_progress())
         await self.choose(intent.option_index, intent.pick, data, None if only_a_number else intent.quantity)
 
     async def choose_several(self, intent: Intent) -> None:
@@ -263,11 +270,11 @@ class OrderingSteps(Turn):
 
     async def order_it(self, intent: Intent, preview: bool) -> None:
         """"add it": the dish shown last, not something new."""
-        focus, quantity = self.state.focus, intent.quantity or 1
-        waiting = self.previous
+        focus, waiting = self.state.focus, self.previous
+        quantity = intent.quantity or (self.asked_dish or {}).get("asked") or 1  # "how much are two idlis?" - "add them"
         if self.proposed() and not intent.quantity:
             self.keep_waiting("I need a clear yes for that first.")
-        elif waiting and waiting.kind == "choose_option" and len(waiting.data["options"]) > 1:
+        elif waiting and waiting.kind == "choose_option" and len(waiting.data["options"]) > 1 and not self.asked_dish:
             waiting.data["quantity"] = intent.quantity or waiting.data.get("quantity")
             self.keep_waiting()
         elif focus and focus["where"] == "offered":
@@ -286,9 +293,11 @@ class OrderingSteps(Turn):
         if line is None:  # removed on the page in the meantime
             await self.add(focus, intent.quantity or 1, preview=True)
         elif intent.quantity:
+            self.state.focus = dict(focus, where="cart")
             more = intent.intent == "add_item"  # "add two of them" is two more, "I'll take two of them" is two
             await self.change_quantity(intent.model_copy(update={"quantity_change": intent.quantity, "quantity": None} if more else {}))
         else:
+            self.state.focus = dict(focus, where="cart")
             self.say(f"It's in your cart already: {line['quantity']} × {line['name']}.")
             if not self.keep_waiting():
                 self.say('Say "checkout" to review the order, or "one more" to add another.')
@@ -296,17 +305,48 @@ class OrderingSteps(Turn):
     # ------------------------------------------------------------------------- limits
 
     @staticmethod
-    def limits_each_dish(intent: Intent, cart: dict | None) -> bool:
-        """"under 300" caps this order. "under 300 each" caps a dish, and so does "a dessert under 150" once the cart has food."""
-        return intent.limit_scope == "item" or (intent.limit_scope is None and bool((cart or {}).get("items")))
+    def limits_each_dish(intent: Intent, cart: dict | None, leaving: str | None = None) -> bool:
+        """"under 300" caps this order. "under 300 each" caps a dish, and so does "a dessert under 150" once the cart has (other) food."""
+        others = any(line["dish_id"] != leaving for line in (cart or {}).get("items", []))
+        return intent.limit_scope == "item" or (intent.limit_scope is None and others)
 
-    def remember_limits(self, intent: Intent, cart: dict | None) -> None:
-        """Also while looking around: "show me dosas under 300" and then "order the masala dosa" must stay under 300."""
-        order = self.state.order
-        if intent.max_total and not self.limits_each_dish(intent, cart):
+    def remember_limits(self, intent: Intent, cart: dict | None, leaving: str | None = None) -> None:
+        """Also while looking around: "show me dosas under 300" and then "order the masala dosa" must stay under 300.
+
+        `cart` is None if the limit can only be about the whole order: "one more, under 500", "checkout under 300".
+        """
+        order, known = self.state.order, self.rules
+        if intent.max_total and not self.limits_each_dish(intent, cart, leaving):
             order.limit = intent.max_total
+        elif intent.max_total and intent.limit_scope is None:
+            self.open_limit = intent
         if intent.max_eta_minutes:
             order.max_eta = intent.max_eta_minutes
+        if cart is None and (order.limit, order.max_eta) != (known.limit, known.max_eta):
+            self.note(policy.labels(None, [], [], order.limit if order.limit != known.limit else None, order.max_eta if order.max_eta != known.max_eta else None))
+
+    def asks_which_limit(self, cart: dict | None, new: list[tuple[dict[str, Any], int]], leaving: str | None = None) -> bool:
+        """"Add a vada under 500" with food in the cart. Genie asks what the limit is for, but only if that makes a difference."""
+        intent, self.open_limit = self.open_limit, None
+        others = sum(line["line_total"] for line in (cart or {}).get("items", []) if line["dish_id"] != leaving)
+        limit, price = (intent.max_total or 0) if intent else 0, sum(dish["price"] * quantity for dish, quantity in new)
+        if intent and cart and price > limit and len(new) == 1:  # chosen from a list: "the first one, under 300"
+            dish, quantity = new[0]
+            self.state.focus = dict(dish, where="offered")
+            self.ask(f"{quantity} × {dish['name']} costs {money(price)}, above {money(limit)}, so I haven't added it. Would you like something cheaper, or a new limit?",
+                     Pending(kind="clarify", data={"slot": "limit", "option": dish, "quantity": quantity, "choices": ["Something cheaper", "A new limit"]}))
+            return True
+        if intent is None or cart is None or limit <= others:
+            return False  # below what is there already: it can only mean the new dish
+        total = others + price
+        if total <= limit or any(dish["restaurant_id"] != cart["restaurant_id"] for dish, _ in new):  # another restaurant replaces this cart
+            self.state.order.limit = limit
+            return False
+        names = join_words([f"{quantity} × {dish['name']}" for dish, quantity in new])
+        self.ask(f"{names} would make your total {money(total)}. Is {money(limit)} your limit for {'that dish' if len(new) == 1 else 'those dishes'} alone? (yes/no)",
+                 Pending(kind="clarify", data={"on_yes": intent.model_copy(update={"limit_scope": "item"}).model_dump(exclude_none=True), "whole_order": limit}
+                         | ({"option": new[0][0], "quantity": new[0][1]} if len(new) == 1 and leaving is None else {})))
+        return True
 
     def price_cap(self, intent: Intent, cart: dict | None, quantity: int) -> int | None:
         """The most one portion may cost, from the wish itself and from what is left of the order limit."""
@@ -583,6 +623,8 @@ class OrderingSteps(Turn):
         plan = max(complete, key=lambda p: (cart is not None and p[0][0]["restaurant_id"] == cart["restaurant_id"],
                                             sum(o["rating"] for o, _ in p)))
         plan.sort(key=lambda pair: pair[0]["price"] * pair[1])  # so a budget question comes as late as possible
+        if self.asks_which_limit(cart, plan):
+            return
         await self.run_steps([{"add": o, "quantity": q, "preview": preview} for o, q in plan])
 
     async def offer_each(self, intent: Intent, cart: dict | None, preview: bool) -> None:
@@ -636,6 +678,8 @@ class OrderingSteps(Turn):
         allowed = [d for d in (dish, *alternatives) if self.rules.allows(d)]
         if not allowed:  # the only door into the cart, so every rule is checked here once more
             self.say(f"{base_name(dish['name'])} {join_words(self.rules.problems(dish))}, so I haven't added it.")
+            return
+        if self.open_limit and not replace_cart and self.asks_which_limit(await self.cart_in_progress(), [(allowed[0], quantity)]):
             return
         for candidate in allowed:
             args = {"dish_id": candidate["dish_id"], "quantity": quantity, "max_total": self.state.order.limit,
@@ -747,6 +791,7 @@ class OrderingSteps(Turn):
             return
         if proposal:
             self.say(f"I've left out the {proposal['quantity']} × {proposal['option']['name']}, because it still needs your yes.")
+        self.remember_limits(intent, None)
         if intent.target_reference == "it" and focus and focus["where"] == "offered":  # "order it" after "how much is X?"
             if intent.restaurant_name:
                 await self.order(intent.model_copy(update={"intent": "order_food", "target_reference": None,

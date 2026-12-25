@@ -60,6 +60,8 @@ _PERHAPS = re.compile(
     r"\b(?:maybe|perhaps) (?:i|we) (?:should|will|could|can)|\bi wonder (?:if|whether) (?:i|we) should)(?: (?:just|also|probably|even|rather))*\s*$")
 _LATER = re.compile(r"\b(?:later|tomorrow|afterwards|next time|some other time|(?:after|in) (?:a|some|\d+) (?:while|time|hours?|min(?:ute)?s?))\b")
 
+_GETS_SOMETHING = re.compile(r"mak|doubl|swap|swit|replac|exchang|substitut|chang")
+
 # A condition. Some only sound polite, and some are checked anyway: whether the kitchen has started, or whether a dish is there.
 _IF = re.compile(r"\b(?:if|unless|in case|provided|as long as|assuming|suppose|when|whenever|once|until|till|as soon as)\b")
 _WHO = r"(?:it|that|this|you|we|i|they|he|she|there|the (?:kitchen|restaurant|food|order|chef)|my (?:food|order))"
@@ -112,7 +114,9 @@ def held_back(body: str) -> Held | None:
         final = kind == "clear" or placed
         if final and not (_is_asked_for(verb.group(), before) or _PASSIVE_WISH.search(before)):
             return Held("maybe", about, body)
-        if _PERHAPS.search(before) or _LATER.search(after):
+        later = _LATER.search(after)
+        limit = later and re.match(r"in \d+ min", later.group()) and _GETS_SOMETHING.match(verb.group())  # "make it two in 30 minutes"
+        if _PERHAPS.search(before) or later and not limit:
             return Held("maybe", about, body)
         condition = _IF.search(_FINE.sub(" ", body))
         if condition and (final or condition.group() in ("if", "unless", "in case", "provided", "as long as", "assuming", "suppose")):

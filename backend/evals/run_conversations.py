@@ -344,8 +344,9 @@ def question_scenarios(data: dict[str, Any]) -> list[dict[str, Any]]:
             turns = [{"say": text, "expect": {"has": has, "unchanged": True}} for text, *has in group["ask"]]
             found.append(common | {"id": group["id"], "turns": start + turns})
         yes = {"means_yes": True} if group.get("means_yes") else {}  # the person who wrote the file says so, not Genie's own reader
-        found += [common | {"id": f"{group['id']}.{n:02}", "title": f"{group['title']}: \"{text}\"", "turns": [*start, {"say": text, "expect": expect} | yes]}
-                  for n, (text, expect) in enumerate(group.get("each", []), 1)]
+        for n, (text, expect, *reading) in enumerate(group.get("each", []), 1):  # a third part is how the helpful pretend model reads the message
+            last = {"say": text, "expect": expect} | yes | ({"model": reading[0]} if reading else {})
+            found.append(common | {"id": f"{group['id']}.{n:02}", "title": f"{group['title']}: \"{text}\"", "turns": [*start, last]})
     return found
 
 

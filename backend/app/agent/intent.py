@@ -24,6 +24,7 @@ from pydantic import BaseModel, Field, ValidationError, field_validator, model_v
 
 from app.agent.llm import LlmClient, LlmUsage
 from app.agent.topics import TOPICS
+from app.agent.vocabulary import words_of
 from app.commerce.rules import KNOWN_ALLERGENS, normalize_allergens
 
 IntentName = Literal[
@@ -47,6 +48,7 @@ VEGAN_AVOIDS = ("dairy", "egg")
 Compare = Literal["cheaper", "faster", "different"]
 # What a question is about: one of these, or a subject from the closed list in topics.py.
 BASIC_TOPICS = ("price", "total", "ingredients", "spice", "diet", "time", "restaurant", "places", "preferences", "order", "general")
+_ONLY_THE_RULES_SAY = ("places", "what_if")
 CUISINES = ("South Indian", "North Indian", "Chinese", "Biryani", "Street Food", "Healthy", "Desserts", "Seafood")
 QUALITIES = ("light", "healthy", "nice", "comfort", "filling", "heavy", "quick", "cheap", "fancy", "special", "tasty",
              "good")
@@ -119,6 +121,7 @@ class Intent(BaseModel):
     side_topic: str | None = None  # "a dosa, and I'll pay by card": Genie says something about it and still takes the order
     asked_allergens: list[str] = Field(default_factory=list)  # "does it contain nuts?"
     asked_diet: Diet | None = None  # "is it Jain?"
+    what_if: Intent | None = None  # "what if I add another dosa?": the change that is asked about. It needs a yes first.
     # How we know
     certain: bool = False  # the rules recognised a clear command or question
     asks_for_food: bool = False  # the rules saw a wish for food, whatever else the message says
@@ -138,7 +141,7 @@ class Intent(BaseModel):
     @field_validator("topic", "side_topic")
     @classmethod
     def _known_topic(cls, value: str | None) -> str | None:
-        return value if value in BASIC_TOPICS or value in TOPICS else None
+        return value if value in BASIC_TOPICS or value in TOPICS or value in _ONLY_THE_RULES_SAY else None
 
     @field_validator("cuisine")
     @classmethod
@@ -170,6 +173,11 @@ class Intent(BaseModel):
             or self.limit_wish)
 
     @property
+    def limits(self) -> dict[str, Any]:
+        """What was said about money and time, to pass it on to another step."""
+        return {name: value for name in ("max_total", "limit_scope", "max_eta_minutes") if (value := getattr(self, name))}
+
+    @property
     def only_rules(self) -> bool:
         """"Must be under 300", "without meat, within 30 minutes": how it must be, but not what. Next to an order it is a rule for that order."""
         rules = self.max_total or self.max_eta_minutes or self.diet or self.allergens or self.unchecked or self.avoid_dishes
@@ -181,7 +189,7 @@ class Intent(BaseModel):
         """Several facts as one: "no dairy, and keep it under 300"."""
         facts = [self, *others]
         lists = {name: list(dict.fromkeys(v for f in facts for v in getattr(f, name)))
-                 for name in ("allergens", "my_allergens", "unchecked", "avoid_dishes")}
+                 for name in ("allergens", "my_allergens", "unchecked", "avoid_dishes", "special_requests")}
         last = {name: next((getattr(f, name) for f in reversed(facts) if getattr(f, name)), None)
                 for name in ("max_total", "limit_scope", "max_eta_minutes")}
         diets = {name: strictest(*(getattr(f, name) for f in facts)) for name in ("diet", "my_diet")}
@@ -203,7 +211,8 @@ class Intent(BaseModel):
         """What the API, the evals and the stored context show: only the fields that say something."""
         data = self.model_dump(exclude_none=True)
         hidden = ("certain", "asks_for_food", "exact_dish", "unread")
-        return {k: v for k, v in data.items() if v not in ([], False) and k not in hidden}
+        return {k: v for k, v in data.items() if v not in ([], False) and k not in hidden} | (
+            {"what_if": self.what_if.summary()} if self.what_if else {})
 
 
 # --------------------------------------------------------------------------- model extraction
@@ -250,7 +259,7 @@ _PROPERTIES: dict[str, Any] = {
     "target_reference": _nullable("string"),
     "compare": _nullable("string", ["cheaper", "faster", "different"]),
     "option_index": _nullable("integer"),
-    "topic": _nullable("string", [*(t for t in BASIC_TOPICS if t != "places"), *TOPICS]),
+    "topic": _nullable("string", [*(t for t in BASIC_TOPICS if t not in _ONLY_THE_RULES_SAY), *TOPICS]),
 }
 # Strict mode: the provider guarantees the reply matches this shape, so every key must be listed as required.
 INTENT_SCHEMA: dict[str, Any] = {
@@ -418,6 +427,9 @@ def _lowest(*values: int | None) -> int | None:
     return min(known) if known else None
 
 
+_ANY_FOOD = words_of("some something anything food dish item snack meal")
+
+
 def merge_intents(llm_intent: Intent | None, rules_intent: Intent) -> Intent:
     """The model brings understanding; the rules bring certainty. See the module docstring."""
     if llm_intent is None:
@@ -443,7 +455,7 @@ def merge_intents(llm_intent: Intent | None, rules_intent: Intent) -> Intent:
     # 2. Details. Only the rules fill these in; the model is not asked for them.
     for name in ("held", "limit_scope", "limit_wish", "unchecked", "avoid_dishes", "relax", "special_requests", "size",
                  "quantity_change", "too_many", "pick", "other_restaurant", "goes_with_cart", "keep", "every", "asked_allergens", "asked_diet",
-                 "recommendation_requested", "unread", "one_of", "only", "definite", "exactly", "taste", "min_rating", "options", "side_topic"):
+                 "recommendation_requested", "unread", "one_of", "only", "definite", "exactly", "taste", "min_rating", "options", "side_topic", "what_if"):
         setattr(merged, name, getattr(rules, name))
     # Both read these. After a clear command the rules' value wins, otherwise it only fills gaps.
     for name in ("dish_query", "quantity", "other_items", "cuisine", "meal_type", "spice", "qualities",
@@ -451,6 +463,12 @@ def merge_intents(llm_intent: Intent | None, rules_intent: Intent) -> Intent:
         value = getattr(rules, name)
         if value and (rules.certain or not getattr(merged, name)):
             setattr(merged, name, value)
+    if rules.intent == "recommend" and not rules.certain:  # "something crunchy": nobody named a dish, so a list is the answer
+        if merged.dish_query and words_of(merged.dish_query) <= words_of(" ".join(rules.unread)) | _ANY_FOOD:
+            merged.dish_query = None
+        merged.intent = "browse" if merged.dish_query else "recommend"
+    if merged.intent == "recommend" and any(getattr(merged, name) != getattr(rules, name) for name in ("cuisine", "meal_type", "spice", "qualities")):
+        merged.unread = []  # the model explained these words with something the menus know
     if merged.dish_query and not rules.cuisine:
         merged.cuisine = None  # the model's guess of the cuisine would hide this dish at restaurants of another one
     if rules.exact_dish:  # the catalogue's own name beats the model's wording of it

@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any
 
-from app.agent import topics
+from app.agent import special, topics
 from app.agent.answers import classify_answer
 from app.agent.intent import A_DESSERT, QUALITIES, SOFT_QUALITIES, VEGAN_AVOIDS, Intent, ItemWish, stricter, strictest
 from app.agent.mood import Held, held_back
@@ -551,12 +551,6 @@ def _read_list(food: str, position: int, mine: bool, tokens: set[str], anything:
     return items, end
 
 
-_SPECIAL_REQUEST = re.compile(
-    r"\b(?:with |and |add |but )?((?:extra|additional|more|less|light on(?: the)?|easy on(?: the)?) "
-    r"(?:cheese|butter|sauce|ketchup|chutney|mayo|oil|salt|sugar|gravy|onions?|garlic|chilli|cream|ghee))\b"
-    r"(?! (?:chicken|paneer|masala|naan|rice|dosa))")
-
-
 def _read_restrictions(food: str, vocab: list[str]) -> tuple[dict[str, Any], str]:
     _, tokens = _index(tuple(vocab))
     data: dict[str, Any] = {"allergens": [], "my_allergens": [], "unchecked": [], "avoid_dishes": []}
@@ -722,6 +716,9 @@ def _limit_wish(body: str) -> str | None:
     return "change" if _CHANGE_LIMIT.search(body) else "keep" if _KEEP_LIMIT.search(body) else None
 
 
+_FROM_THE_OLD = re.compile(r"\bfrom (?:rs\.? ?|₹ ?|inr )?\d{2,6} (?:rs |rupees |inr |bucks )?(?=to (?:rs\.? ?|₹ ?|inr )?\d{2,6}\b)")  # "the limit from 300 to 500"
+
+
 def _read_limits(body: str, question: bool) -> dict[str, Any]:
     data: dict[str, Any] = {}
     wish, amounts = None if question else _limit_wish(body), body
@@ -730,6 +727,7 @@ def _read_limits(body: str, question: bool) -> dict[str, Any]:
         amounts = _blank(amounts, *old.span("limit"))
     if unwanted:  # "don't raise the limit to 500"
         amounts = _blank(amounts, *unwanted.span())
+    amounts = _FROM_THE_OLD.sub("", amounts)
     for pattern in (_LIMIT_BEFORE, _LIMIT_AFTER, _LIMIT_FOR, _LIMIT_HAVE, _LIMIT_RAISE):
         m = pattern.search(amounts)
         amount = next((int(g) for g in m.groups() if g), None) if m else None
@@ -895,7 +893,7 @@ _TRACK = re.compile(
 _CART_VIEW = re.compile(
     r"\b(?:show|view|see|what'?s|what is|whats|check|open|list)\b.*\b(?:cart|basket)\b|^\s*(?:my )?(?:cart|basket)\s*$|"
     r"\bwhat (?:have i|did i|do i have)\b.*\b(?:added|order(?:ed)?|so far|cart)\b|"
-    r"\bhow many (?:items|things|dishes|portions) (?:do i have|have i|did i|are (?:there )?in (?:my|the) (?:cart|order))\b")
+    r"\bhow many (?:[a-z]+ ){1,4}(?:do (?:i|we) have(?! to\b)|have (?:i|we)|did (?:i|we) (?:add|order|get|take|put)|am i (?:getting|ordering)|are (?:there )?in (?:my|the|our) (?:cart|order|basket))\b")
 _ABOUT_ME = re.compile(
     r"\bwhat(?:'s| is| are)? (?:do you (?:know|remember) about me|my (?:diet|allerg\w*|budget|limit|preferences?|address|restrictions?))|"
     r"\b(?:do you (?:know|remember)|you remember) (?:my|that i|what i|i'm|about)\b|\bwhat do you (?:know|remember)\b|\bam i\b|"
@@ -1016,9 +1014,11 @@ _MAKE = re.compile(r"\bmake (?:it|that|this|them|those)\s+(?:just |only |a |an |
 _MAKE_THE = re.compile(r"\bmake (?:the|my|that|this|our)\b")
 _QTY_SET = re.compile(
     rf"\bmake (?:it|that|this|them|those|the .+? one|the .+?|[a-z]+(?: [a-z]+)?)\s+(?:just |only |up to |to |for )*({_NUM})\b"
-    rf"(?!\s*(?:min|rs|rupee|₹|less|mild|spic|cheap|{_SIZE}))|"
+    rf"(?!\s*(?:min|rs|rupee|₹|less|mild|spic|cheap|more\b|extra\b|{_SIZE}))|"
     rf"\b(?:quantity|qty|count|number)\b.*?(?:\b(?:to|is|as|be)\b|=|:)\s*({_NUM})\b|^\W*({_NUM}) (?:in (?:total|all)|altogether)[\s.!]*$|"
     rf"\b(?:change|set|update|increase|raise|bump|reduce|decrease|lower|cut|bring|take)\b.*?\b(?:to|at)\s+({_NUM})\b(?!\s*(?:min|rs|rupee|₹|\d))")
+_MAKE_SOME_BETTER = re.compile(  # "make it two, less spicy"
+    rf"\bmake (?:it|that|this|them|those) (?:just |only |to )*({_NUM}),? (?:and |but )?(?:(?:a (?:bit|little)|much) )?(?:(?:less|more) (?:spic|hot|expens)|mild|spic|cheaper|faster|quicker)")
 _MORE = re.compile(rf"\b(?:increase|raise|bump|up(?! to\b))\b[^.!?]*?\bby (?P<by>{_NUM})\b(?!\s*(?:min|hour|hrs?\b|o'?clock|[ap]\.?m\b|[:.]\d))|\b({_NUM}|another|an extra|a)\s+(?:more|extra|additional)\b|\banother(?: one)?\b(?! (?:option|dish|suggestion|choice|idea|restaurant|place))|\bplus one\b|\bsame again\b")
 _FEWER = re.compile(
     rf"\b(a|{_NUM})\s+(?:less|fewer)\b(?! (?:spic|expensive))|\b(a|{_NUM}) (?:[a-z]+ ){{1,3}}(?:less|fewer)(?= *(?:$|[.,!]|please\b))|"
@@ -1067,6 +1067,29 @@ def _rule_for_a_condition(text: str) -> str:
         return text  # "add it if it has cheese": this is a wish, not a rule
     rule = f"no {condition['what']}" if has else condition["what"]
     return f"{others if fits else _TAKES_AWAY.sub('', others).strip()}, {rule}".strip(" ,")
+
+
+# "Make it two if it stays under 700" sets a limit. "Remove it if it is over 700" does not: there the condition stays.
+_IF_UNDER = re.compile(
+    r",?\s*\b(?:but )?(?:only )?(?:if|as long as|provided(?: that)?|unless) (?:it|this|that|they|everything|(?:the|my) (?:new |whole |cart )?(?:total|price|bill|order|cart|thing))"
+    r"(?:'s| is| are| stays?| remains?| costs?| comes?(?: out)?(?: to| at)?| goes| gets| would be| will be| doesn't| does not| won't| will not)*"
+    r"(?P<over> (?:over|above|beyond|cross|exceeds?|more than|go (?:over|above|beyond)|higher than))? (?=(?:(?:under|below|less than|within|not more than|at most|up to|max(?:imum)?) )?(?:rs\.? ?|₹ ?|inr )?\d{2,6}\b(?! ?min))",
+    re.IGNORECASE)
+
+
+_TAKES_OUT = re.compile(r"\b(?:remove|delete|drop|skip|take (?:out|off|away)|get rid of|leave out|cancel|don't (?:add|order|get|include))\b", re.IGNORECASE)
+_THE_WHOLE = re.compile(r"\b(?:total|bill|order|cart|everything|thing|stays?|remains?)\b", re.IGNORECASE)
+
+
+def _limit_for_a_condition(text: str) -> str:
+    found = None if "?" in text or _TAKES_OUT.search(_IF_UNDER.sub(" ", text)) else _IF_UNDER.search(text)
+    if not found:
+        return text
+    refuses = bool(re.search(r"\b(?:unless|doesn't|does not|won't|will not)\b", found.group(), re.IGNORECASE))
+    if refuses != bool(found["over"]):
+        return text  # "if it is over 700", "unless it is under 700"
+    limit = f"{'total ' if _THE_WHOLE.search(found.group()) else ''}{'under ' if found['over'] else ''}"
+    return f"{text[:found.start()]}, {limit}{text[found.end():]}".strip(" ,")
 
 
 _CHECKOUT = re.compile(
@@ -1208,8 +1231,12 @@ def _read_new_dish(text: str, vocab: list[str], data: dict[str, Any]) -> None:
     """What a swap asks for: a dish, "something less spicy", or a size."""
     for key in ("dish_query", "exact_dish", "size", "quantity", "other_items"):
         data.pop(key, None)
+    text = re.sub(rf"\b({_SIZE}) (?:ones?|portions?|plates?|sizes?|pieces?)\b", r"\1", text)  # "make it two large ones"
     dishes = _find_dishes(text, vocab, allow_unknown=True)
     size = re.search(rf"\b{_SIZE}\b", text)
+    many = re.match(rf"\W*({_NUM})\b", text) if size and not dishes else None
+    if many:
+        data["quantity"] = to_number(many[1])
     if dishes:
         data["dish_query"], data["exact_dish"] = dishes[0].name, dishes[0].exact
         if dishes[0].quantity:
@@ -1221,6 +1248,7 @@ def _read_new_dish(text: str, vocab: list[str], data: dict[str, Any]) -> None:
 def _command(body: str, food: str, rest: str, data: dict[str, Any], vocab: list[str]) -> str | None:
     """A clear command, or None. Adds the details the command needs to `data`."""
     dish = data.get("dish_query")
+    said = _apart_from_limits(body) if data.get("max_total") or data.get("max_eta_minutes") or data.get("special_requests") else body  # "not more than 500" asks for no more
     if data.get("keep"):
         return "remove_item"
     if _START_OVER.search(body) and not dish:
@@ -1237,11 +1265,21 @@ def _command(body: str, food: str, rest: str, data: dict[str, Any], vocab: list[
     if _CART_VIEW.search(body):
         return "view_cart"
 
+    sets = _QTY_SET.search(body)
+    amount = to_number(next(g for g in sets.groups() if g)) if sets else None
+    if amount == data.get("max_total"):
+        amount = None  # "set it to 500" is the limit
+
     # Limits: "make the limit 500", "no limit". These come before "change X to Y".
-    if (data.get("max_total") and (_LIMIT_WORDS.search(body) or _LIMIT_RAISE.search(body)) and not dish
+    if (data.get("max_total") and not amount and (_LIMIT_WORDS.search(body) or _LIMIT_RAISE.search(body)) and not dish
             and not data.get("cuisine") and not data.get("meal_type") and not _BUY.search(body) and not _SEEKS.search(body)):
         data["limit_scope"] = data.get("limit_scope") or "order"
-        return "set_preferences"
+        if _limit_wish(body):  # "forget the 300 limit, make it 500"
+            return "set_preferences"
+        limits = {name: data.pop(name, None) for name in ("max_total", "limit_scope", "limit_wish")}
+        other = _command(_apart_from_limits(body), _apart_from_limits(food), _apart_from_limits(rest), data, vocab)  # "one more, limit 700"
+        data |= limits
+        return other or "set_preferences"
     named = dish or data.get("cuisine") or data.get("meal_type")
     if data.get("limit_wish") and not (dish if data["limit_wish"] == "remove" else named or data["limit_wish"] == "keep" and _BUY.search(body)):
         return "set_preferences"
@@ -1274,16 +1312,16 @@ def _command(body: str, food: str, rest: str, data: dict[str, Any], vocab: list[
         data["target_reference"] = _target(m.group(1), vocab)
         _read_new_dish(m.group(2), vocab, data)
         return "swap_item"
-    m = _QTY_SET.search(body)
-    if m and "max_total" not in data:
-        number = to_number(next(g for g in m.groups() if g))
-        if number and data.get("other_items"):
-            data["exactly"] = True
-            return "order_food"
-        if number:
-            data["quantity"] = number
-            data["target_reference"] = dish or _described(m.group()) or "it"
-            return "change_quantity"
+    better = _MAKE_SOME_BETTER.search(body)
+    if better:
+        data["quantity"], amount = to_number(better.group(1)), None
+    if sets and amount and data.get("other_items"):
+        data["exactly"] = True
+        return "order_food"
+    if sets and amount:
+        data["quantity"] = amount
+        data["target_reference"] = dish or _described(sets.group()) or "it"
+        return "change_quantity"
     m = _FEWER.search(body)
     if m:
         said = next(g for g in m.groups() if g)
@@ -1342,12 +1380,12 @@ def _command(body: str, food: str, rest: str, data: dict[str, Any], vocab: list[
         data["target_reference"] = data["avoid_dishes"][0]
         data["avoid_dishes"] = data["avoid_dishes"][1:]
         return "swap_item"
-    if dish and _CORRECTS.search(body) and not _ADDS.search(body):
+    if dish and _CORRECTS.search(body) and not _ADDS.search(said):
         data["target_reference"] = "it"
         return "swap_item"
 
     # "one more", "another masala dosa"
-    m = _MORE.search(body) if not re.search(r"\b(?:find|show|suggest|recommend|see|try)(?: me)? another\b", body) else None
+    m = _MORE.search(said) if not re.search(r"\b(?:find|show|suggest|recommend|see|try)(?: me)? another\b", body) else None
     if m and not data.get("cuisine") and not data.get("meal_type") and data.get("compare") is None:
         data["quantity_change"] = to_number(m["by"] or m.group(2)) or 1
         data["target_reference"] = dish or _nth(body) or "it"
@@ -1369,22 +1407,22 @@ def _command(body: str, food: str, rest: str, data: dict[str, Any], vocab: list[
         elif everything:
             data["every"], data["target_reference"] = True, "both dishes" if everything["both"] else "one"
         data.pop("quantity", None)
-        return "add_item" if _ALSO.search(body) else "order_food"
+        return "add_item" if _ALSO.search(said) else "order_food"
     m = _PICK.search(body)
     if m and not dish and not _NOT_HOT.search(body):
         data["pick"], data["target_reference"] = _EXTREMES[next(i for i, g in enumerate(m.groups()) if g) % 5], "one"
         for key in ("compare", "spice"):
             data.pop(key, None)
-        return "add_item" if _ALSO.search(body) else "order_food"
+        return "add_item" if _ALSO.search(said) else "order_food"
     if data.get("pick") and data.get("target_reference") and _BUY.search(body):  # "I'll take the cheapest"
-        return "add_item" if _ALSO.search(body) else "order_food"
+        return "add_item" if _ALSO.search(said) else "order_food"
     m = _SOME_OF_IT.search(body)
     if m and not dish:
         data["target_reference"], data["quantity"] = "it", to_number(m.group(1))
-        return "add_item" if _ONE_MORE.search(body) else "order_food"
+        return "add_item" if _ONE_MORE.search(said) else "order_food"
     changes_nth = _nth(body) if _MAKE_THE.search(body) and (data.get("compare") or data.get("spice")) else None
     if not dish and not data.get("cuisine") and not data.get("meal_type") and not changes_nth:
-        numbered, ordinal, bare = _NUMBERED.search(body), _ORDINAL.search(body), _BARE_NUMBER.search(body)
+        numbered, ordinal, bare = _NUMBERED.search(body), _ORDINAL.search(body), _BARE_NUMBER.search(said)
         portions = re.search(rf"\b({_NUM})\s*(?:x|of|plates? of|portions? of)\s+(?:the\s+)?(?:{'|'.join(ORDINALS)}|option|number)\b", body)
         times = _TIMES.search(body)
         if portions or times:
@@ -1398,12 +1436,12 @@ def _command(body: str, food: str, rest: str, data: dict[str, Any], vocab: list[
         if data.get("option_index") and (data.get("compare") in ("cheaper", "faster") or _RELATIVE_SPICE.search(rest)):
             return "refine"  # "the first one, but less spicy"
         if data.get("option_index"):
-            return "add_item" if _ALSO.search(body) else "order_food"
+            return "add_item" if _ALSO.search(said) else "order_food"
 
     m = _TAKE_IT.search(food)
     if m and not dish:
         data["target_reference"], data["quantity"] = "it", to_number(m.group(1))
-        return "add_item" if _ONE_MORE.search(body) else "order_food"
+        return "add_item" if _ONE_MORE.search(said) else "order_food"
 
     # "less spicy", "something cheaper": compared with whatever is being discussed
     bare_wish = not (dish or data.get("cuisine") or data.get("meal_type") or data.get("restaurant_name"))
@@ -1416,7 +1454,7 @@ def _command(body: str, food: str, rest: str, data: dict[str, Any], vocab: list[
     # "make the dosa less spicy", "a cheaper dosa": compared with the dosa. "Add a cheaper dosa" is one more.
     better = (data.get("compare") in ("cheaper", "faster") or data.get("other_restaurant") or _RELATIVE_SPICE.search(rest)
               or (data.get("spice") and _MAKE_THE.search(body)))
-    if dish and better and not data.get("other_items") and not _ADDS.search(body):
+    if dish and better and not data.get("other_items") and not _ADDS.search(said):
         data["target_reference"] = dish
         if re.search(rf"\b(?:the|my|that|this|our) {re.escape(dish.split()[0])}", body):  # one that is there already
             for key in ("dish_query", "exact_dish", "size"):
@@ -1517,10 +1555,15 @@ def extract_with_rules(text: str, dish_vocab: list[str], restaurant_names: Itera
         if TOPICS[name].alone:
             return _only_about(name, _read_request(text, dish_vocab, restaurant_names))
         text = f"{text[:start]} {text[end:]}"  # "a dosa, and leave it at the door": the dosa is the request
+    elif asked := _change_asked_about(text, dish_vocab, restaurant_names):
+        return asked
     read = _read_request(text, dish_vocab, restaurant_names)
     if early:
         return read.model_copy(update={"side_topic": early[0]}) if _asks_for_more(read, dish_vocab, restaurant_names) else _only_about(early[0], read)
-    said = _with_it(normalise(text), dish_vocab)
+    said = normalise(text)
+    for wish in read.special_requests:  # "less salt" is answered as a wish, not as a question about nutrients
+        said = said.replace(wish, " ")
+    said = _with_it(said, dish_vocab)
     food = bool(_known_dish(read, dish_vocab) or read.cuisine or read.meal_type)
     found = topics.find(said, first=False, food=food)
     name = found[0] if found else ""
@@ -1541,6 +1584,33 @@ def extract_with_rules(text: str, dish_vocab: list[str], restaurant_names: Itera
         return _only_about(name, read)
     beside = TOPICS[name].with_food and (TOPICS[name].answer or name in _BESIDE_A_WISH)
     return read.model_copy(update={"side_topic": name}) if beside else read
+
+
+# "What if I add another dosa?", "should I remove the vada?", "how much would it be if we make it three?"
+_WHAT_IF = re.compile(
+    r"\W*(?:(?:and|so|but|ok|okay|hmm+|well|then|genie)[\s,]+)*(?:what (?:if|happens if|would happen if|about if)|how about if|"
+    r"(?:what(?:'s| is| will| would)|how much (?:is|will|would)) (?:it|that|this|(?:the |my )?(?:total|price|bill|order))(?: be| cost| come to| become)* if|"
+    r"should|shall|do you think|would you say|is it (?:better|ok|okay|fine) if) (?:i|we)(?: should| would| could| also| just| now)* (?P<what>[^?.!]+)\W*$")
+_AS_A_COMMAND = {"added": "add", "removed": "remove", "took": "take", "swapped": "swap", "replaced": "replace", "changed": "change", "made": "make",
+                 "dropped": "drop", "deleted": "delete", "doubled": "double", "ordered": "order", "got": "get"}
+
+
+def _change_asked_about(text: str, dish_vocab: list[str], restaurant_names: Iterable[str]) -> Intent | None:
+    """The change is read like a command, but it stays a question: Genie says what the new total would be, and asks."""
+    asked = _WHAT_IF.match(normalise(text))
+    first, _, rest = asked["what"].partition(" ") if asked else ("", "", "")
+    command = f"{_AS_A_COMMAND.get(first, first)} {rest}"
+    if not asked or len(split_commands(command)) != 1:
+        return None
+    wish = extract_with_rules(command, dish_vocab, restaurant_names)
+    if wish.intent == "order_food" and wish.target_reference == "it" and wish.quantity:  # "what if I order two?"
+        wish = Intent(intent="change_quantity", target_reference="it", quantity=wish.quantity, certain=True)
+    unclear = wish.unread or wish.one_of or wish.other_items or wish.every or wish.keep or wish.special_requests or wish.restaurant_name
+    if wish.intent not in ("remove_item", "change_quantity", "swap_item", "add_item") or not wish.certain or unclear:
+        return None
+    about = wish.dish_query if wish.intent == "add_item" or not wish.target_reference else wish.target_reference
+    return Intent(intent="ask_info", topic="what_if", is_question=True, certain=True, what_if=wish,
+                  dish_query=about if about and _on_a_menu(about, dish_vocab) else None)
 
 
 _BESIDE_A_WISH = ("traces", "change_placed", "which_allergy", "no_allergy")  # the other topics without a fixed answer are questions about a dish
@@ -1579,8 +1649,12 @@ def _only_about(name: str, read: Intent) -> Intent:
     return Intent(intent="ask_info", topic=name, certain=True, allergens=read.my_allergens, diet=read.my_diet, **kept)
 
 
+# "Add one", "get me two please": of the dish that is being talked about.
+_ADD_THAT_MANY = re.compile(rf"^(\W*(?:(?:ok|okay|yes|please|and|then|also|so|just)\W+)*(?:add|get|give|bring|send|order)(?: me| us)? {_NUM})((?:\W+(?:please|then|too|now|thanks|as well))*\W*)$", re.IGNORECASE)
+
+
 def _read_request(text: str, dish_vocab: list[str], restaurant_names: Iterable[str] = ()) -> Intent:
-    raw = _rule_for_a_condition(text.strip())
+    raw = _limit_for_a_condition(_rule_for_a_condition(_ADD_THAT_MANY.sub(r"\1 of them\2", text.strip())))
     low = normalise(raw)
     polite = None if _CAN_I_CANCEL.search(low) else _POLITE.match(low) or _REMINDS.match(low)
     body = low[polite.end():] if polite else low  # "can you add a dosa?" is a request, not a question
@@ -1611,8 +1685,13 @@ def _read_request(text: str, dish_vocab: list[str], restaurant_names: Iterable[s
     if other:
         food = _blank(food, *other.span())
     data["restaurant_name"], data["same_restaurant"], data["other_restaurant"] = name, same, bool(other)
-    data["special_requests"] = _SPECIAL_REQUEST.findall(food)
-    food = _SPECIAL_REQUEST.sub(lambda m: " " * len(m.group()), food)
+    ends = [dish.end for dish in _find_dishes(food, dish_vocab, allow_unknown=False)]
+    whole = food
+    data["special_requests"], food = special.read(food, question=question, dish_ends=ends)
+    if len(whole) == len(body):  # "two idlis with double sambar" doubles nothing
+        body = "".join(" " if was != left else char for char, was, left in zip(body, whole, food, strict=True))
+    if data["special_requests"] and special.nothing_else(food):  # "extra cheese please", "can they cut it in half?"
+        return _build(data | {"intent": "ask_info", "topic": "notes", "certain": True})
     reminded = _DONT_RELAX.search(food)
     if reminded:  # "don't forget I'm allergic to nuts" states the allergy once more
         food = _blank(food, *reminded.span())
@@ -1725,7 +1804,7 @@ def _read_request(text: str, dish_vocab: list[str], restaurant_names: Iterable[s
         if _BROWSE.search(body):
             return _build(data | {"intent": "browse", "certain": not unknown})
 
-    kind = None if dishes or data.get("dish_query") else _KIND_OF.search(_without_limits(food))
+    kind = None if dishes or data.get("dish_query") else _KIND_OF_FOOD.search(_without_limits(food))
     if kind and all(word in data["unread"] for word in kind["name"].split()):  # "a light soup", "a street food burger"
         _use_dishes(data, _find_dishes(kind["name"], dish_vocab, allow_unknown=True), kind["name"])
         data["unread"] = _not_the_dish(data["unread"], data)
@@ -1766,7 +1845,7 @@ _PEOPLE = re.compile(  # "for two", "for my family of 4", "for 40 people"
     rf"\b(?:family|group|party|team|table) of ({_NUM})\b|\b(?:we are|we're|there are|there will be) ({_NUM})(?: of us| people| persons| guests| friends)\b|"
     r"\bfor (?:the |about |around )?(\d{2,3}) (?:people|persons|ppl|guests|friends)\b")
 # "a light soup please", "some spicy south indian stew": after words for a mood or a cuisine comes the name of a dish.
-_KIND_OF = re.compile(rf"(?:^|\b(?:a|an|one|some|{_NUM})\s+)(?:(?:{'|'.join(pattern for pattern, _ in _CUISINE_WORDS)}|{'|'.join(QUALITIES)}|spicy|hot|cold|mild|sweet)\s+)+"
+_KIND_OF_FOOD = re.compile(rf"(?:^|\b(?:a|an|one|some|{_NUM})\s+)(?:(?:{'|'.join(pattern for pattern, _ in _CUISINE_WORDS)}|{'|'.join(QUALITIES)}|spicy|hot|cold|mild|sweet)\s+)+"
                       r"(?P<name>[a-z]+(?: (?!please\b|pls\b)[a-z]+)?)(?:\s+(?:please|pls))?[\s.!]*$")
 # "pizza", "a veg burger please": no verb and no pronoun, so it can only be the name of something.
 _A_NAME = rf"(?:(?:a|an|one|some|the|(?:a\s+)?{_NUM})\s+)?(?:(?:plates? )?of\s+)?[a-z]+(?: (?!and\b|with\b)[a-z]+)?"
@@ -1901,6 +1980,14 @@ def _without_limits(rest: str) -> str:
     for understood in (_KEEP_LIMIT, _NO_LIMIT, _KEEP_TOTAL, _LIMIT_BEFORE, _LIMIT_AFTER, _LIMIT_FOR, _LIMIT_HAVE, _ETA, _ORDER_SCOPE, _ITEM_SCOPE):
         rest = understood.sub(" ", rest)
     return re.sub(r"\b(?:(?:arriv|deliver|reach)(?:e|es|ed|ing|s)?|rupees?|rs|inr|bucks)\b", " ", rest)
+
+
+_LOOSE_END = re.compile(r"(?:[\s,;.]+|\b(?:and|but|if|so|with|in|at|for|to|keep|stay|please|then|as long as)\b)+$")
+
+
+def _apart_from_limits(text: str) -> str:
+    """"Actually two, but not more than 500 in total" -> "actually two"."""
+    return _LOOSE_END.sub("", _without_limits(_LIMIT_RAISE.sub(" ", text)))
 
 
 def _without_wishes(rest: str) -> str:

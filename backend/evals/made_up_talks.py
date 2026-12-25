@@ -5,9 +5,12 @@
 
 Each conversation picks an open restaurant and some of its dishes, and then adds, changes, removes, swaps, asks, declines and
 orders at random. What every message must do to the cart is known before Genie sees it. No model is used.
+A third of the changes also name a spending limit ("make it two, under 500"). It fits or it does not, and the script knows which.
+The limit then counts for the next messages too, until the person lifts it. Others add a time or a wish such as "extra crispy".
 
 After every message:
 - the cart holds exactly the expected dishes and numbers;
+- after a limit, the total is never above it;
 - the total that Genie says is the real total;
 - an order exists only after a clear yes to "Shall I place it?", with exactly the expected dishes.
 """
@@ -46,7 +49,15 @@ SAID = {
             "what if I add another {dish}?", "how many {dish}s do I have?", "what's the rating?", "do you have desserts?", "can I pay by card?", "thanks", "hmm", "I like the {dish}", "wait a second", "what do you recommend with it?"],
     "no": ["no", "not yet", "no thanks", "not now"],
     "yes": ["yes", "yes please", "go ahead", "place the order"],
+    "do_it": ["yes", "ok do it", "yes please", "sure", "go ahead"],  # the answers to "Without the vada, your total would be ₹272. Shall I remove it?"
+    "leave_it": ["no", "no thanks", "not now"],
+    "lift": ["no limit", "forget the limit", "remove the limit please", "no limit anymore"],
 }
+# Said after a change. A limit next to a change of what is there can only be about the whole order.
+LIMITS = [" under {limit}", ", under {limit}", " but stay under {limit}", " and keep it under {limit}", ", max {limit} rupees", " if it stays under {limit}",
+          " as long as the total is under {limit}", ", limit {limit}", " but not more than {limit} in total"]
+LIMITS_OF_ALL = [" but keep the total under {limit}", ", total under {limit}", " and stay under {limit} in total", " if the total stays under {limit}"]
+OTHER_WISHES = [", extra crispy", " with extra chutney", ", less oil please", " and pack it separately", " in 180 minutes", " within 3 hours", " and make sure it's hot"]
 
 
 class Talk:
@@ -61,23 +72,52 @@ class Talk:
             self.dishes = [n for n in names if not any(set(n.split()) & set(o.split()) for o in names if o != n)]
             if len(self.dishes) >= 4:
                 break
-        self.place, self.cart, self.last = place, Counter(), ""
+        self.place, self.cart, self.last, self.menu = place, Counter(), "", list(catalogue.dishes.values())
+        self.limit: int | None = None  # it counts until the person lifts it or orders
+        self.wanted: Counter | None = None  # what the limit has just stopped: "no limit" does it after all
+        self.asked: Counter | None = None  # the cart after a yes to "what if I add another dosa?", if Genie asks "Shall I?"
+        self.just_asked = False
+        self.elsewhere: set[str] = set()  # dishes of other restaurants on the last list: their name is a choice from that list
 
     def start(self) -> str:
         self.last = self.rng.choice(self.dishes)
         self.cart[self.last] = 1
         return f"a {self.last} from {self.place['name']}"
 
-    def next(self, pending: str | None) -> tuple[str, str]:
+    def next(self, turn: dict[str, Any], real: dict[str, Any]) -> tuple[str, str]:
         """A kind of message and its text. Changes the expected cart, except for a yes, which the caller checks."""
-        rng, free = self.rng, [d for d in self.dishes if d not in self.cart]
-        kinds = ["ask"] * 3 + (["add", "add", "add_some"] if len(free) > 1 and len(self.cart) < 4 else [])
+        rng, pending = self.rng, turn["pending"]
+        self.elsewhere = {base(o["name"]) for card in turn["cards"] if card["type"] == "options" for o in card["options"] if o["restaurant_id"] != self.place["id"]} or self.elsewhere
+        free = [d for d in self.dishes if d not in self.cart and not (pending == "choose_option" and d in self.elsewhere)]
+        if pending != "clarify" or self.just_asked and "Shall I " not in turn["reply"]:
+            self.asked = None
+        self.just_asked = False
+        if pending == "choose_option":
+            self.wanted = None  # "do you have desserts?" gave a list, and "no limit" is now about that list
+        if self.limit and rng.random() < 0.4:
+            if self.asked is not None:
+                self.wanted = None  # Genie asks "Shall I remove it?" now, so only the limit goes
+            self.last = next((dish for dish, count in (self.wanted or {}).items() if count != self.cart[dish]), self.last)
+            self.cart, self.wanted, self.limit = self.wanted or self.cart, None, None
+            return "lift", rng.choice(SAID["lift"])
+        before = Counter(self.cart)
+        if self.asked is not None and rng.random() < 0.7:
+            kind = rng.choice(["do_it", "leave_it"])
+            if kind == "do_it":
+                self.cart, self.wanted = +self.asked, None
+            self.asked = None
+            return kind, rng.choice(SAID[kind])
+        kinds = ["ask"] * 3 + (["add", "add", "add_some"] if len(free) > 1 and len(self.cart) < 4 and not self.limit else [])
         if self.cart:
-            kinds += ["more", "set", "set", "remove"] + (["swap"] if free else []) + ["clear"] * (rng.random() < 0.15)
+            kinds += ["more", "set", "set", "remove"] + (["swap"] if free and not self.limit else []) + ["clear"] * (rng.random() < 0.15 and not self.limit)
             kinds += ["set_it", "more_it", "remove_it"] if self.last in self.cart and pending == "purchase_confirmation" else []
         kinds += ["yes", "no"] if pending == "purchase_confirmation" else []
         kind = rng.choice(kinds)
         dish = self.last if kind.endswith("_it") else rng.choice(free if kind.startswith("add") else sorted(self.cart) or self.dishes)
+        if kind != "ask":
+            self.asked = None  # after a side question, Genie's "Shall I remove it?" is still open
+        if kind not in ("ask", "no"):
+            self.wanted = None  # a question in between does not answer "keep it, or a new limit?"
         n, other = rng.choice([k for k in NUMBERS if k != self.cart[dish]]), rng.choice(free) if free else ""
         said = [s for s in SAID[kind] if pending != "choose_option" or "I like" not in s]  # about a dish on the list, "I like it" is a choice
         text = rng.choice(said).format(dish=dish, other=other, n=NUMBERS[n], number=n, old=self.cart[dish])
@@ -96,6 +136,24 @@ class Talk:
             self.cart.clear()
         if kind not in ("ask", "no", "yes"):
             self.last = dish
+        elif dish in text:  # after "how much is the dosa?", "it" is the dosa
+            self.last = dish if dish in self.cart else ""
+            if self.cart[dish] and re.search(r"^(?:should i|what if i) ", text.lower()):
+                self.just_asked = True
+                self.asked = self.cart + Counter([dish]) if "another" in text else Counter({name: count for name, count in self.cart.items() if name != dish})
+        tail = "" if kind not in ("add", "add_some", "more", "set", "more_it", "set_it") or "?" in text or "instead" in text else rng.choice(["", "limit", "other"])
+        more = sum(self.cart.values()) > sum(before.values())
+        if real["items"] and (tail == "limit" or self.limit and more):  # with an empty cart any restaurant will do, so nobody knows the price before
+            here = [d["price"] for d in self.menu if d["restaurant_id"] == real["restaurant_id"] and base(d["name"]) == dish]
+            there = [item["unit_price"] for item in real["items"] if base(item["name"]) == dish]
+            total = real["total"] + (self.cart[dish] - before[dish]) * min(there or here)
+            if tail == "limit":
+                self.limit = max(100, total + rng.choice([-150, -40, -1, 1, 40, 150]))
+                text = text.removesuffix(" please") + rng.choice(LIMITS_OF_ALL if kind.startswith("add") else LIMITS).format(limit=self.limit)
+            if more and total > (self.limit or 0):
+                self.cart, self.wanted = before, self.cart
+        if tail == "other":
+            text = text.removesuffix(" please") + rng.choice(OTHER_WISHES)
         return kind, text
 
 
@@ -106,10 +164,10 @@ def base(name: str) -> str:
 async def play(client: EvalClient, catalogue: Catalogue, rng: random.Random, messages: int) -> dict[str, Any]:
     talk = Talk(rng, catalogue)
     token = await client.token({"diet": "nonveg", "allergens": [], "city": talk.place["city"], "budget": 100000})
-    conversation, pending, orders, lines, wrong = None, None, 0, [], []
+    conversation, pending, orders, lines, wrong, cart, turn = None, None, 0, [], [], {"items": [], "total": 0}, {}
     for number in range(messages):
         before = +talk.cart
-        kind, text = ("start", talk.start()) if number == 0 else talk.next(pending)
+        kind, text = ("start", talk.start()) if number == 0 else talk.next(turn, cart)
         turn = await client.chat(token, text, conversation)
         conversation, asked, pending = turn["conversation_id"], pending, turn["pending"]
         reply = re.sub(r"\n+", " / ", turn["reply"])
@@ -130,11 +188,14 @@ async def play(client: EvalClient, catalogue: Catalogue, rng: random.Random, mes
             if ordered != before or asked != "purchase_confirmation":
                 wrong.append(f"ordered {dict(ordered)}, expected {dict(before)}")
             talk.cart.clear()
+            talk.limit = None
             orders += 1
         elif len(placed) != orders:
             wrong.append("an order was placed without a yes")
         if now != +talk.cart:
             wrong.append(f"{kind}: the cart has {dict(now)}, expected {dict(+talk.cart)}")
+        if talk.limit and pending == "purchase_confirmation" and cart["total"] > talk.limit:
+            wrong.append(f"Genie offers to order for ₹{cart['total']}, but the limit is ₹{talk.limit}")
         said = re.search(r"Here's your order: .*?total ₹([\d,]+)", reply)
         if said and int(said[1].replace(",", "")) != cart["total"]:
             wrong.append(f"Genie says ₹{said[1]}, the cart costs ₹{cart['total']}")

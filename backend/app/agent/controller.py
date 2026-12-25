@@ -30,7 +30,16 @@ from app.agent.llm import LlmClient
 from app.agent.mcp_client import TwiggyMCPClient
 from app.agent.parser import extract_with_rules, split_clauses, split_commands
 from app.agent.replies import friendly_error, items_text, join_words, money
-from app.agent.state import ChatMemory, ConversationState, OrderMemory, Pending, add_message, load_or_create, read_state
+from app.agent.state import (
+    BEFORE_AN_ORDER,
+    ChatMemory,
+    ConversationState,
+    OrderMemory,
+    Pending,
+    add_message,
+    load_or_create,
+    read_state,
+)
 from app.agent.talk import TalkSteps
 from app.agent.turn import PROPOSALS, WHAT_NEXT, Emit
 from app.agent.vocabulary import base_name, names_match, size_of
@@ -52,6 +61,8 @@ _LIKES = re.compile(  # a taste, not an order: "I like dosas", "I'm vegetarian a
     r"(?:i|we) (?:really |quite |do |just |usually |normally |generally |mostly |always |only )*(?:(?:don't|do not) (?:really |usually )?)?(?:like|love|enjoy|adore|prefer|eat|hate) (?!to\b)|"
     r"(?:i'm|i am|we're|we are) (?:not )?(?:really )?(?:a |an )?(?:big |huge |great )?(?:fans? of|into) )", re.IGNORECASE)
 _MAKE_IT = re.compile(r"(?:please |just |also )*make (?:it|that|them|those)\b", re.IGNORECASE)
+_ORDER_IT = re.compile(r"\W*(?:(?:ok|okay|then|so|just|please|i'll|let's|lets|now|great|good)[\s,]+)*(?:order|buy|book) (?:it|that|this)(?:[\s,]+(?:please|then|now|too))*\W*$", re.IGNORECASE)
+_THAT_ONE = re.compile(r"\b(?:it|that|this|one)\b", re.IGNORECASE)
 _HYPOTHETICAL = re.compile(r"(?:what )?(?:if|suppose|assuming|when|unless)\b", re.IGNORECASE)
 
 
@@ -166,11 +177,19 @@ def as_one_wish(commands: list[str], intents: list[Intent]) -> list[Intent]:
     return wishes
 
 
+# "Is ₹500 your limit for that dish alone?" - "for the whole order", "just the vada".
+_LIMIT_IS_FOR = r"\W*(?:(?:no|yes|yeah|it's|its|it is|that's|that is|for|in|the|my|limit|is|i mean|i meant|only|just|a|₹?\d+)[\s,]+)*"
+_FOR_ALL = re.compile(_LIMIT_IS_FOR + r"(?:whole|total|entire|full|everything|overall|altogether|all|order|cart)(?: (?:order|cart|thing|bill|total|together|of it))?\W*$")
+_FOR_ONE = re.compile(_LIMIT_IS_FOR + r"(?:(?:that|this|each|per) )?(?:dish|item|one)s?(?: (?:alone|only|itself))?\W*$")
+
+
 class Conversationalist(TalkSteps):
     """Decides what one message is: an answer, a missing detail, or something new."""
 
     async def handle(self, text: str, action: str | None, pending_id: str | None = None) -> None:
-        waiting = self.state.pending
+        waiting, focus = self.state.pending, self.state.focus or {}
+        asked = focus.pop("asked", None)  # it counts for the next message only
+        self.asked_dish = dict(focus, asked=asked) if asked else None
         if action and pending_id and (waiting is None or waiting.id != pending_id):
             self.say("That button belongs to an earlier question, so I haven't done anything.")
             if not self.repeat_question():
@@ -178,8 +197,15 @@ class Conversationalist(TalkSteps):
             return
         kind, amount = (waiting.asks, waiting.data.get("amount")) if waiting else (None, None)
         answer = {"confirm": "yes", "decline": "no"}.get(action or "") or classify_answer(text, kind, amount)
+        if answer == "yes" and not action and self.asked_dish and waiting and waiting.kind in BEFORE_AN_ORDER and _ORDER_IT.match(text):
+            self.ask_what_it_is(waiting, self.asked_dish)
+            return
         if answer != "other":
-            if waiting is not None:
+            listed = [o["dish_id"] for o in waiting.data["options"]] if waiting and waiting.kind == "choose_option" else []
+            if waiting and answer == "yes" and self.asked_dish and len(listed) > 1 and self.asked_dish["dish_id"] in listed and _THAT_ONE.search(text):
+                self._answered(waiting, "chose")  # "how much is the second one?" - "I'll take it"
+                await self.choose(listed.index(self.asked_dish["dish_id"]) + 1, None, waiting.data)
+            elif waiting is not None:
                 await self.resolve(waiting, answer == "yes")
             elif answer == "no" and "cancel" in text.lower() and self.state.last_order_id:
                 await self.cancel_placed(text)
@@ -195,6 +221,11 @@ class Conversationalist(TalkSteps):
             return
         self.state.queue = []  # a new instruction replaces steps that were waiting for an answer
         await self.run_message(text)
+
+    def ask_what_it_is(self, waiting: Pending, dish: dict[str, Any]) -> None:
+        """"Shall I place it?" - "how much is an idli?" - "order it": the order, or the idli? Orders cost money, so this is asked."""
+        self.ask(f"Do you mean the {dish['name']} for {money(dish['price'])}? Shall I add it to your order first? (yes/no)",
+                 Pending(kind="choose_option", data={"options": [dish], "quantity": dish["asked"], "preview": True, "before": waiting.model_dump(mode="json")}))
 
     async def decline_with_reason(self, waiting: Pending, text: str) -> bool:
         """"I can't eat dairy, cancel it": a no, together with a rule to remember."""
@@ -304,6 +335,8 @@ class Conversationalist(TalkSteps):
         if told:  # "is it safe? I'm allergic to dairy" asks about dairy
             useful = [i.model_copy(update={"asked_allergens": told}) if i.topic == "ingredients" and not i.asked_allergens else i for i in useful]
         useful = [i for i in useful if i.held != "no"] or useful[:1]  # "don't remove the dosa, add an idli": adding the idli says enough
+        for fact in facts if useful else []:
+            self.mention_special_requests(fact)
         useful = useful or [facts[0].joined(facts[1:])]
         self.intent = useful[0]
         if any(i.limit_wish == "remove" for i in useful):  # "add a dosa, no limit": the limit goes first, then the dosa comes
@@ -340,6 +373,7 @@ class Conversationalist(TalkSteps):
         self.remember_tastes(intent)
         if intent.diet == "nonveg" and self.refuse_non_veg():
             return
+        self.mention_special_requests(intent)
         if intent.side_topic and await self.mention_topic(intent):
             return
         if intent.goes_with_cart and intent.intent in ("browse", "recommend") and (self.state.cart or {}).get("items"):
@@ -349,6 +383,8 @@ class Conversationalist(TalkSteps):
         if known:
             await getattr(self, workflow.step)(known)
         if workflow.keeps_question:
+            if "view_cart" in self.allowed:
+                await self.now_about(intent)
             if waiting is not None and self.state.pending is waiting and not self.no_rush:
                 self.repeat_question()
         elif self.state.pending is None and not (self.asked or self.settled or self.changed_since(steps_before)):
@@ -519,6 +555,12 @@ class Conversationalist(TalkSteps):
             self.state.queue = [*self.state.queue, *queue]
 
     def decline(self, waiting: Pending) -> None:
+        before = Pending(**waiting.data["before"]) if waiting.data.get("before") else None
+        if before and not self.outdated(before):  # "what if I add an idli?" came between, and the question before it still stands
+            self.say("Okay, I left everything as it is.")
+            self.state.pending = before
+            self.repeat_question()
+            return
         if waiting.asks == "limit" and self.state.order.limit:
             self.say(f"Okay, your limit for this order stays at {money(self.state.order.limit)}.")
             cart = self.state.cart or {}
@@ -527,6 +569,12 @@ class Conversationalist(TalkSteps):
                          'Say "checkout" when you\'re ready to review the order.')
             else:
                 self.ask(WHAT_NEXT)
+            return
+        if waiting.data.get("whole_order"):
+            self.state.order.limit = waiting.data["whole_order"]
+            cart = self.state.cart or {}
+            self.say(f"Okay, {money(self.state.order.limit)} is the limit for your whole order, so I haven't added that. "
+                     f"Your cart is unchanged: {items_text(cart.get('items', []))}, {money(cart.get('total'))}.")
             return
         if waiting.kind == "clarify" and not (self.state.cart or {}).get("items"):
             self.ask(f"Okay. {WHAT_NEXT}")
@@ -569,6 +617,13 @@ class Conversationalist(TalkSteps):
             return False
         commands, facts = self.read_parts(text)
         data, slot = waiting.data, waiting.data.get("slot")
+        if data.get("whole_order"):  # "is ₹500 your limit for that dish alone?"
+            said = text.lower().replace(data["on_yes"].get("dish_query") or "that dish", "dish")
+            another = any(int(number) != data["whole_order"] for number in re.findall(r"\d+", said))  # "no, 600 in total"
+            if not another and (_FOR_ALL.match(said) or _FOR_ONE.match(said)):
+                await self.resolve(waiting, not _FOR_ALL.match(said))
+                return True
+            slot = "limit"
         if slot == "allergy":
             return await self.fill_allergy(waiting, text)
         answers = [self.read_by_rules(part) for part in commands]
@@ -634,6 +689,10 @@ class Conversationalist(TalkSteps):
             if read.intent == "add_item" and home and not waiting.data.get("replace") and all(options[n - 1]["restaurant_id"] != home for n in matches):
                 return False  # "also a crab masala": the restaurant of this cart comes first, whatever the list shows
             index = matches[0] if len(matches) == 1 else None
+            limit = next((fact.max_total for fact in facts if fact.max_total), None)
+            price = options[index - 1]["price"] * (read.quantity or waiting.data.get("quantity") or 1) if index else 0
+            if limit and not waiting.data.get("replace") and price + (self.state.cart or {}).get("total", 0) > limit:
+                return False  # "add 3 idlis but keep the total under 1158": a cheaper kind of idli may fit
             if not read.dish_query and 1 < len(matches) < len(options):  # "the large one", and two of them are large
                 self._answered(waiting, "answered")
                 self.offer([options[n - 1] for n in matches], waiting.data.get("quantity") or read.quantity, waiting.data.get("preview", True),
@@ -644,6 +703,8 @@ class Conversationalist(TalkSteps):
         only_a_number = read.option_index and read.quantity == read.option_index and len(options) > 1
         self.note_rules([read], facts)
         self._answered(waiting, "chose")
+        self.remember_limits(read, await self.cart_in_progress())
+        self.mention_special_requests(read)
         await self.choose(index, pick, waiting.data, None if only_a_number else read.quantity)
         if read.dish_query and self.state.focus:
             self.state.focus.pop("picked", None)  # chosen by its name: "three please" is then a number of portions
@@ -672,8 +733,8 @@ class Conversationalist(TalkSteps):
             await self.add(data["option"], data["quantity"], preview=data.get("preview", True))
         elif data.get("args"):
             await self.edit({k: v for k, v in data["args"].items() if k != "max_total"}, data["done_text"], data.get("dish"))
-        elif data.get("intent"):  # nothing was below the old limit
-            self.intent = Intent(**data["intent"] | {"max_total": amount})
+        elif wish := data.get("intent") or data.get("on_yes"):  # nothing was below the old limit
+            self.intent = Intent(**wish | {"max_total": amount, "limit_scope": "order" if data.get("whole_order") else wish.get("limit_scope")})
             await self.run_steps([{"intent": self.intent.model_dump(exclude_none=True)}])
         else:
             cart = await self.cart_in_progress()

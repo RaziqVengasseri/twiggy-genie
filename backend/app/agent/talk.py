@@ -28,6 +28,8 @@ class TalkSteps(EnquirySteps):
             await super().tell_info(intent)
 
     async def tell_topic(self, name: str, intent: Intent) -> None:
+        if name == "notes" and intent.special_requests:
+            return  # "extra cheese please": that is said already
         if TOPICS[name].answer:
             self.say(TOPICS[name].answer)
         else:
@@ -42,7 +44,7 @@ class TalkSteps(EnquirySteps):
         question = TOPICS[name].before_ordering
         if not question or intent.intent not in ("order_food", "add_item"):
             return False
-        wish = intent.model_copy(update={"side_topic": None})
+        wish = intent.model_copy(update={"side_topic": None, "special_requests": []})
         self.ask(question, Pending(kind="clarify", data={"on_yes": wish.model_dump(exclude_none=True)}))
         return True
 

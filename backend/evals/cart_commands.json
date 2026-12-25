@@ -173,6 +173,65 @@
         "which one is spicier?", "is the {b} vegetarian?", "don't change anything", "leave it as it is", "no changes", "nothing else",
         "that's all"
       ]
+    },
+    {
+      "id": "K13",
+      "title": "One more, with a limit that allows it or a wish that no menu offers",
+      "cart": {
+        "masala dosa": 3,
+        "medu vada": 1
+      },
+      "say": [
+        "one more {a} under 2000",
+        "one more {a}, limit 2000",
+        "make it three {a}s if the total stays under 2000",
+        "add one more {a} but keep the total under 2000",
+        "change the {a} to three as long as the total is under 2000",
+        "make the {a} three and stay under 2000 in total",
+        "increase the {a} by one, max 2000 rupees",
+        "three {a}s but not more than 2000 in total",
+        "add an extra {a}, no more than 2000 altogether",
+        "one more {a}, extra crispy",
+        "make it three {a}s and pack it separately",
+        "one more {a} with extra chutney",
+        "set the {a} to 3, less oil please",
+        "another {a} within 2 hours"
+      ]
+    },
+    {
+      "id": "K14",
+      "title": "A limit that stops the change",
+      "cart": {
+        "masala dosa": 2,
+        "medu vada": 1
+      },
+      "say": [
+        "one more {a} under 1000",
+        "one more {a}, limit 1000",
+        "make it three {a}s if the total stays under 1000",
+        "add one more {a} but keep the total under 1000",
+        "change the {a} to three as long as the total is under 1000",
+        "double the {a}, max 1000 rupees",
+        "make the {a} five but keep the total under 1000",
+        "three {a}s but not more than 1000 in total",
+        "two more {b}s, limit 1000",
+        "make it four {b}s and stay under 1000 in total"
+      ]
+    },
+    {
+      "id": "K15",
+      "title": "Fewer, with a limit",
+      "cart": {
+        "masala dosa": 1,
+        "medu vada": 1
+      },
+      "say": [
+        "remove one {a}, limit 2000",
+        "one {a} less, and keep it under 2000",
+        "make it one {a} under 2000",
+        "only one {a}, max 2000 rupees",
+        "reduce the {a} to one if it stays under 2000"
+      ]
     }
   ]
 }

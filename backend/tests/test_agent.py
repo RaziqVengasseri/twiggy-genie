@@ -216,7 +216,7 @@ async def test_model_failure_falls_back_to_rules(app):
 
     uid = _user()
     agent = GenieAgent(app, LlmClient(transport=httpx.MockTransport(handler)), mcp_mode="asgi")
-    r = await agent.run_turn(uid, "a crispy masala dosa for tonight please")
+    r = await agent.run_turn(uid, "a legendary masala dosa for tonight please")
     assert r.usage["llm_failures"] >= 1
     assert r.pending == "purchase_confirmation"  # still worked, with the deterministic parser
 
