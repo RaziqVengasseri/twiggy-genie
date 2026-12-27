@@ -66,7 +66,7 @@ addresses, 33 checks with MCP Inspector, four evaluation conversations and an or
 
 ## Needs live verification
 
-- The microphone on the live site, and the first request after Neon was asleep. Everything else on Vercel was checked (docs/DEPLOYMENT.md).
+- The microphone on the live site. Everything else on Vercel was checked (docs/DEPLOYMENT.md).
 - Claude Desktop or Cursor with a personal token. MCP Inspector works; these two were not opened yet.
 - `run_evals --model-reads-all`: the model reads all 40 requests alone. Needs about 50 of the 100 free calls of a day.
 

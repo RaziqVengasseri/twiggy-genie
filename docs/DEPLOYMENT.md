@@ -21,7 +21,8 @@ Status (27 December 2026): **live at https://twiggy-genie-orders.vercel.app**
   | Six users chatting at the same time for one minute | 349 messages, 0 errors, half of them answered within 0.5 seconds |
   | Broken connections | 4 in about 1,600 requests ("connection closed by the remote host"). The reason was not found; every repeat worked, and a repeated chat message or order is not carried out twice |
 
-- **Not checked:** the microphone on the live site, and how long the first request takes after Neon was asleep.
+- **After a pause** the first request took 5.5 seconds, because Neon's free database falls asleep. The next ones are fast again.
+- **Not checked:** the microphone on the live site.
 
 ## 1. Database: Neon
 
@@ -117,7 +118,7 @@ Do not run the seed again; it is not needed. The app that runs now keeps working
 5. Keep it up until 31 January:
    - Neon's free plan stops the database after 5 idle minutes and wakes it on the next request. Tested on 24 December: it stops
      although the app still holds open connections, and the app then reconnects by itself. Waking took 2.3 seconds from a laptop in
-     India, and the first chat message 9 seconds instead of 4 to 5. On Vercel this is not measured yet.
+     India, and the first chat message 9 seconds instead of 4 to 5. On Vercel the first request after a pause took 5.5 seconds.
    - The free plan includes 100 compute hours a month. When they are used up, the database stops until the next month, so an idle
      app must let it sleep. If you use an uptime monitor, point it at `/api/health`, never at `/api/health/database`, or the
      database stays awake.
