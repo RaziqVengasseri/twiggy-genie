@@ -139,6 +139,31 @@ def test_more_ways_to_say_no(text):
     assert classify_answer(text, "purchase_confirmation") == "no"
 
 
+@pytest.mark.parametrize("text", [
+    "by all means", "By all means, proceed", "very well", "very well, carry on", "you may proceed", "do go ahead", "indeed, do proceed", "make it so", "affirmative", "aye", "naturally",
+    "kindly proceed", "kindly place the order", "I consent", "with pleasure", "certainly, go ahead", "absolutely, do it",
+])
+def test_a_formal_yes(text):
+    assert classify_answer(text, "purchase_confirmation") == "yes"
+
+
+@pytest.mark.parametrize("text", [
+    "I'd rather not", "I would rather not", "absolutely not", "certainly not", "definitely not", "by no means", "under no circumstances", "not on your life", "no way", "not a chance",
+    "over my dead body", "I think not", "I'd sooner starve", "perish the thought", "not at all", "out of the question", "negative", "I must decline", "I respectfully decline", "heavens no",
+    "not in a million years", "I'll pass", "let's not", "kindly don't", "nay", "not today, thank you",
+])
+def test_a_formal_no(text):
+    assert classify_answer(text, "purchase_confirmation") == "no"
+
+
+@pytest.mark.parametrize("text", [
+    "very well, but make it two", "indeed?", "by all means make it two", "absolutely not, place it", "carry on without the peanuts", "very well done", "aye, if it's cheap", "no way, order it",
+    "pass me the menu", "certainly not that one", "negative, place it", "far be it from me to say yes", "I am of two minds", "I shall sleep on it", "I'm having second thoughts", "when pigs fly",
+])
+def test_formal_words_that_are_no_clear_answer(text):
+    assert classify_answer(text, "purchase_confirmation") == "other"
+
+
 @pytest.mark.parametrize("text", ["don't add it", "I don't want it", "do not take it", "don't change anything"])
 def test_no_to_an_offered_dish(text):
     assert classify_answer(text, "choose_option") == "no"

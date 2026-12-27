@@ -27,6 +27,7 @@ from app.agent.ordering import (
     name_the_most,
     with_reason,
 )
+from app.agent.parser import portions_meant
 from app.agent.replies import (
     allergens_text,
     contents,
@@ -702,6 +703,13 @@ class EnquirySteps(CartSteps):
 
     async def not_understood(self, intent: Intent) -> None:
         sorry = "Sorry, I can read only English for now." if self.other_script else "Sorry, I didn't understand that."
+        waiting, lines = self.state.pending or self.previous, (self.state.cart or {}).get("items", [])
+        number = portions_meant(self.message, lines[0]["quantity"]) if len(lines) == 1 and (waiting is None or waiting.kind == "purchase_confirmation") else None
+        if number:  # a number that nobody understood is asked about: "two for us please"
+            wish = Intent(intent="change_quantity", target_reference="it", quantity=number, certain=True)
+            self.ask(f"Do you want {number} × {lines[0]['name']}? (yes/no)", Pending(kind="clarify", data={
+                "on_yes": wish.model_dump(exclude_none=True), "before": waiting.model_dump(mode="json") if waiting else None}))
+            return
         if not self.keep_waiting(sorry):
             if self.other_script:
                 self.say(f"{sorry} Could you write it in English?")

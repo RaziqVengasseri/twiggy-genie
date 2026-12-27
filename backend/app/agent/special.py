@@ -27,6 +27,7 @@ _ALWAYS = [re.compile(pattern) for pattern in (
     r"(?! (?:chicken|paneer|masala|naan|rice|dosa|idli|vada|roti|paratha))",
     rf"\b(?:with )?(?P<wish>(?:extra|additional|double|triple) (?:masala|sambar|rasam|spices?|filling|stuffing|layers?)(?: and {_TOPPING})?)\b{_END}",
     rf"\bwith (?P<wish>(?:extra|additional|double|triple|more|less) (?:paneer|chicken|eggs?|meat|prawns?|mutton|fish|nuts|cashews|potato(?:es)?|rice|noodles|vegetables|veggies))\b{_END}",
+    rf"\b(?:with )?(?P<wish>(?:less|fewer|light on(?: the)?|easy on(?: the)?|not (?:too|so) many) (?:eggs?|prawns?|nuts|peanuts|cashews|almonds|milk|paneer|chicken|meat|potato(?:es)?|vegetables|veggies))\b{_END}",
     rf"\b(?:with |and )?(?P<wish>(?:the |some )?{_TOPPINGS} (?:(?:served|packed|kept) )?(?:on the side|separately))\b",
     rf"\b(?P<wish>(?:pack(?:ed)?|wrap(?:ped)?|keep|kept|served?|put) (?:{_IT} )?(?:separately|in (?:a |an )?(?:separate|different) {_BOXES})|in separate {_BOXES})\b",
     rf"\b(?P<wish>(?:cut|sliced?|chop(?:ped)?) (?:{_IT} )?(?:up )?(?:in(?:to)? )?(?:half|halves|small|smaller|\d+)(?: (?:pieces|slices|parts))?)\b",

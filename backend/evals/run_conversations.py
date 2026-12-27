@@ -39,7 +39,7 @@ from dataclasses import dataclass, field
 from itertools import cycle
 from pathlib import Path
 from typing import Any
-from unittest.mock import PropertyMock, patch
+from unittest.mock import patch
 
 import httpx
 
@@ -367,8 +367,8 @@ def question_scenarios(data: dict[str, Any]) -> list[dict[str, Any]]:
 @contextmanager
 def pretending(mode: str, scenario: dict) -> Iterator[None]:
     """Puts this mode's pretend model in place of the real client."""
-    from app.agent.intent import Intent
     from app.agent.llm import LlmClient
+    from app.config import get_settings
 
     with ExitStack() as cleanup:
         if mode not in ("rules", "live"):
@@ -376,7 +376,7 @@ def pretending(mode: str, scenario: dict) -> Iterator[None]:
             model = LlmClient(transport=pretend_model(mode, scripts))
             cleanup.enter_context(patch("app.agent.controller.LlmClient", return_value=model))
         if mode == "failing" or mode in HOSTILE:
-            cleanup.enter_context(patch.object(Intent, "needs_model", PropertyMock(return_value=True)))
+            cleanup.enter_context(patch.object(get_settings(), "llm_reads_all", True))
         yield
 
 

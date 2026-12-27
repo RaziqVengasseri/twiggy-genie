@@ -3,7 +3,8 @@
 Per turn:
 1. If a question is waiting and the message is a clear yes, no or choice, resolve exactly that question. Code reads
    the answer (answers.py), so no model is involved in consent.
-2. Otherwise read the message into an Intent: rules always, plus one model call when the rules are not sure.
+2. Otherwise read the message into an Intent: rules always, plus one model call when the rules are not sure. An allergy word, an amount
+   or a time that neither of them explains is asked about, never passed over (open_rules.py).
 3. Remember what it says about the person or this order (state.py), then run the one workflow for that intent with
    only that workflow's tools (workflows.py). Steps live in ordering.py, cart_edits.py, enquiries.py and talk.py.
 4. If a new diet or allergy makes the waiting question unsafe, ask a different one. A yes is checked for this again.
@@ -29,8 +30,17 @@ from app.agent.intent import READ_ONLY_INTENTS, Intent, ItemWish, extract_with_l
 from app.agent.llm import LlmClient
 from app.agent.mcp_client import TwiggyMCPClient
 from app.agent.mood import ANOTHER_SCRIPT
-from app.agent.parser import extract_with_rules, normalise, split_clauses, split_commands, without_permissions
-from app.agent.replies import friendly_error, items_text, join_words, line_as_option, money
+from app.agent.open_rules import after_the_answer, answer_to, left_open, one_by_one, only_the_food, without_the_food
+from app.agent.parser import (
+    allergens_named,
+    extract_with_rules,
+    normalise,
+    split_clauses,
+    split_commands,
+    to_number,
+    without_permissions,
+)
+from app.agent.replies import allergens_text, friendly_error, items_text, join_words, line_as_option, money
 from app.agent.state import BEFORE_AN_ORDER, ChatMemory, OrderMemory, Pending
 from app.agent.talk import TalkSteps
 from app.agent.turn import PROPOSALS, WHAT_NEXT, Emit
@@ -48,7 +58,11 @@ log = get_logger("agent")
 MAX_COMMANDS = 5
 _CHANGE_IT = re.compile(r"\b(?:raise|increase|change|set|update|extend) (?:it|that)\b|\b(?:new|different|higher|bigger|another|other) one\b")
 _GIVES_AN_ORDER = re.compile(r"\b(?:order|add|get|give|bring|send|show|find|want|would like|checkout|cancel|remove|track)\b", re.IGNORECASE)
-_LEAVE_IT_OUT = re.compile(r"\W*(?:(?:actually|ok|okay|please|oh|wait|and|but|sorry|hmm)\W+)*(?:no|skip|leave out|omit|without|minus|exclude|except|hold|(?:i'm |i am |we're |we are )?not having)\b(?! more\b)", re.IGNORECASE)
+_LEAVE_IT_OUT = re.compile(r"\W*(?:(?:actually|ok|okay|please|oh|wait|and|but|sorry|hmm|then|well|oops|no|on second thoughts?|you know what)\W+)*(?:no|not (?=the\b)|(?:i|we) (?:don't|do not) want|skip|leave out|omit|without|minus|exclude|except|hold|(?:i'm |i am |we're |we are )?not having)\b(?! more\b)", re.IGNORECASE)
+_OF_EACH = re.compile(
+    r"\W*(?:(?:actually|ok|okay|please|and|but|sorry|let's|can you|could you|i want|we want|i need|we need|give me)\W+)*(?:double (?:everything|both|all(?: of (?:it|them))?|the lot|each|each one)|"
+    r"make (?:both|each|all|all of them|both of them|them all|them both|each one|everything)(?: of them)? (?P<n>\w+)|(?P<m>\w+) of (?:both|each|everything|all)|(?:make (?:it|that|them) )?(?P<k>\w+) each)"
+    r"(?: dish| one)?(?: please)?[\s.!?]*$", re.IGNORECASE)
 _POLITE_WORDS = re.compile(r"[^a-z() ]+|\b(?:please|pls|thanks|thank you|now|any ?more|after all|the|my|any)\b")
 _LIKES = re.compile(  # a taste, not an order: "I like dosas", "I'm vegetarian and I prefer mild food", "I'm not a fan of spicy food"
     r"\W*(?:(?:oh|ok|okay|and|well|hmm|yes|so|also)\W+)*(?:(?:i'm|i am|we're|we are) (?!not\b)[a-z -]{3,30}?(?:[,.;]| and\b| but\b)+\W*(?:and |but )?)?(?:"
@@ -222,7 +236,7 @@ class Conversationalist(TalkSteps):
 
     async def handle(self, text: str, action: str | None, pending_id: str | None = None) -> None:
         waiting, focus = self.state.pending, self.state.focus or {}
-        self.other_script = bool(ANOTHER_SCRIPT.search(text))
+        self.message, self.other_script = text, bool(ANOTHER_SCRIPT.search(text))
         asked = focus.pop("asked", None)  # it counts for the next message only
         self.asked_dish = dict(focus, asked=asked) if asked else None
         if self.answers_another_question(text, action, pending_id):
@@ -231,6 +245,10 @@ class Conversationalist(TalkSteps):
             if not self.repeat_question():
                 self.ask(WHAT_NEXT)
             return
+        if waiting and waiting.data.get("slot") == "rule" and not action:
+            if await self.fill_rule(waiting, text):
+                return
+            waiting = self.state.pending  # the question that waited before that one
         said, text = text, without_permissions(text, self.rules.allergens)
         if said and not text:  # "peanuts are fine", and nobody asked to leave them out
             self.say("Good to know. I wasn't leaving that out.")
@@ -388,11 +406,30 @@ class Conversationalist(TalkSteps):
         nothing_said = not alone.has_food_signal() and (alone.is_vague or alone.too_many or empty_question)
         return _bare_limit(text, waiting.total) if nothing_said else None
 
+    def on_screen(self) -> list[dict[str, Any]]:
+        return self.state.pending.data["options"] if self.state.pending and self.state.pending.kind == "choose_option" else []
+
+    def what_is_inside(self, read: Intent) -> Intent:
+        """"Remove the peanuts", and no dish here is called that: nobody can take them out of a dish, so it is a rule for this order.
+        "There's no peanut in your cart" would be wrong, because the lemon rice in it contains some."""
+        if read.intent not in ("remove_item", "swap_item") or not read.target_reference:
+            return read
+        dishes = [dish["name"] for dish in (*(self.state.cart or {}).get("items", []), *self.on_screen())]
+        named = [read.target_reference, *(item.dish for item in read.other_items if read.intent == "remove_item")]
+        inside = [name for name in named if only_the_food(name, vocabulary.dish_names()) and not any(names_match(dish, name) for dish in dishes)]
+        if not inside:
+            return read
+        first, *more = [name for name in named if name not in inside] or [None]
+        update = {"target_reference": first, "other_items": [ItemWish(dish=name) for name in more], "allergens": sorted({*read.allergens, *allergens_named(" ".join(inside))})}
+        if first is None or read.intent == "swap_item":
+            update |= {"intent": "set_preferences", "target_reference": None, "dish_query": None, "exact_dish": False, "size": None, "quantity": None, "every": False, "definite": False}
+        return read.model_copy(update=update)
+
     def what_must_go(self, read: Intent, text: str) -> Intent:
         """"No dosa please", with a dosa in the cart: it goes. "No paneer" is about what is in a dish, so that stays a rule.
         "No dosa, just the vada": if both are there, the dosa goes. If only the dosa is there, it is swapped."""
-        lines = (self.state.cart or {}).get("items", [])
-        on_screen = self.state.pending.data["options"] if self.state.pending and self.state.pending.kind == "choose_option" else []
+        read = self.what_is_inside(read)
+        lines, on_screen = (self.state.cart or {}).get("items", []), self.on_screen()
         if _LIKES.match(text) and read.intent == "order_food" and not (read.option_index or read.target_reference or read.quantity) and sum(names_match(dish["name"], read.dish_query or "") for dish in (*lines, *on_screen)) != 1:
             return read.model_copy(update={"taste": True})  # "I like the rasmalai" is no order yet
         leave_out = _LEAVE_IT_OUT.match(text)
@@ -412,7 +449,9 @@ class Conversationalist(TalkSteps):
 
     async def understand(self, text: str) -> Intent:
         rules = self.read_by_rules(text)
-        if not self.agent.llm.enabled or not rules.needs_model or self.model_read:
+        if not self.agent.llm.enabled or self.model_read:
+            return rules
+        if not (rules.needs_model or get_settings().llm_reads_all or self.rule_left_open(text, [rules])):
             return rules
         self.model_read = True
         await self.emit({"type": "status", "text": "Understanding your request"})
@@ -422,7 +461,71 @@ class Conversationalist(TalkSteps):
         self.llm_usage.add(usage)
         if error:
             await self.emit({"type": "status", "text": "Model unavailable, using the built-in parser"})
-        return merge_intents(read, rules)
+        return self.what_is_inside(merge_intents(read, rules))
+
+    def rule_left_open(self, text: str, reads: list[Intent]) -> Intent | None:
+        """An allergy word, an amount or a time in this message that no reading explains."""
+        waiting, cart = self.state.pending, self.state.cart or {}
+        dishes = [*self.state.last_options, *(waiting.dishes if waiting else [])]
+        prices = {waiting.total if waiting else 0, cart.get("total", 0), *(dish.get("price", 0) for dish in dishes), *(line["unit_price"] for line in cart.get("items", []))}
+        return left_open(text, reads, self.rules, vocabulary.dish_names(), prices)
+
+    def ask_about_rule(self, rules: list[Intent], wishes: list[Intent], noted: list[Intent] | None = None) -> None:
+        """"Proceed, so long as it contains nary a nut": nobody understood what the nut is about, and a rule must not get lost.
+        So this is asked before anything else is done, and the rest of the message waits for the answer."""
+        rule, waiting = rules[0], self.state.pending
+        if rule.allergens:
+            question = f"Should I leave out everything with {allergens_text(rule.allergens)}? (yes/no)"
+        elif rule.max_total:
+            question = f"Is {money(rule.max_total)} your limit for this order? (yes/no)"
+        else:
+            question = f"Is {rule.max_eta_minutes} minutes the longest you want to wait for this order? (yes/no)"
+        stored = {name: [one.model_dump(exclude_none=True) for one in some] for name, some in (("then", rules[1:]), ("wishes", wishes), ("noted", noted or []))}
+        self.ask(question, Pending(kind="clarify", data={
+            "slot": "rule", "on_yes": rule.model_dump(exclude_none=True), "before": waiting.model_dump(mode="json") if waiting else None, **stored}))
+
+    async def fill_rule(self, waiting: Pending, text: str) -> bool:
+        """"Should I leave out everything with peanuts?" - "I'm allergic to them", "no, I love peanuts", "yes, and make it two".
+
+        If the message is about something else, the rule counts. That is the safe side, and one sentence takes it back.
+        """
+        data, plain = waiting.data, classify_answer(text, waiting.kind)
+        answer, rule = answer_to(Intent(**data["on_yes"]), text, self.read_by_rules(text), plain)
+        if answer == "other":
+            self._answered(waiting, "passed over")
+            self.state.pending = Pending(**data["before"]) if data["before"] else None
+            self.note_rules([], [rule, *(Intent(**more) for more in data["then"])])
+            return False
+        data["on_yes"] = rule.model_dump(exclude_none=True)
+        if plain == "other" and (rest := after_the_answer(text)):
+            more = without_the_food(self.read_by_rules(rest), rule.allergens)
+            if more.certain and more.intent != "set_preferences" and not more.is_question and (more.has_food_signal() or more.quantity):
+                data["wishes"].append(more.model_dump(exclude_none=True))
+        await self.resolve(waiting, answer == "yes")
+        return True
+
+    async def follow_rule(self, data: dict[str, Any], yes: bool) -> None:
+        """Now it is known what the word was about, so the message goes on as if it had been clear."""
+        rule, wishes = Intent(**data["on_yes"]), [Intent(**wish).model_copy(update={"unread": [], "unchecked": []}) for wish in data["wishes"]]
+        noted = [Intent(**one) for one in data["noted"]] + ([rule] if yes else [])
+        self.previous, self.state.pending = None, Pending(**data["before"]) if data["before"] else None
+        if yes:
+            self.note_rules([], [rule])
+            wishes = [without_the_food(wish, rule.allergens) for wish in wishes]
+        else:
+            self.say("Okay, then that is no rule for this order.")
+        if data["then"]:
+            self.ask_about_rule([Intent(**one) for one in data["then"]], wishes, noted)
+            return
+        if noted:
+            only_how = [wish for wish in wishes if wish.intent in ("order_food", "add_item") and not (wish.has_food_signal() or wish.option_index)]
+            rule = noted[0].joined([*noted[1:], *only_how])  # "a vegetarian meal devoid of peanuts, not exceeding 400": without the peanuts, no dish is left
+            wishes = [rule, *(wish for wish in wishes if wish not in only_how)]
+        self.intent = wishes[0] if wishes else rule
+        if wishes:
+            await self.run_steps([{"intent": wish.model_dump(exclude_none=True)} for wish in wishes])
+        elif not self.repeat_question():
+            self.ask(WHAT_NEXT)
 
     def model_context(self) -> dict[str, Any]:
         """Only what is needed to understand words such as "it". No ids, address, approvals or restaurant text."""
@@ -464,7 +567,20 @@ class Conversationalist(TalkSteps):
         in_cart = (self.state.cart or {}).get("total", 0)
         return read.only_rules and not (read.max_total and (read.limit_scope == "item" or read.limit_scope is None and read.max_total < in_cart))
 
+    def for_each_dish(self, text: str) -> str:
+        """"Double everything", "two of each": one command for every dish in the cart."""
+        lines, said = (self.state.cart or {}).get("items", []), _OF_EACH.match(text)
+        if not said or not 2 <= len(lines) <= MAX_COMMANDS:
+            return text
+        word = said["n"] or said["m"] or said["k"]
+        number = to_number(word)
+        if word and not number:
+            return text  # "make everything spicy"
+        kinds = [base_name(line["name"]).lower() for line in lines]
+        return ", ".join(f"make the {kind if kinds.count(kind) == 1 else line['name'].lower()} {number or 2 * line['quantity']}" for line, kind in zip(lines, kinds, strict=True))
+
     async def run_message(self, text: str) -> None:
+        text = self.for_each_dish(text)
         commands, facts = self.read_parts(text)
         intents = as_one_wish(commands, [await self.understand(part) for part in commands[:MAX_COMMANDS]])
         useful = [i for i in intents if i.intent != "other" and not i.is_vague] or intents[:1]
@@ -477,6 +593,10 @@ class Conversationalist(TalkSteps):
         if (condition := self.condition_in(text)) and useful and useful[0].intent == "checkout" and not facts:
             await self.weigh_condition(condition, useful[0])
         self.note_rules([*useful, self.read_by_rules(text)] if "?" in text else useful, facts)
+        if rule := self.rule_left_open(text, [*intents, *facts]):
+            self.say("I didn't understand every word of that, and I don't want to miss an allergy." if rule.allergens else "")
+            self.ask_about_rule(one_by_one(rule), [i for i in useful if i.intent not in ("other", "leave_as_is", "set_preferences") and not i.is_vague])
+            return
         if len(commands) > MAX_COMMANDS:
             self.say(f"I can do {MAX_COMMANDS} things from one message, so I stop before \"{commands[MAX_COMMANDS]}\". Please send the rest again.")
         told = [allergen for fact in facts for allergen in fact.allergens]
@@ -677,12 +797,18 @@ class Conversationalist(TalkSteps):
         queue, self.state.queue = self.state.queue, []
         self.state.note_answer(waiting.kind, "yes" if yes else "no")
         data = waiting.data
+        if not yes and data.get("slot") == "rule":
+            await self.follow_rule(data, yes)
+            return
         if not yes:
             self.decline(waiting)
             if queue:
                 self.say("I've stopped there and skipped the rest of that request.")
             return
         self.more_to_come = bool(queue)
+        if data.get("slot") == "rule":
+            await self.follow_rule(data, yes)
+            return
         if waiting.kind == "purchase_confirmation":
             await self.place(data["confirmation_id"], None)
         elif waiting.kind == "high_value_confirmation":

@@ -412,6 +412,8 @@ def test_the_model_is_asked_only_when_the_rules_need_help():
     assert not read("track my order").needs_model
     assert not read("what does a masala dosa cost?").needs_model
     assert not read("2 masala dosas and a lemon rice please").needs_model  # only names: nothing left to explain
+    assert not read("one regular masala dosa from Chaat Hub 1").needs_model and not read("a large masala dosa and a combo lemon rice").needs_model  # a size is understood
+    assert read("a family size masala dosa").needs_model  # no menu has that one
     assert read("the masala dosa reminds me of home").needs_model  # the same dish name, but not an order
     assert read("add something crunchy and zesty").needs_model
     assert read("is that correct?").needs_model

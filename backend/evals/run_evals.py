@@ -352,6 +352,8 @@ async def main_async(args: argparse.Namespace) -> int:
         if args.offline:
             os.environ["GROQ_API_KEY"] = ""
             os.environ["LLM_API_KEY"] = ""
+        if args.model_reads_all:
+            os.environ["LLM_READS_ALL"] = "true"
         from app.config import get_settings
 
         get_settings.cache_clear()
@@ -360,11 +362,6 @@ async def main_async(args: argparse.Namespace) -> int:
         from app.main import create_app
         from app.models import Base
         from app.seed import seed_catalogue
-
-        if args.model_reads_all:
-            from app.agent.intent import Intent
-
-            Intent.needs_model = property(lambda self: True)
 
         engine = configure_engine(args.database_url)
         if args.database_url.startswith("sqlite"):

@@ -25,7 +25,7 @@ from typing import Literal
 Answer = Literal["yes", "no", "other"]
 
 _FILLER = (
-    "please", "pls", "thanks", "thank you", "genie", "ji", "now", "then", "just", "so", "and", "well", "oh",
+    "please", "pls", "kindly", "thanks", "thank you", "genie", "ji", "now", "then", "just", "so", "and", "well", "oh",
     "why not", "i said", "it's fine", "it is fine", "to me", "by me", "with me", "for me", "for this order", "for this order only", "this time", "for now", "actually", "sorry", "yet", "any more", "anymore", "after all",
     "on second thought", "on second thoughts", "oops",
 )
@@ -38,12 +38,18 @@ _YES = (
     "let's do it", "please do", "i do", "that's fine", "that is fine", "that's ok", "that's okay", "correct",
     "that's correct", "that is correct", "that's right", "agreed", "i agree", "confirm", "confirmed", "i confirm",
     "confirm it", "confirm that", "confirm this", "i'm sure", "i am sure",
+    "by all means", "very well", "carry on", "you may proceed", "you may go ahead", "do proceed", "do go ahead", "indeed", "make it so", "affirmative", "aye", "naturally",
+    "with pleasure", "i consent",
 )
 _NO = (
     "no", "n", "nope", "nah", "no thanks", "no thank you", "not now", "not yet", "not really", "don't", "dont", "do not", "i don't", "i do not",
     "stop", "cancel", "cancel it", "cancel that", "cancel this",
     "never mind", "nevermind", "leave it", "skip", "skip it", "skip that", "forget it", "forget that", "wait",
     "hold on", "later", "maybe later", "decline", "i decline", "reject",
+    *(f"{how} not" for how in ("absolutely", "certainly", "definitely", "of course", "i think", "let's", "i'd rather", "i would rather", "i'd sooner", "i would sooner")),
+    "not at all", "not today", "not tonight", "not this time", "not a chance", "not on your life", "not in a million years", "no way", "no chance", "heavens no", "by no means",
+    "under no circumstances", "out of the question", "over my dead body", "perish the thought", "negative", "nay", "pass", "i'll pass", "i must decline", "i respectfully decline",
+    *(f"{who} {rather} {what}" for who in ("i'd", "i would") for rather in ("rather", "sooner") for what in ("starve", "go hungry", "die")),
 )
 _PURCHASE_YES = (
     "place it", "place the order", "place my order", "place order", "place this order", "order it", "order that",

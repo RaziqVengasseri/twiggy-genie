@@ -135,6 +135,7 @@ class Intent(BaseModel):
     certain: bool = False  # the rules recognised a clear command or question
     asks_for_food: bool = False  # the rules saw a wish for food, whatever else the message says
     unread: list[str] = Field(default_factory=list)  # words the rules could not explain
+    named_by_model: str | None = None  # the dish that the model itself read, see open_rules.py
     source: str = "rules"
 
     @model_validator(mode="before")
@@ -239,7 +240,7 @@ class Intent(BaseModel):
     def summary(self) -> dict[str, Any]:
         """What the API, the evals and the stored context show: only the fields that say something."""
         data = self.model_dump(exclude_none=True)
-        hidden = ("certain", "asks_for_food", "exact_dish", "unread")
+        hidden = ("certain", "asks_for_food", "exact_dish", "unread", "named_by_model")
         return {k: v for k, v in data.items() if v not in ([], False) and k not in hidden} | (
             {"what_if": self.what_if.summary()} if self.what_if else {})
 
@@ -462,12 +463,17 @@ def _without_numbers_of_names(llm_intent: Intent, rules: Intent) -> Intent:
 
 def merge_intents(llm_intent: Intent | None, rules_intent: Intent) -> Intent:
     """The model brings understanding; the rules bring certainty. See the module docstring."""
+    from app.agent.open_rules import without_the_food
+
     if llm_intent is None:
         return rules_intent
     rules = rules_intent
+    only_the_model = [a for a in llm_intent.allergens if a not in rules.allergens]
+    if only_the_model and not rules.certain:  # "a meal devoid of peanuts": the rules took the peanuts for a dish, and the model knows better
+        rules = without_the_food(rules, only_the_model)
     llm_intent = _without_numbers_of_names(llm_intent, rules)
     merged = llm_intent.model_copy(update={"source": "llm+rules", "is_question": rules.is_question,
-                                           "certain": rules.certain})
+                                           "certain": rules.certain, "named_by_model": llm_intent.dish_query or llm_intent.target_reference})
 
     # 1. What kind of message is it?
     if rules.is_question:
@@ -485,12 +491,12 @@ def merge_intents(llm_intent: Intent | None, rules_intent: Intent) -> Intent:
         merged.intent = rules.intent
     elif rules.only_rules and not rules.is_question and not (rules.unread and (llm_intent.has_food_signal() or llm_intent.target_reference)):
         # "It has to be less than 250" asks for no other dish. If every word is known, a dish in the model's reading is only its context.
-        merged = rules.model_copy(update={"source": "llm+rules"})
+        merged = rules.model_copy(update={"source": "llm+rules", "named_by_model": merged.named_by_model})
     if merged.topic in TOPICS and merged.intent in ("other", "greeting", "help"):
         merged.intent = "ask_info"  # the model named a subject from the closed list, and code has the answer to it
 
     # 2. Details. Only the rules fill these in; the model is not asked for them.
-    for name in ("held", "limit_scope", "limit_wish", "unchecked", "avoid_dishes", "relax", "special_requests", "size",
+    for name in ("asks_for_food", "held", "limit_scope", "limit_wish", "unchecked", "avoid_dishes", "relax", "special_requests", "size",
                  "quantity_change", "too_many", "pick", "best_place", "price_check", "other_restaurant", "goes_with_cart", "keep", "every", "asked_allergens", "asked_diet",
                  "recommendation_requested", "unread", "one_of", "only", "definite", "exactly", "taste", "min_rating", "options", "side_topic", "what_if",
                  "which_order"):

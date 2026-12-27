@@ -109,6 +109,11 @@ def normalise(text: str) -> str:
     low = re.sub(r"\bal[a-z]{4,8}\b", _allergy_spelled, low)
     low = re.sub(r"\bcottage cheese\b", "paneer", low)
     low = re.sub(r"\bveg-(?=[a-z])", "veg ", low)  # "a veg-burger"
+    low = re.sub(r"\begg-less\b", "eggless", low)
+    low = re.sub(rf"\b({_A})-?less\b", r"\1-free", low)  # "a peanutless rice"
+    low = re.sub(rf"\bgive ((?:the |any |all )?(?:{_A})) an? (?:miss|(?:wide |very wide )?berth|pass|skip)\b", r"avoid \1", low)
+    low = _WILL_NOT_EAT.sub(lambda m: f"{m['no_way'] or m['way_no'] or m['who']} can't eat ", low)
+    low = _NOT_THAT_DISH.sub(r"\g<who> don't want ", _WOULD_RATHER_NOT.sub(r"\g<who> don't want ", low))
     low = re.sub(r"\b(?:bowl|glass|cup|bottle|can|packet|slice|scoop)(?:s|es)? of\b", "plate of", low)
     low = re.sub(r"\bhalf (?:a )?dozen\b", "6", low)
     low = re.sub(r"\b(?:(?:an|one|1) hour and (?:a half|30 minutes)|(?:one|1) and (?:a )?half (?:an )?hours?|1\.5 ?(?:hours?|hrs?))\b", "90 minutes", low)
@@ -199,7 +204,7 @@ contain contains include includes including taste tastes know tell think say sai
 bite bites treat treats munchies nibble nibbles question questions
 help refund discount coupon offer offers receipt invoice agent human manager support problem issue complaint
 remember remind reminder note notice ensure careful undo revert
-open opened closed near nearby nearest none safe serve serves sell sells sorry wait changed mind son daughter baby child children
+open opened closed near nearby nearest none safe serve serves sell sells sorry oops whoops wait changed mind son daughter baby child children
 sir madam dear bro yaar guys folks yesterday year years month months ago recently
 girlfriend boyfriend gf bf partner fiance fiancee roommate roommates flatmate flatmates neighbour neighbours boss grandma grandpa grandmother grandfather uncle aunt cousin cousins sister sisters brother brothers parent parents mum mummy papa nephew niece classmates buddy buddies mates myself everyone everybody eats surprise
 anymore else checkout start begin reset scratch cancel cancelled remove delete swap replace switch exchange substitute trade
@@ -334,7 +339,7 @@ def _size_near(food: str, dish: _Found) -> str | None:
 _NAME_ENDS = re.compile(
     r"[,.;!?]|\s(?:whatever|please|and|or|for|under|within|with|without|in|by|that|which|if|but|now|today|tonight|no|"
     r"not|below|open)\b", re.IGNORECASE)
-_NOT_A_NAME = {"my", "your", "a", "an", "any", "there", "here", "them", "menu", "list", "office", "home", "work",
+_NOT_A_NAME = {"me", "us", "including", "adding", "using", "putting", "serving", "eating", "having", "giving", "sending", "my", "your", "a", "an", "any", "there", "here", "them", "menu", "list", "office", "home", "work",
                "same", "this", "that", "cart", "our", "where", "what", "now", "both", "one", "it", "yesterday",
                "before", "last", "nearby", "somewhere", "anywhere", "another", "different", "outside"}
 _SAME_PLACE = re.compile(
@@ -391,6 +396,7 @@ _ALLERGEN_WORDS = {form: [label for label in labels if label in KNOWN_ALLERGENS]
 _ONLY_AS_AN_ALLERGY = {"paneer", "bread", "pasta", "flour"}  # "no paneer" is a taste, "I'm allergic to paneer" is about dairy
 _A = "|".join(rf"(?<!\bice ){w}" if w == "cream" else w for w in sorted((w for w in _ALLERGEN_WORDS if w.removesuffix("s") not in _ONLY_AS_AN_ALLERGY), key=len, reverse=True))
 _FOODS_TO_AVOID = {w for w in _ALLERGEN_WORDS if w.removesuffix("s") not in _ONLY_AS_AN_ALLERGY}
+FOOD_TO_AVOID = _A  # the same words as a pattern, for open_rules.py
 # Ingredients people avoid that the menus do not list. Genie must say it cannot check them.
 _UNLISTED = {"onion", "garlic", "mushroom", "coconut", "sesame", "mustard", "sugar", "salt", "potato", "tomato",
              "coriander", "chilli", "chili", "capsicum", "corn", "msg", "gelatin", "honey", "ginger", "lentil",
@@ -406,10 +412,32 @@ _MINE_CUE = re.compile(
     rf"\b{_SOMEONE} (?:(?:can't|cannot|can not|shouldn't|should not|mustn't|must not|may not) (?:eat|drink|have|take|tolerate|touch)|"
     r"(?:doesn't|does not|don't|do not|won't|will not|never) (?:eats?|drinks?|tolerates?|touch(?:es)?))\b|"
     rf"\b(?:i|we|{_SOMEONE})(?:'m|'re| am| is| are) not (?:allowed|supposed|meant) to (?:eat|drink|have|take|touch)\b|"
-    rf"\b(?:i|we|{_SOMEONE}) (?:must|should|(?:have|has|need|needs|had|got) to) (?:avoid|stay away from|keep away from|skip)\b")
+    rf"\b(?:i|we|{_SOMEONE}) (?:must|should|(?:have|has|need|needs|had|got) to) (?:avoid|stay away from|keep away from|skip)\b|"
+    rf"\b(?:i|we|{_SOMEONE})(?:'ve|'m|'re| am| are| is| have| has| must| should|(?: have| has| need| needs) to)? (?:sworn off|(?:given|gave|giving|gives?) up|quit(?:s|ting)?|cut(?:s|ting)? out|abstains? from|(?:steers?|stays?|keeps?) clear of|shuns?|forgo(?:es)?)\b|"
+    rf"\b(?:averse|aversion) (?:to|towards)\b|\b(?:i'm|i am|we're|we are) off (?=(?:{_A})\b)")
+# Everyday ways to refuse a food, brought to one form: "no way am I touching peanuts", "I will never go near eggs", "I'd rather not have dairy".
+_PERSON = r"(?:i|we|he|she|they|(?:my|our) \w+)"
+_EATS = (r"(?:eat(?:ing)?|hav(?:e|ing)|touch(?:ing)?|consum(?:e|ing)|(?:go|get)(?:t?ing)? (?:anywhere )?near|tak(?:e|ing)|ingest(?:ing)?|swallow(?:ing)?|"
+         r"risk(?:ing)?|try(?:ing)?|do(?:ing)?|drink(?:ing)?|order(?:ing)?|tolerat(?:e|ing)|digest(?:ing)?)")
+_JUST_THE_FOOD = (rf"(?=(?:(?:any|the|some|these|those|anything with|things with|food with) )?(?:{_A})\b\s*(?:$|[,.;:!?)]|"
+                  r"(?:and|or|nor|but|so|please|pls|because|cos|since|as|at|in|on|for|today|tonight|now|right now|any ?more|ever|either|though|thanks)\b))")
+_WILL_NOT_EAT = re.compile(
+    rf"\b(?:(?:(?:there(?:'s| is) )?no (?:way|chance)|not a chance)(?: in hell| on earth)?(?: that)? "
+    rf"(?:(?P<no_way>{_PERSON})(?:'m|'re|'s|'ll|'d| am| are| is| can| could| will| would)|(?:am|are|is|will|can|could|would) (?P<way_no>{_PERSON}))(?: ever)?(?: going to| gonna| about to)?|"
+    rf"(?P<who>{_PERSON})(?:(?:'ll| will|'d| would| can| could| should| must|'m| am|'re| are|'s| is)? (?:never(?: ever)?|no longer)(?: going to| gonna)?|"
+    r"(?:'m| am|'re| are|'s| is) (?:not(?: ever)?(?: (?:allowed|supposed|meant|permitted|able|going|about) to| gonna)?|unable to|(?:afraid|scared|terrified) (?:to|of))|"
+    r"(?:'ll|'d) not(?: ever)?| (?:won't|will not|wouldn't|would not|can't|cannot|can not|shouldn't|should not|mustn't|must not|may not|don't|do not|doesn't|does not|refuses? to|stopped)(?: ever| even)?)"
+    rf") {_EATS} {_JUST_THE_FOOD}")
+_WOULD_RATHER_NOT = re.compile(
+    rf"\b(?P<who>{_PERSON})(?:(?:'d| would) (?:rather not|prefer not to|like not to)| (?:prefer|try|tend|choose|wish) not to| (?:don't|do not) (?:want|wish|like|care) to| (?:don't|do not) (?:like|enjoy|fancy)| hate(?: to)?| dislike)"
+    rf" {_EATS} {_JUST_THE_FOOD}")
+_NOT_THAT_DISH = re.compile(rf"\b(?P<who>{_PERSON})(?:'d| would) (?:rather not|prefer not to) (?:have|get|take|order|eat|try) (?=(?:the|that|this|my) )")
 _ASKS_WHO = re.compile(r"\b(?:am i|are (?:you|they)|is (?:any(?:one|body)|he|she|it)|who(?:'s| is)) (?:also |really )?(?:allergic|intolerant)\b[^.!]*\?")
+_A_TRACE = r"(?:an?|any) (?:single )?(?:drop|trace|hint|speck|bit|grain|whiff|touch|sign) of"
 _AVOID_CUE = re.compile(
-    r"\b(?:(?:don't|do not|not to) (?:want to )?(?:add|include|put|use|want|like|need|order|buy|suggest|recommend|(?:give|get|send|bring|show)(?: me| us)?)"
+    rf"\b(?:(?:not|without|nary)(?: so much as)? {_A_TRACE}|devoid of|bereft of|sans|nary an?|lack(?:s|ing)?(?: in)?|detests?|abhors?|loathes?|despises?|"
+    r"(?:abstain|refrain)(?:ing)? from(?: (?:adding|including|using|serving|putting(?: in)?))?|(?:steer|stay|keep)(?:ing)? clear of|"
+    r"(?:don't|do not|not to) (?:want to )?(?:add|include|put|use|want|like|need|order|buy|suggest|recommend|(?:give|get|send|bring|show)(?: me| us)?)"
     r"(?: anything (?:with|containing))?|(?:didn't|did not) like|"
     r"(?:doesn't|does not|shouldn't|should not|mustn't|must not|won't|will not|can't|cannot|(?:(?:that|which|it|they|dish(?:es)?|food) )(?:don't|do not)) (?:contain|have|include|use|come with)|"
     r"(?:don't|do not) contain|(?:isn't|aren't|not) made (?:with|of|from|using)|"
@@ -425,7 +453,10 @@ _REACTION = re.compile(
     rf"upsets? {_WHO}|(?:bad|dangerous|deadly|fatal|poison|a problem) for {_WHO}|(?:(?:could|can|would|will|might) kill|kills) {_WHO}|"
     rf"(?:sent|put|landed) {_WHO} (?:in|to) (?:the )?hospital|(?:don't|doesn't|do not|does not) (?:agree|sit|go) (?:\w+ )?with {_WHO}|"
     rf"(?:can't|cannot|can not) (?:digest|stomach|handle)|(?:are not|aren't) (?:good )?friends|(?:don't|do not) get along|"
-    rf"triggers? (?:my|his|her|our)|sends? {_WHO} (?:in|to) (?:the )?hospital|(?:is|are) (?:a )?(?:strict(?:ly)? )?(?:no-go|no go|forbidden|taboo|off limits|out of the question))\b")
+    rf"triggers? (?:my|his|her|our)|sends? {_WHO} (?:in|to) (?:the )?hospital|"
+    rf"(?:is|are) (?:an? )?(?:absolute(?:ly)? |strict(?:ly)? |total(?:ly)? )?(?:no-go|no go|no-no|forbidden|prohibited|banned|taboo|off limits|out of the question)|"
+    rf"(?:the|my) (?:death|end|undoing) of {_WHO}|(?:lethal|fatal|deadly|toxic|poisonous|anathema) (?:for|to) {_WHO}|my (?:kryptonite|nemesis|undoing)|wreaks? havoc|disagrees? with {_WHO}|"
+    rf"my (?:body|stomach|system|gut|tummy) (?:rejects?|can't (?:process|take))|quea[sz]y|nause(?:ous|a|ated)|throat (?:closes|tightens)|hospitali[sz](?:es?|ed)|(?:in|to) the (?:er|icu)|end my life)\b")
 _ALLERGY = r"(?:allerg(?:y|ies|ic|ens?)|intoleran(?:t|ces?)|sensitiv(?:e|ity|ities))"
 _HOW_BAD = {"severe", "bad", "serious", "strong", "terrible", "slight", "huge", "known", "several", "multiple", "various", "dangerous", "lifelong"}
 _TO_THE_LIST = re.compile(rf"\b(?:add|put|save|note|include|enter|register|set|also)\b((?:(?!\b(?:to|on|in|as|under)\b)[^.;!?])+?)\b(?:to|on|in|as|under) "
@@ -435,7 +466,7 @@ _DENIED = re.compile(r"\b(?:don't|doesn't|didn't|won't|never|not|no longer)\s*$"
 _CELIAC = re.compile(r"\b(?:coeliac|celiac)(?: disease)?\b")  # the illness itself means: no gluten
 _NEXT_THOUGHT = re.compile(r"[,.;:!?]|\b(?:so|but|then|please|what|(?:can|could) (?:i|you)|"
                            r"and (?:get|give me|order|add|show|find|i(?:'d|'ll| want| need| would| will| like| love)))\b")
-_JOIN_FIRST = (r"\s*(?:(?:any|the|all|some|either|traces of|kinds of|added|adding|using|putting|containing|having|including|a|an|another|"
+_JOIN_FIRST = (rf"\s*(?:(?:any|the|my|our|that|those|all|some|more(?= (?:{_A})\b)|either|traces of|kinds of|added|adding|using|putting|containing|having|including|a|an|another|"
                r"(?:everything|anything|things?|foods?|dish(?:es)?|stuff|products?|meals?) (?:with|containing|made (?:with|of|from|using)|that (?:has|have|contains?)))\s+)*")
 _JOIN_NEXT = r"(?:\s*,\s*(?:(?:and|or|nor|any|no|also)\s+)*|\s+(?:and|or|nor|&)\s+(?:(?:any|the|also|no|to)\s+)*)"
 _SOME_FOODS = rf"(?:(?:any|the) )?(?:{_A})(?:(?:\s*,\s*(?:(?:and|or) )?|\s+(?:and|or)\s+)(?:{_A}))*"
@@ -490,7 +521,7 @@ _THOUGHT_ENDS = re.compile(r"\s*(?:$|[,.;!?]|(?:please|pls|and|or|but|in|on|for|
 _NOT_FOOD = set("""
 eta diet diets absolutely definitely certainly totally completely honestly literally cheers congrats regards
 problem problems thanks worry worries idea ideas way need rush hurry doubt matter clue reason point limit limits money time delay difference
-wonder pressure preference preferences restriction restrictions allergy allergies allergens spice spices chance choice choices change changes
+hand role presence involvement sign room wonder object objection expense expenses expenditure expenditures outlay barrier obstacle constraint pressure preference preferences restriction restrictions allergy allergies allergens spice spices chance choice choices change changes
 question questions sir madam bro boss luck sense use deal fun joke cutlery plastic straw straws napkins bag contact call calls bell
 cash card cards upi wallet coins spoon spoons fork cutlery hours minutes patience
 allergen breakfast lunch dinner snack snacks brunch supper meal meals dish dishes restaurant restaurants place places address name budget
@@ -524,7 +555,23 @@ def _allergen_meant(word: str) -> str | None:
     return next(iter(difflib.get_close_matches(word, _ALLERGEN_WORDS, n=1, cutoff=0.8)), None) if len(word) > 3 and not _is_stop(word) else None
 
 
-def _read_list(food: str, position: int, mine: bool, tokens: set[str], anything: bool, allergic: bool) -> tuple[list[tuple[str, str]], int]:
+_A_KIND_OF_DISH = ("biryani|curry|fried rice|rice|chicken|naan|roti|paratha|kulcha|dosa|sandwich|pizza|burger|omelette|omelet|roll|wrap|pasta|noodles|soup|salad|cake|cheesecake|"
+                   "shake|milkshake|pulao|korma|tikka|bhurji|pakora|kebab|toast|kheer|lassi|coffee|tea|ice cream")
+_WHAT_IS_INSIDE = re.compile(r"(?:with|containing|of|from|using|in|contain|have|use|put|lack(?:s|ing)?|sans)$|(?<!^don't )(?<!^do not )(?<!^not to )include$")
+
+
+def _dish_named_after_it(food: str, start: int, cue: str, names: list[str]) -> str | None:
+    """"Skip the butter chicken" is about that dish and not about dairy. "No egg biryani" stays "a biryani without egg": the menu has others."""
+    found = re.compile(rf"(?:{'|'.join(re.escape(name) for name in names)}|(?:{_A}) (?:{_A_KIND_OF_DISH}))(?=(?:e?s)?\b)").match(food, start)
+    if not found or _WHAT_IS_INSIDE.search(cue):
+        return None  # "nothing made with egg noodles" is about what is inside
+    dish, kind = found.group(), found.group().split(" ", 1)[-1]
+    the_one = re.search(r"\b(?:the|my|our|that|those) $", food[:start])
+    may_be_another = kind != "chicken" and (dish not in names or any(name != dish and name.endswith(f" {kind}") for name in names))
+    return None if not the_one and may_be_another and cue in ("no", "without", "zero", "minus") else dish
+
+
+def _read_list(food: str, position: int, mine: bool, tokens: set[str], cue: str, allergic: bool, names: list[str]) -> tuple[list[tuple[str, str]], int]:
     """Read "peanuts, dairy or soy" after a cue. Returns [(kind, word)] and where the list ends."""
     items: list[tuple[str, str]] = []
     end = position
@@ -534,8 +581,9 @@ def _read_list(food: str, position: int, mine: bool, tokens: set[str], anything:
         if not m:
             break
         if m.group(1):
-            items.append(("allergen", m.group(1)))
-            end = m.end()
+            dish = None if mine or allergic else _dish_named_after_it(food, m.start(1), cue, names)
+            items.append(("dish", dish) if dish else ("allergen", m.group(1)))
+            end = m.start(1) + len(dish) if dish else m.end()
             continue
         word = m.group(2)
         meant = _allergen_meant(word) if allergic else None
@@ -575,7 +623,7 @@ def _read_list(food: str, position: int, mine: bool, tokens: set[str], anything:
             end = m.end()
             continue
         named_one = re.search(r"\b(?:an?|another) $", food[position:m.start(2)])  # "without a doubt" is about no food
-        unknown = _unknown_food(food, m.start(2)) if anything and not named_one else None
+        unknown = _unknown_food(food, m.start(2)) if _AVOIDS_ANYTHING.fullmatch(cue) and not named_one else None
         if unknown:
             items.append(("unlisted", _singular(unknown.group())))
             end = unknown.end()
@@ -585,7 +633,7 @@ def _read_list(food: str, position: int, mine: bool, tokens: set[str], anything:
 
 
 def _read_restrictions(food: str, vocab: list[str]) -> tuple[dict[str, Any], str]:
-    _, tokens = _index(tuple(vocab))
+    menu, tokens = _index(tuple(vocab))
     data: dict[str, Any] = {"allergens": [], "my_allergens": [], "unchecked": [], "avoid_dishes": []}
 
     def record(items: list[tuple[str, str]], mine: bool) -> None:
@@ -630,7 +678,7 @@ def _read_restrictions(food: str, vocab: list[str]) -> tuple[dict[str, Any], str
         for m in re.finditer(pattern, food):
             record([("allergen", w) for w in re.findall(rf"\b(?:{_A})\b", m.group(1))], mine)
             food = _blank(food, *m.span())
-    for m in re.finditer(r"\b([a-z]{3,}) (?:allerg(?:y|ies)|intolerance|sensitivity)\b", food):  # "a mushroom allergy", "a penut allergy"
+    for m in re.finditer(r"\b([a-z]{3,}) (?:allerg(?:y|ies)|intolerance|sensitivity)\b(?! (?:to|of|towards)\b)", food):  # "a mushroom allergy", "a penut allergy"
         meant, word = _allergen_meant(m.group(1)), _singular(m.group(1))
         if meant or not (_is_stop(m.group(1)) or word in _NOT_FOOD or word in _HOW_BAD):
             record([("allergen", meant)] if meant else [("unlisted", word), *([("dish", word)] if word in tokens else [])], True)
@@ -640,7 +688,7 @@ def _read_restrictions(food: str, vocab: list[str]) -> tuple[dict[str, Any], str
             if food[m.start():m.end()].strip() != m.group().strip():
                 continue  # already understood as part of an earlier list
             allergic = bool(re.search(_ALLERGY, m.group()))
-            items, end = _read_list(food, m.end(), mine, tokens, bool(_AVOIDS_ANYTHING.fullmatch(m.group())), allergic)
+            items, end = _read_list(food, m.end(), mine, tokens, m.group(), allergic, [name for _, name in menu])
             if items:
                 record(items, mine)
                 food = _blank(food, m.start(), end)
@@ -675,22 +723,32 @@ def _read_restrictions(food: str, vocab: list[str]) -> tuple[dict[str, Any], str
 
 _RUPEES = r"(?:rs\.?|inr|₹)?\s*"
 _NOT_TIME = r"(?!\s*(?:min|mins|minute|minutes|people|persons|guests|friends)\b)"
-_MORE_THAN = r"(?:more than|over|above|beyond|past|higher than|greater than)"
+_MORE_THAN = r"(?:(?:a (?:rupee|paisa|penny) )?(?:more than|over|above|beyond)|past|higher than|greater than|north of)"
 _THE_MOST = (r"(?:(?:max(?:imum)?|highest|upper|top|spending|overall|total|absolute) )*(?:max(?:imum)?|ceiling|highest|(?<=\bmaximum )(?:total|amount|bill|spend|price|order(?: total)?)|"
              r"(?<=\bmax )(?:total|amount|bill|spend|price|order(?: total)?)|the most (?:that )?(?:i|we)(?:'ll| will| can| could| want to| would| am willing to)? (?:like to )?(?:pay|spend|go|afford)(?: for (?:it|this|everything|the order))?)")
 _LIMIT_BEFORE = re.compile(
-    r"\b(?:under|below|less than|within|up ?to|max(?:imum)?\.?(?: of)?|not more than|no more than|at most|cheaper than|(?:not|without) (?:exceeding|crossing)|"
-    r"(?:don't|do not|doesn't|does not|can't|cannot|can not|won't|will not|shouldn't|should not|mustn't|must not|may not|not|never) (?:want to |able to |to )?"
-    rf"(?:(?:spend|go|pay|cost|be|get|afford|come to|add up to|reach|total) {_MORE_THAN}|exceed|cross)|(?:not|nothing|no) {_MORE_THAN}|"
+    r"\b(?:under|below|south of|less than|within|up ?to|max(?:imum)?\.?(?: of)?|not more than|no more than|at most|cheaper than|(?:not|without) (?:exceeding|crossing|surpassing)|"
+    r"(?:don't|do not|doesn't|does not|can't|cannot|can not|won't|will not|shan't|shall not|shouldn't|should not|mustn't|must not|may not|refuse|loath|not|never) (?:want to |able to |to )?"
+    rf"(?:(?:spend|go|pay|cost|be|get|afford|come to|add up to|reach|total) {_MORE_THAN}|exceed|surpass|cross)|(?:not|nothing|no|never) {_MORE_THAN}|"
     rf"{_THE_MOST}(?: ?(?:of|is|=|:|at|should be|will be|must be))?|"
     r"(?:budget|limit|cap)(?:\s+(?:it|this|that|everything|(?:the|my|this) (?:order|total|bill|spending|cart)|for (?:the|my|this|today's) \w+|for today))?"
     rf"(?:\s+(?:of|is now|is|to|at|as|should be|will be))?)\s*(?:of\s+)?{_RUPEES}(\d{{2,6}})\b{_NOT_TIME}")
-_STRICTLY = re.compile(r"(?:under|below|less than|cheaper than)\b")  # "under 300" leaves out 300 itself. "Up to", "at most" and a budget include it
-_LIMIT_AFTER = re.compile(r"(?:₹|\brs\.?\s*|\b)(\d{2,6})\s*(?:rs|rupees|₹)?\s*(?:(?:is (?:my |the |our )?)?(?:max(?:imum)?|budget|limit|cap)|or less|or under|at most|tops|"
-                          r"is (?:all|the most) (?:i|we))\b")
+_STRICTLY = re.compile(r"(?:under|below|south of|less than|cheaper than)\b")  # "under 300" leaves out 300 itself. "Up to", "at most" and a budget include it
+_LIMIT_AFTER = re.compile(r"(?:₹|\brs\.?\s*|\b)(\d{2,6})\s*(?:rs|rupees|₹)?\s*(?:(?:is (?:my |the |our )?)?(?:max(?:imum)?|budget|(?:upper )?limit|cap|ceiling)|or less|or under|at most|tops|"
+                          r"is (?:all|the most|as (?:high|much|far) as) (?:i|we))\b")
+# "I'm not going to pay more than 300", "I can't afford anything over 300": only these words may stand in between. "I don't mind paying more" is no limit.
+_REFUSES = r"(?:\b(?:not|cannot|never|no|nothing|refuses?|loath)|n't)"
+_BETWEEN = (r"(?:want|able|going|gonna|willing|prepared|planning|allowed|supposed|to|be|have|need|get|me|us|anything|something|dish(?:es)?|that|which|it|the|a|any|total|bill|order|food|meal|delivery|"
+            r"i|i'm|i'll|i'd|we|we're|we'll|we'd|can|could|will|would|shall|should|way|ever|even|let|rather|like|is|are|for|at|all|up|go(?:es|ing)?|comes?|adds?|reach(?:es)?|take|takes|taking|spend(?:ing)?")
+_NOT_MORE_THAN = re.compile(rf"{_REFUSES}(?: {_BETWEEN}|pay(?:ing)?|costs?|costing|afford|put|use)){{1,8}}? {_MORE_THAN}\s*(?:of\s+)?{_RUPEES}(\d{{2,6}})\b{_NOT_TIME}")
+_IS_TOO = r"(?:is|are|would be|will be) (?:(?:just|way|simply|far|a bit|really|definitely) )*"
+_TOO_MUCH = re.compile(
+    rf"\b{_MORE_THAN}\s*{_RUPEES}(\d{{2,6}})\b{_NOT_TIME}(?: ?(?:rs|rupees))? {_IS_TOO}(?:too (?:much|expensive|high|costly|pricey|dear)|out of (?:(?:my|our|the) )?(?:budget|question|reach|range)|"
+    r"beyond (?:my|our|the) (?:budget|means|limit|reach)|not (?:ok|okay|possible|an option|allowed|acceptable)|unacceptable|unaffordable)\b")
 _LIMIT_FOR = re.compile(rf"\b(?:for|with|in)\s+(?:(?:rs\.?|inr|₹)\s*(\d{{2,6}})\b|(\d{{2,6}})\s*(?:rs|rupees)\b)|\bfor (\d{{3,6}})\b{_NOT_TIME}(?!\s*(?:pm|am|o'clock|days|of us)\b)")
 _LIMIT_HAVE = re.compile(  # "I only have 500", "I've got 500 rupees", "I want to spend around 500"
-    rf"\b(?:(?:only|just) (?:have|got|spend)|(?:have|got|spend) (?:only|just)|spend(?: (?:around|about|up ?to))?) {_RUPEES}(\d{{2,6}})\b{_NOT_TIME}|"
+    rf"\b(?:(?:only|just) (?:have|got|spend|afford|pay)|(?:have|got|spend|afford|pay) (?:only|just)|spend(?: (?:around|about|up ?to))?|willing to (?:pay|spend)(?: up ?to)?|"
+    rf"all (?:that )?(?:i|we)(?:'ve got| have(?: got)?| can (?:spend|afford|pay)| want to (?:spend|pay)) is) {_RUPEES}(\d{{2,6}})\b{_NOT_TIME}|"
     r"\b(?:i|we)(?:'ve)?(?: have)?(?: got)?(?: only| just)? (?:(?:rs\.?|inr|₹)\s*(\d{2,6})\b|(\d{2,6})\s*(?:rs|rupees)\b)|"
     r"\b(?:i|we)(?:'ve| have)(?: got)? (\d{3,5})(?= ?(?:$|[.,!?;)]|(?:with|on) (?:me|us)\b|(?:left|today|now|please|and|so|to spend|in (?:cash|total|all))\b))")
 # "A pizza around 300", "my budget is about ₹500": the careful reading. Genie says which limit it uses, so more is one sentence away.
@@ -746,7 +804,15 @@ _ONLY_THOSE = re.compile(  # "only those under 110 please": of the list on the s
 _KEEP_TOTAL = re.compile(r"\bkeep (?:it|(?:the |my )?(?:total|order|bill|price))\b")
 _ETA = re.compile(r"(?:\b(?:in|within|under|below|by|before|at most|up ?to|max(?:imum)?\.?(?: of)?|(?:less|faster|quicker|sooner|(?:not|no) (?:more|longer|later)) than)\s+"
                   r"(?:(?:the|next|about|around|just|only|under|less than|at most|max(?:imum)?|up ?to)\s+)*(\d{1,3})\s*-?\s*(?:min|mins|minute|minutes)\b)|"
-                  r"(?:\b(\d{1,3})\s*-?\s*(?:min|mins|minute|minutes)\s+(?:max|or less|delivery|tops)\b)")
+                  r"(?:\b(\d{1,3})\s*-?\s*(?:min|mins|minute|minutes)\s+(?:max(?:imum)?|or (?:less|under)|delivery|tops|at (?:the )?(?:most|latest)|is (?:my|our) (?:limit|max(?:imum)?)|"
+                  r"is (?:all|the most|the longest|as long as) (?:i|we))\b)")
+_MINUTES = r"(\d{1,3})\s*-?\s*(?:min|mins|minute|minutes)\b"
+_LONGER_THAN = r"(?:(?:more|longer|later|slower) than|over|above|beyond|past)"
+_ETA_IN_WORDS = (  # "I can't wait more than 30 minutes", "anything over 30 minutes is too long", "I've only got 30 minutes"
+    re.compile(rf"{_REFUSES}(?: {_BETWEEN}|wait(?:ing)?|sit(?:ting)?|hang(?:ing)?|around|here|arrives?|gets)){{0,8}}? {_LONGER_THAN} {_MINUTES}"),
+    re.compile(rf"\b{_LONGER_THAN} {_MINUTES} {_IS_TOO}(?:too (?:long|much|late|slow)|out of the question|not (?:ok|okay|possible|an option|acceptable)|unacceptable)\b"),
+    re.compile(rf"\b(?:(?:only|just) (?:have|got|wait|spare)|(?:have|got|wait|spare) (?:only|just)|(?:i|we) (?:can|could) (?:wait|spare)(?: for| up ?to)?|(?:i|we)(?:'ve| have)(?: got)?|"
+               rf"all (?:i|we)(?:'ve got| have(?: got)?| can (?:wait|spare)) is|(?:my|our) (?:lunch |tea |coffee )?(?:break|lunch) (?:is|lasts)(?: only| just)?) {_MINUTES}"))
 _SOONER_THAN = re.compile(r"\b(?:under|below|before|(?<!no )(?<!not )(?:less|faster|quicker|sooner) than)\b")
 
 
@@ -777,7 +843,7 @@ def _read_limits(body: str, question: bool) -> dict[str, Any]:
     if unwanted:  # "don't raise the limit to 500"
         amounts = _blank(amounts, *unwanted.span())
     amounts = _FROM_THE_OLD.sub("", amounts)
-    for pattern in (_LIMIT_BEFORE, _LIMIT_AFTER, _LIMIT_FOR, _LIMIT_HAVE, _LIMIT_RAISE, _LIMIT_ABOUT):
+    for pattern in (_LIMIT_BEFORE, _LIMIT_AFTER, *(() if question else (_NOT_MORE_THAN, _TOO_MUCH)), _LIMIT_FOR, _LIMIT_HAVE, _LIMIT_RAISE, _LIMIT_ABOUT):
         m = None if pattern is _LIMIT_ABOUT and _ASKS_THE_PRICE.match(body) else pattern.search(amounts)
         amount = next((int(g) for g in m.groups() if g), None) if m else None
         if amount and (amount > 25 or _LIMIT_WORDS.search(amounts) or _SMALL_AMOUNT.search(amounts)):
@@ -788,13 +854,15 @@ def _read_limits(body: str, question: bool) -> dict[str, Any]:
     if "max_total" in data:
         if _ITEM_SCOPE.search(body):
             data["limit_scope"] = "item"
-        elif _ORDER_SCOPE.search(body) or pattern is _LIMIT_HAVE:
+        elif _ORDER_SCOPE.search(body) or pattern in (_LIMIT_HAVE, _NOT_MORE_THAN, _TOO_MUCH):
             data["limit_scope"] = "order"
     else:
         data["limit_wish"] = wish
     m = _ETA.search(body)
     if m:  # times are whole minutes too, so "under 40 minutes" is "within 39"
         data["max_eta_minutes"] = max(5, min(240, int(m.group(1) or m.group(2)) - bool(_SOONER_THAN.search(m.group()))))
+    elif not question and (m := next(filter(None, (pattern.search(body) for pattern in _ETA_IN_WORDS)), None)):
+        data["max_eta_minutes"] = max(5, min(240, int(m.group(1))))
     return data
 
 
@@ -960,7 +1028,7 @@ _REMINDS = re.compile(
     rf"(?=(?:the|a|an|{_NUM}) (?!.*\b(?:limit|budget|allerg\w*|diet)\b)))|you (?:didn't|did not) (?=(?:add|order|get|include|remove|swap|change|make)\b))")
 _THE_PAST = re.compile(  # "I had a dosa yesterday" orders nothing
     r"\b(?:i|we|you|genie|they|he|she|my \w+)(?:'ve|'d)? (?:(?:have|has|had|already|just|once|also|only|accidentally|wrongly) )*"
-    r"(?:ordered|had|ate|eaten|tried|added|bought|removed|cooked|made|gave|sent|brought|delivered|received)\b(?! (?:to|better|enough)\b)"
+    r"(?:ordered|had|ate|eaten|tried|added|bought|removed|cooked|made|gave|sent|brought|delivered|received)\b(?! (?:to|better|enough|up)\b)"
     r"[^,.;:!?]*?(?=$|[,.;:!?]|\b(?:so|but|and|now|then)\b)|"
     r"\b(?:the|my|that|this) (?:[a-z]+ ){1,3}(?:was|were|wasn't|weren't)\b[^,.;:!?]*?(?=$|[,.;:!?]|\b(?:so|but|and|now|then)\b)")
 _QUESTION_START = re.compile(
@@ -1153,7 +1221,7 @@ _REMOVE = re.compile(
     r"\b(?:remove|delete|take (?:out|off|away)|throw (?:out|away)|get rid of|drop|scrap|lose)\b\s*(.*)|"
     r"^\s*(?:please )?cancel\s+(the .+|my .+|it|that)|\b(?:don't|do not|no longer) (?:want|need)\s+((?:the|my|that)\s+.+|"
     r"(?:it|this|that|them|these|those)(?= *(?:$|[,.;!]|(?:any ?more|now|please|after all)\b)))|"
-    r"\b(?:take|throw)\s+((?:the|my|that)\s+.+?|it|that|them)\s+(?:out|off|away)\b")
+    r"\b(?:take|throw)\s+((?:the|my|that)\s+.+?|it|that|them)\s+(?:out|off|away)\b|\bleave\s+((?:the|my|that)\s+.+?)\s+off\b")
 # These words remove a dish only if one is named: "forget the dosa", "the dosa can go", "dosa out".
 _REMOVE_TOO = re.compile(r"\b(?:clear|scratch|ditch|nix|dump|bin|axe|forget(?: about)?|cancel|undo|take back|not having|do without|did without|manage without)\s+((?:the|my|that|those|both|all)\s+.+)|"
                          r"\b(?:the|my|that) (.+?) (?:can|should|must|has to|needs to) go\b|^\W*(?:the |my )?([a-z ]+?) out[\s.!]*$")
@@ -1171,6 +1239,197 @@ _IF_IT_HAS = re.compile(
 _IF_IT_IS = re.compile(
     rf"\b(?P<if>if|in case|when|unless|as long as|provided) {_THE_DISH}(?:'s| is| are|(?P<not> isn't| aren't))(?P<none> not)? "
     rf"(?P<what>(?:(?:pure|strictly) )?(?:veg|vegetarian|jain|vegan|eggetarian)|(?:{_A})[ -]free)\b[\s,]*(?:then )?", re.IGNORECASE)
+# Everyday ways to order a dish without something: "with the peanuts removed", "but leave out the eggs", "w/o nuts". All of them mean "without".
+_INGREDIENT = rf"(?:{_A}|(?:{'|'.join(sorted(_UNLISTED))})(?:e?s)?)"
+_INGREDIENTS = rf"{_INGREDIENT}(?:(?:,? and |,? or |, | & )(?:(?:the|any|all) )?{_INGREDIENT})*"
+_THE = r"(?:(?:all|any|all of) )?(?:(?:the|those|these|its|their) )?"
+_AND_THEN = r"(?P<stop>[,;.] ?)?(?:\b(?:and|but|so|then|also|please|kindly|just) )*"
+_THE_COOK = r"(?:them|the (?:kitchen|restaurant|chef|cook))"
+_ITS_END = (r"(?= ?(?:$|[,.;:!?)]|(?:please|pls|for|and|but|or|too|also|at|under|below|within|up|with|because|cos|since|as|i|i'm|we|he|she|they|it|my|thanks?|if|so|then|today|tonight|now|"
+            r"completely|entirely|from (?!(?:it|them|that|this|the|my)\b))\b))")
+_IS_LEFT_OUT = re.compile(
+    rf"{_AND_THEN}(?:\b(?:with|where|having|(?:that|which) (?:has|have|had)(?: had)?|(?:only )?(?:if|as long as|so long as|provided(?: that)?)|(?:i|we)(?: want| need|'d (?:like|prefer|want)| would (?:like|prefer))|have|get|"
+    rf"(?:make|be) (?:sure|certain)(?: that)?|see(?: to it)? that|ensure(?: that)?|(?:ask|tell) {_THE_COOK} to (?:have|get)) )?\b{_THE}(?P<what>{_INGREDIENTS}) "
+    r"(?:(?:(?:is|are|be|being|to be|should be|must be|needs? to be|(?:has|have) to be|(?:has|have) been) )?(?:(?:all|completely|entirely) )?"
+    r"(?:(?:left|taken|kept|picked|cut|stripped) (?:out|off|away)|removed|omitted|excluded|eliminated|skipped|avoided|dropped|banned|banished|not (?:included|wanted|needed|required|allowed|welcome))|"
+    r"(?:must|should|can|has to|have to|needs? to) go)\b(?: (?:from|of|off) (?:it|them|that|this)\b)?", re.IGNORECASE)
+_LEAVE_IT_OUT = re.compile(
+    rf"{_AND_THEN}(?:\b(?:(?:ask|tell) {_THE_COOK} to|(?:have|let) {_THE_COOK}|(?:i|we)(?: want|'d like| would like) (?:you|them) to|you (?:can|must|should|may|have to|need to)|(?:i|we) (?:don't|do not) (?:want|need)) )?"
+    rf"\b(?:(?:(?:remove|omit|exclude|skip|drop|lose|ditch|nix|scrap|eliminate|cut|hold(?: back| on)?|(?:leave|take|cut|pick|strip|keep) (?:out|off|away)) |(?<=want |need )){_THE}(?P<what>{_INGREDIENTS})|"
+    rf"(?:leave|take|cut|pick|strip|keep) {_THE}(?P<these>{_INGREDIENTS}) (?:out|off|away))\b(?: (?:from|of|off|in) (?:it|them|that|this)\b)?{_ITS_END}", re.IGNORECASE)
+_OUT_OF_A_DISH = re.compile(rf"\b(?:leave|keep) (?P<what>{_THE}{_INGREDIENTS}) (?:out of|off(?: of)?|away from) (?=(?:my|our|the|that|this|a|an)\b)", re.IGNORECASE)
+_NOT_WITH = re.compile(rf"{_AND_THEN}\bnot with {_THE}(?P<what>{_INGREDIENTS})\b{_ITS_END}", re.IGNORECASE)
+_WITH_IT_REMOVED = re.compile(r"\bwith (?:(?:all|any) )?(?:(?:the|its) )?(?!(?:everything|anything|it|them|that|this|limits?|budget)\b)(?P<what>[a-z]+(?: [a-z]+)?) (?:left out|taken out|removed|omitted|excluded)\b", re.IGNORECASE)
+_MAKE_IT_SO = re.compile(rf"{_AND_THEN}\bmake (?:it|that|them|this|mine) (?=(?:without|with no|{_INGREDIENT}[ -]free)\b)", re.IGNORECASE)
+_UNLESS_MADE_WITH = re.compile(r"\bunless (?:there(?:'s| is| are)|(?:it|this|that|they)(?:'s|'re| is| are) (?:made|cooked|prepared|served|topped|filled) (?:with|in|using|from)) ", re.IGNORECASE)
+_THERE_SHOULD_BE_NONE = re.compile(r"\bthere (?:shouldn't|should not|mustn't|must not|can't|cannot|had better not|better not) be (?:any )?", re.IGNORECASE)
+_NOT_ONE = re.compile(rf"\bnot (?:a|one) single (?={_INGREDIENT}\b)", re.IGNORECASE)
+_LEAVE_IT_IN = re.compile(rf"{_AND_THEN}\b(?:don't|do not|never) (?:leave out|skip|omit|exclude|hold|drop|remove|forget|cut) {_THE}(?P<what>{_INGREDIENTS})\b{_ITS_END}", re.IGNORECASE)
+_NOT_THAT = re.compile(  # "don't leave out the eggs", "are the peanuts left out?", "I don't want the eggs removed"
+    r"(?:\b(?:not|never|why|cannot|can|could|are|were|is|was|did|does|do|will|would)|n't)(?: [a-z']+){0,2} ?$|\b(?:i|we|he|she|they) (?:must|should|(?:have|has|need|needs|got|ought|try|tries) to) $", re.IGNORECASE)
+_AN_EDIT_BEFORE = re.compile(  # "remove the dosa and leave out the eggs", "from the lemon rice, remove the peanuts": about the cart
+    r"\b(?:remove|delete|drop|cancel|clear|empty|track)\b[^.;!?]*$|^\W*(?:(?:and|but|then|please|so) )*(?:from|in|inside|off|on|for|with) (?:the|my|that|this)\b[^,;]*,? ?$", re.IGNORECASE)
+_NO_WISH_YET = _SMALL_WORDS | set("""hey hi hello now just also can could would will you kindly actually wait oh hmm sorry one more thing last first next instead maybe perhaps we want need to like the my
+your order cart food dish it that this in from of on for let lets me go ahead place do""".split())  # noqa: SIM905 - like _STOP
+
+
+def _said_as_without(text: str) -> str:
+    """"A lemon rice with the peanuts removed", "a dosa, but leave out the eggs" -> "a lemon rice without peanuts", "a dosa, without eggs".
+
+    A command on its own ("remove the peanuts") stays as it is: only the cart shows what it is about.
+    """
+    if not _NAMES_AN_INGREDIENT.search(text) and " with " not in text.lower():
+        return text
+    text = re.sub(r"\s+", " ", text.replace("’", "'"))
+    text = re.sub(r"\bw/ ?o(?:ut)?\b", "without", text, flags=re.IGNORECASE)
+    text = _NOT_ONE.sub("no ", _THERE_SHOULD_BE_NONE.sub("there should be no ", _UNLESS_MADE_WITH.sub("unless it has ", text)))
+
+    def without(found: re.Match[str]) -> str:
+        what = found["what"] or found.groupdict().get("these")
+        return f"{(found.groupdict().get('stop') or '').strip()} without {what}"
+
+    def after_a_wish(found: re.Match[str], instead: str) -> str:
+        before = found.string[:found.start()]
+        a_wish = set(re.findall(r"[a-z0-9]+", before.lower())) - _NO_WISH_YET and not _AN_EDIT_BEFORE.search(before) and not _NOT_THAT.search(before)
+        return instead if a_wish else found.group()
+
+    text = _IS_LEFT_OUT.sub(lambda m: m.group() if _NOT_THAT.search(m.string[:m.start()]) else without(m), text)
+    text = _WITH_IT_REMOVED.sub(lambda m: m.group() if _NOT_THAT.search(m.string[:m.start()]) else f"without {m['what']}", text)
+    text = _LEAVE_IT_IN.sub(lambda m: f" with {m['what']}", _NOT_WITH.sub(without, text))
+    text = _OUT_OF_A_DISH.sub(lambda m: m.group() if _NOT_THAT.search(m.string[:m.start()]) else f"take {m['what']} out of ", text)
+    text = _LEAVE_IT_OUT.sub(lambda m: after_a_wish(m, without(m)), text)
+    return _MAKE_IT_SO.sub(lambda m: after_a_wish(m, f"{(m['stop'] or '').strip()} "), text).strip()
+
+
+# Everyday ways to swap a dish, brought to one form: "swap the dosa for a lemon rice".
+_GET = (r"(?:(?:please|kindly|just|maybe|can|could|may|would|i|we|you|i'd|i'll|i'm|we'd|we'll|let's|let|have|rather|like|love|want|need|prefer|take|get|give|bring|order|add|put|make|send|try|do|go|for|with|having|"
+        r"me|us|it|that|in|to) )*")
+_THIS_ONE = rf"(?!{_INGREDIENTS}(?: ?[,.;:]| and\b| but\b))(?:the |my |that |those |an? |both |all )?(?!(?:usual|same|order|cart|delivery|payment|everything|all|time)\b)[^,.;:!?]+?"
+_THE_OTHER = r"(?:an?|the|one|two|three|some|something|\d{1,2}) [^,;:!?]+?"
+_BEFORE_IT = r"^(?P<before>\W*(?:(?:ok|okay|actually|and|but|so|hey|hi|genie|please|no|wait|hmm|also|then|now|i changed my mind|on second thoughts?)\b\W*)*)"
+_A_SWAP = [re.compile(pattern, re.IGNORECASE) for pattern in (
+    rf"{_BEFORE_IT}(?:(?:can|could|may) (?:i|we|you) (?:please )?(?:have|get|order|give me|get me) )?(?:instead of|in place of|rather than|in lieu of) (?P<old>{_THIS_ONE})(?:, ?| (?={_GET}(?<= )))(?P<get>{_GET})(?P<new>{_THE_OTHER})(?P<end>[.!?]*)$",
+    rf"{_BEFORE_IT}(?:drop|cancel|scrap|remove|delete|skip|lose|ditch|forget|leave out|take (?:off|out)|not?) (?P<old>{_THIS_ONE})(?:[,;.]| and| but)+ (?P<get>{_GET})(?P<new>{_THE_OTHER}) instead(?: please)?(?P<end>[.!?]*)$",
+    rf"{_BEFORE_IT}(?P<get>{_GET})substitute (?P<new>(?:an?|some|one|two) [^,;:!?]+?) for (?P<old>(?:the|my|that) [^,.;:!?]+?)(?P<end>[.!?]*)$",
+    rf"{_BEFORE_IT}(?P<get>{_GET})turn (?P<old>(?:the|my|that) [^,.;:!?]+?) into (?P<new>{_THE_OTHER})(?P<end>[.!?]*)$",
+    rf"{_BEFORE_IT}(?P<get>(?:(?:please|can you|could you|let's) )?)make (?P<old>(?:the|my|that) (?!an? )(?:(?!\b(?:and|or|but)\b)[a-z ])+?) (?P<new>an? (?!(?:regular|large|special|combo|small|big|bigger|double|single|triple|half|full|few|little|bit|couple|"
+    rf"lot|spicy|mild|larger|smaller|one)\b)[a-z ]+?)(?P<end>[.!?]*)$",
+    rf"{_BEFORE_IT}(?P<get>)(?P<old>(?:the|my|that) [a-z ]+?) out,? (?:and )?(?P<new>{_THE_OTHER}) in(?P<end>[.!?]*)$")]
+_IN_PLACE_OF = re.compile(r"\b(?:in place of|rather than|in lieu of) (?=(?:the|my|that|those|an?) )", re.IGNORECASE)
+_RATHER_THAN = re.compile(r"(?P<a_wish>\b(?:rather|sooner|prefer) (?:have |get |order |take |try |eat |go for |like )?(?:an?|the|some|one|two) [^,.;:!?]+?) (?:than|over) (?=(?:the|my|that|those) )", re.IGNORECASE)
+_HOW_ABOUT = re.compile(r"\b(?:how|what) about (?=(?:an?|the|some) [^?]*\binstead of\b)", re.IGNORECASE)
+
+
+def _said_as_a_swap(text: str) -> str:
+    """"Instead of the dosa, a lemon rice", "drop the dosa and get a lemon rice instead" -> "swap the dosa for a lemon rice"."""
+    for pattern in _A_SWAP:
+        said = pattern.match(text)
+        if said and (pattern is not _A_SWAP[0] or said["get"] or "," in text[said.end("old"):said.start("new")]):
+            return f"{said['before']}{'can you ' if '?' in said['end'] else ''}swap {said['old'].strip()} for {said['new']}{said['end']}"
+    text = _RATHER_THAN.sub(r"\g<a_wish> instead of ", _IN_PLACE_OF.sub("instead of ", text))
+    return _HOW_ABOUT.sub("can i get ", text)
+
+
+# Everyday ways to change the cart, brought to the forms that the reader below knows: "knock one off" -> "remove one".
+_PLEASE = r"(?P<end>(?:,? (?:please|pls|then|now|instead|thanks|if you can))*[\s.!?]*)$"
+_NO_DISH = (r"(?:orders?|cart|basket|payment|delivery|restaurant|budget|limit|address|card|code|rest|others?|items?|total|bill|price|time|spice|food|meal|breakfast|lunch|dinner|"
+            r"idea|plan|place|app|table|deal|offer|coupon|tip|menu|list|kitchen|phone|account|profile|allerg\w*|rules?|question|"
+            r"and|but|or|then|if|unless|when|while|because|since|is|are|was|were|isn't|aren't|not|for|with|a|an|instead)")
+_THAT_DISH = rf"(?P<dish>(?:the|my|that|those) (?:(?!\b{_NO_DISH}\b)[a-z' ]){{1,40}}?)"
+_PLATES = r"(?: (?:portions?|plates?|servings?|pieces?|helpings?|nos\.?|pcs))"
+_OF_THEM = rf"(?:{_PLATES}| of (?:them|those|these|it|that))"
+_I_WANT = (r"(?:(?:i|we)(?:'d| would|'ll| will)? ?(?:(?:really|only|just|actually) )*(?:like(?: to have)?|take|want|need|said|say|meant|have|do|get|go (?:with|for))|(?:can|could|may) (?:i|we) (?:(?:do|have|get|make it) )?|(?:let's )?(?:do|have|get|go (?:with|for))|"
+           r"sorry|oops|rather|only|just|i think)")
+_TOOK_OFF = r"(?:(?:can|could) (?:you|we) (?:please )?)?(?:take|knock|get rid of|lose|subtract|minus|deduct|strike|scratch|drop|remove|cut|shave|scrap|skip)"
+_NOT_THAT_MANY = re.compile(rf"^\W*{_NUM} (?:won't do|isn't enough|is not enough|is too (?:many|few|much|little))[,;.:]? (?:so |then |please |just )*(?=\S)", re.IGNORECASE)
+_PUT_IN = re.compile(r"\b(?:throw|toss|chuck|pop|stick|tack|squeeze|slip) (?:in|on) (?=(?:an?|the|some|one|two|three|another)\b)", re.IGNORECASE)
+_AN_EDIT = [(re.compile(pattern, re.IGNORECASE), known) for pattern, known in (
+    (rf"^(?P<before>)\W*(?:on second thoughts?|i changed my mind|i've changed my mind|no,? wait),? (?P<n>{_NUM}){_PLEASE}", "i need {n}{end}"),
+    (rf"{_BEFORE_IT}(?:(?:{_I_WANT}|make (?:it|that)),? )*(?P<n>{_NUM})(?:{_PLATES}| ?x| times)(?:,? (?:not|instead of|rather than|and not) (?:just |only )?{_NUM})?{_PLEASE}", "make it {n}{end}"),
+    (rf"{_BEFORE_IT}(?:(?:{_I_WANT}|make (?:it|that)),? )*(?P<n>{_NUM}),? (?:not|instead of|rather than|and not) (?:just |only )?{_NUM}{_PLEASE}", "i need {n}{end}"),
+    (rf"{_BEFORE_IT}(?:x ?|times |qty:? |quantity:? )(?P<n>{_NUM}){_PLEASE}", "make it {n}{end}"),
+    (rf"{_BEFORE_IT}(?:from |change )?{_NUM} to (?P<n>{_NUM}){_PLEASE}", "make it {n}{end}"),
+    (rf"{_BEFORE_IT}(?:- ?(?P<n>{_NUM})|(?P<m>{_NUM}) too many){_PLEASE}", "remove {n}{m}{end}"),
+    (rf"{_BEFORE_IT}{_THAT_DISH} should be (?P<n>{_NUM}){_PLEASE}", "make {dish} {n}{end}"),
+    (rf"{_BEFORE_IT}(?P<dish>(?:the )?[a-z' ]{{3,}}?) alone{_PLEASE}", "only {dish}{end}"),
+    (rf"{_BEFORE_IT}(?:i|we)(?:'d like| want| need|'d prefer| would like)? ?(?:to have |have )?{_THAT_DISH} (?:be |to be )?(?:gone|out|off|away|removed|deleted|cancell?ed|dropped|taken (?:out|off)){_PLEASE}", "remove {dish}{end}"),
+    (rf"{_BEFORE_IT}(?:have )?{_THAT_DISH} (?:(?:is|should be|must be|needs to be|has to be|to be) )?(?:off|removed|deleted|cancell?ed|dropped|taken (?:out|off)){_PLEASE}", "remove {dish}{end}"),
+    (rf"{_BEFORE_IT}(?:(?:clear|empty|cancel|remove|delete|bin|drop|scrap|discard|wipe) (?:everything|(?:the )?(?:whole )?(?:lot|cart|basket|thing))|wipe (?:it|all))(?: (?:out|clean))?{_PLEASE}", "clear the cart{end}"),
+    (rf"{_BEFORE_IT}(?:keep|leave) (?:just |only )?(?P<n>{_NUM}){_OF_THEM}?{_PLEASE}", "make it {n}{end}"),
+    (rf"{_BEFORE_IT}(?P<n>{_NUM}) (?P<what>(?!of\b)[a-z' ]{{3,}}?) only{_PLEASE}", "only {n} {what}{end}"),
+    (rf"{_BEFORE_IT}{_NUM} is (?P<n>{_NUM}) too many{_PLEASE}", "remove {n}{end}"),
+    (rf"{_BEFORE_IT}(?:(?:my|our) \w+|he|she|they) (?:wants?|needs?|would like|will have) (?:one|a portion|a plate) (?:too|as well|also){_PLEASE}", "one more{end}"),
+    (rf"{_BEFORE_IT}cancel (?P<dish>(?!(?:orders?|cart|delivery|it|that|this|them|these|those|everything|all|the|my|our|a|an|any|payment|checkout|last|previous|both|please|pls|now|then|instead|thanks|if|option|number|{_NUM})\b)"
+     rf"[a-z' ]{{3,}}?){_PLEASE}", "remove the {dish}{end}"),
+    (rf"{_BEFORE_IT}(?:the [a-z' ]+? (?:stays?|can stay),? (?:and |but )?)?{_THAT_DISH} (?:goes|must go|can go|should go|has to go){_PLEASE}", "remove {dish}{end}"),
+    (rf"{_BEFORE_IT}(?:i|we)(?:'ll| will) (?:just|only) (?:have|take|keep) {_THAT_DISH}{_PLEASE}", "only {dish}{end}"),
+    (rf"{_BEFORE_IT}(?:clear|empty|reset|scrap) (?:my|the|this|that|our) (?:whole |entire )?order{_PLEASE}", "clear the cart{end}"),
+    (rf"{_BEFORE_IT}(?:let's |let us |i want to |we should |can we )?(?:begin|start) (?:again|anew|afresh|all over)(?: again)?{_PLEASE}", "clear the cart{end}"),
+    (rf"{_BEFORE_IT}(?:{_I_WANT},? )+(?P<n>{_NUM})(?:,? (?:is|are|would be|will be) (?:enough|plenty|better|fine|good|perfect|great))?{_PLEASE}", "i need {n}{end}"),
+    (rf"{_BEFORE_IT}(?P<n>{_NUM}) (?:is|are|would be|will be|sounds?) (?:enough|plenty|better|fine|good|perfect|great){_PLEASE}", "i need {n}{end}"),
+    (rf"{_BEFORE_IT}{_TOOK_OFF} (?P<n>{_NUM}){_OF_THEM}?(?: (?:off|out|away))?{_PLEASE}", "remove {n}{end}"),
+    (rf"{_BEFORE_IT}(?:that's|this is|it's|that is) (?P<n>{_NUM}) too many{_PLEASE}", "remove {n}{end}"),
+    (rf"{_BEFORE_IT}(?P<n>{_NUM}){_OF_THEM} (?:can|must|should|has to|have to) go{_PLEASE}", "remove {n}{end}"),
+    (rf"{_BEFORE_IT}{_THAT_DISH} (?:is|are) (?P<n>{_NUM}) too many{_PLEASE}", "remove {n} {dish}{end}"),
+    (rf"{_BEFORE_IT}(?:(?:can|could) you |let's )?(?:up|drop|scale|go|bring|take|bump|trim|put|push|knock|crank|cut)(?: (?:it|that|this|them|{_THAT_DISH}))?(?: (?:up|down|back))? to (?P<n>{_NUM}){_OF_THEM}?{_PLEASE}", "change {it} to {n}{end}"),
+    (rf"{_BEFORE_IT}a (?:second|third|fourth) (?:one|portion|plate|serving){_PLEASE}", "one more{end}"),
+    (rf"{_BEFORE_IT}(?:(?:i|we)(?:'d| would|'ll| will)? ?(?:rather |like to |want to |have to |need to )?|let's |(?:can|could|would) you |(?:can|could) we )?(?:kill|eliminate|strike(?: off| out)?|cross (?:off|out)|scratch(?: off| out)?|"
+     rf"pull|do away with|pass on|axe|dispense with|rule out|give up on|skip|leave out|take (?:out|off)|lose|drop|remove|delete|cancel|scrap|not have|do without|manage without|live without|go without|get rid of|dispose of|chuck(?: out)?|bin) {_THAT_DISH}"
+     rf"(?: (?:off|out)(?: of (?:it|this|that|the order|my order))?| (?:from|off) (?:the|my) (?:list|order|cart)| off (?:the|my) (?:list|order|cart))?{_PLEASE}", "remove {dish}{end}"),
+    (rf"{_BEFORE_IT}(?:please )?(?:cross|strike|scratch|leave|take|pull|knock|kick|cut|get) {_THAT_DISH} (?:off|out)(?: of (?:it|this|that|(?:the|my) (?:order|cart|basket))| (?:the|my) (?:list|order|cart))?{_PLEASE}", "remove {dish}{end}"),
+    (rf"{_BEFORE_IT}(?:can|could|should) {_THAT_DISH} be (?:removed|taken (?:out|off)|dropped|deleted|cancelled|canceled|left out){_PLEASE}", "can you remove {dish}{end}"),
+    (rf"{_BEFORE_IT}(?:throw|chuck|toss|bin|scrap|dump|forget|lose|drop|wipe) (?:it all|everything|all of (?:it|them|that)|the lot|the whole (?:thing|lot|cart|order))(?: (?:out|away))?{_PLEASE}", "clear the cart{end}"))]
+# What is said about a dish asks for the same only if nothing follows: "my friend doesn't want the dosa", but "..., make it a vada" is a swap.
+_SAID_ABOUT_IT = [(re.compile(pattern, re.IGNORECASE), known) for pattern, known in (
+    (rf"{_BEFORE_IT[:-1]}+)(?:(?:i|we|my|our|the|that|this|about|as for|not|he|she|they)\b[a-z' ]{{0,60}}? )??{_THAT_DISH}(?:[,;:.]| so| and)+ (?:please |just |so |and |can you |could you |then )*"
+     rf"(?:remove|delete|drop|cancel|scrap|lose|take|leave|skip) (?:it|that|them)(?: (?:out|off|away))?{_PLEASE}", "remove {dish}{end}"),
+    (rf"{_BEFORE_IT}(?:(?:there(?:'s| is) )?no need (?:for|of)|no thanks to|(?:i'm|i am|we're|we are) (?:good|fine|ok|okay) without|(?:i'm |i am |we're |we are )?(?:not feeling|over|done with|bored of|tired of)|"
+     rf"(?:i|we)(?:'ve| have)? ?(?:changed (?:my|our) minds? about|decided against)|hold off on|withdraw|uncheck|untick|deselect|discard) {_THAT_DISH}(?: any ?more)?{_PLEASE}", "remove {dish}{end}"),
+    (rf"{_BEFORE_IT}let {_THAT_DISH} go{_PLEASE}", "remove {dish}{end}"),
+    (rf"{_BEFORE_IT}{_THAT_DISH} (?:is|are|will be|would be) (?:enough|plenty|sufficient){_PLEASE}", "only {dish}{end}"),
+    (rf"{_BEFORE_IT}(?:i|we) (?:won't|will not) (?:need|want|be needing|be having|have|take) {_THAT_DISH}{_PLEASE}", "remove {dish}{end}"),
+    (rf"{_BEFORE_IT}never ?mind {_THAT_DISH}{_PLEASE}", "remove {dish}{end}"),
+    (rf"{_BEFORE_IT}{_THAT_DISH} (?:was|is) (?:a mistake|an accident|not (?:meant|supposed) to be there){_PLEASE}", "remove {dish}{end}"),
+    (rf"{_BEFORE_IT}(?:i|we) (?:added|ordered|put in|picked|chose) {_THAT_DISH} (?:by (?:mistake|accident)|accidentally){_PLEASE}", "remove {dish}{end}"),
+    (rf"{_BEFORE_IT}(?:he|she|they|(?:my|our) \w+|nobody|no one|none of us) (?:doesn't|does not|don't|do not|no longer)? ?(?:wants?|needs?) {_THAT_DISH}(?: any ?more)?{_PLEASE}", None),
+    (rf"{_BEFORE_IT}{_THAT_DISH} (?:isn't|is not|aren't|are not|is no longer|are no longer) (?:needed|wanted|required|necessary)(?: any ?more)?{_PLEASE}", "remove {dish}{end}"),
+    (rf"{_BEFORE_IT}(?:i|we)(?:'ve| have) gone off {_THAT_DISH}{_PLEASE}", "remove {dish}{end}"),
+    (rf"{_BEFORE_IT}(?:i|we) can (?:do|manage|live|go) without {_THAT_DISH}{_PLEASE}", "remove {dish}{end}"),
+    (rf"{_BEFORE_IT}(?:(?:i|we)(?:'ll have|'ll take| want|'d like) |give me |keep )?(?:everything|all|all of it) (?:but|except(?: for)?|apart from|besides) {_THAT_DISH}{_PLEASE}", "remove {dish}{end}"))]
+_TWO_OF_THE = re.compile(rf"\b(?!(?:one|1|a|an)\b)(?P<n>{_NUM}) of (?:the|your) (?!(?:first|second|third|last|same|options?|dish(?:es)?|above|cheapest|best|top|ones?|two|three|items?|things?|menu|following|most|spic\w*|mild\w*|"
+                         r"list|restaurants?|places?|people|family|kids|day|order|orders|usual)\b)(?=[a-z]{3})", re.IGNORECASE)
+_AN_EXTRA = re.compile(r"\ban extra (?!(?:plate|portion|serving|spoon|fork|napkin|charge|cost|fee|day|minute|hour|topping|sauce|cheese|butter|spic\w*|hot|large|big|bit|box|bag|one)\b)(?=[a-z]{3})", re.IGNORECASE)
+
+
+def portions_meant(text: str, now: int) -> int | None:
+    """"Two for us please", with one in the cart: the only other number of the message, if it can be a number of portions."""
+    unit = r"(?! ?(?:rs|rupees|bucks|min|mins|minutes?|hours?|hrs?|km|o'?clock|[ap]\.?m|st|nd|rd|th|star|%)\b)(?![\w:%]|\.\d)"
+    numbers = {to_number(found) for found in re.findall(rf"(?<![\w₹.:]){_NUM}{unit}", normalise(text))} - {None, 1, now}
+    return next(iter(numbers)) if len(numbers) == 1 and 2 <= min(numbers) <= 20 else None
+
+
+def _said_as_an_edit(text: str, whole: bool = True) -> str:
+    """"Knock one off", "we only need two", "cross the dosa off the list" -> "remove one", "i need two", "remove the dosa"."""
+    text = _PUT_IN.sub("add ", _NOT_THAT_MANY.sub("", text))
+    text = re.sub(r"\bmake (?:it|that) (?=(?:an?|one) [a-z' ]+? and (?:an?|one) [a-z]+)", "", text, flags=re.IGNORECASE)  # "make that a dosa and a vada": both
+    for pattern, known in [*_AN_EDIT, *(_SAID_ABOUT_IT if whole else [])]:
+        said = pattern.match(text)
+        if not said:
+            continue
+        words = {name: value or "" for name, value in said.groupdict().items()}
+        if known is None:  # "my friend doesn't want the dosa", but not "my friend wants the dosa"
+            if not re.search(r"n't |\bnot |\bno longer |\b(?:nobody|no one|none of us) ", said.group(), re.IGNORECASE):
+                return text
+            known = "remove {dish}{end}"
+        if words.get("dish") and _NAMES_AN_INGREDIENT.fullmatch(words["dish"].split(" ", 1)[-1].strip()):
+            return text  # "leave out the peanuts" is a rule, see _said_as_without
+        words["end"] = words["end"].replace("?", "") if not known.startswith("can you") else words["end"]  # "can we do two?" asks for two
+        return words["before"] + known.format(**words, it=words.get("dish") or "it")
+    text = re.sub(r"^\W*(?:along|together) with (?=(?:an?|the|some|one|two) )", "also ", text, flags=re.IGNORECASE)
+    return _AN_EXTRA.sub("one more ", _TWO_OF_THE.sub(r"\g<n> ", text))
+
+
+_NAMES_AN_INGREDIENT = re.compile(rf"\b{_INGREDIENT}\b", re.IGNORECASE)
 _TAKES_AWAY = re.compile(r"\b(?:nothing|remove|delete|drop|skip|swap|replace|change|take (?:out|off|away)|get rid of|leave out|cancel|don't (?:add|order|get|include))\b"
                          r"(?! (?:my|the|this|that) (?:order|delivery)\b)[^,.;!?]*", re.IGNORECASE)
 
@@ -1639,7 +1898,7 @@ def split_commands(text: str) -> list[str]:
     """
     if "?" in text:
         return [text]
-    text = _asides(text)
+    text = _said_as_without(_said_as_an_edit(_said_as_a_swap(_asides(text))))
     place = _PLACE_FIRST.match(text)
     if place and _place_last(text) != text:  # it belongs to the first command: "at Chaat Hub 1, add a vada and remove the dosa"
         first, *others = split_commands(text[place.end():])
@@ -1687,7 +1946,7 @@ def _place_last(text: str) -> str:
 
 def split_clauses(text: str) -> list[str]:
     """"My limit is 300, is it cheaper?" has a fact and a question. Joined again with spaces, the parts give the same text."""
-    return [part.strip() for part in _CLAUSE_END.split(text) if part.strip()]
+    return [part.strip() for part in _CLAUSE_END.split(_said_as_an_edit(_said_as_a_swap(text))) if part.strip()]
 
 
 # --------------------------------------------------------------------------- entry point
@@ -1720,7 +1979,7 @@ _ASKED_IN_SHORT = (  # what is asked, in short, and the same question in full
     (r"details?|info(?:rmation)?|descriptions?", "tell me about {}"),
 )
 _SHORT_ONES = "|".join(f"(?P<q{n}>{words})" for n, (words, _) in enumerate(_ASKED_IN_SHORT))
-_SHORT_AFTER = re.compile(rf"\W*(?:(?:hey|hi|hello|genie|ok|okay|and|also|so|please|pls)[\s,]+)*(?:(?P<what>[a-z][a-z' -]*?|{_NUM} [a-z' -]+?)(?:'s)?\s+)?(?:{_SHORT_ONES})"
+_SHORT_AFTER = re.compile(rf"\W*(?:(?:hey|hi|hello|genie|ok|okay|and|also|so|please|pls)[\s,]+)*+(?:(?P<what>[a-z][a-z' -]*?|{_NUM} [a-z' -]+?)(?:'s)?\s+)?(?:{_SHORT_ONES})"
                           r"(?P<where>\s+(?:at|from|in)\s+[\w' ]+?)?(?:\s+(?:please|pls|plz|genie|thanks|thank you|bro|now))*[\s.!?]*", re.IGNORECASE)
 _SHORT_BEFORE = re.compile(r"\W*(?:(?:hey|hi|genie|ok|and|also|please|pls)[\s,]+)*(?P<asked>prices?|costs?|calories|ingredients|spice level|details|allergens)\s+(?:(?:of|for|in)\s+)?"
                            rf"(?!{_NUM}\b)(?P<what>[a-z][a-z' -]*?)(?:\s+(?:please|pls|plz|genie|thanks))*[\s.!?]*", re.IGNORECASE)
@@ -1901,7 +2160,7 @@ _ADD_THAT_MANY = re.compile(rf"^(\W*(?:(?:ok|okay|yes|please|and|then|also|so|ju
 def _read_request(text: str, dish_vocab: list[str], restaurant_names: Iterable[str] = ()) -> Intent:
     others = _SOMEONE_EATS.sub(" ", text)
     text = others if _ASKS_FOR_FOOD.search(others) else text
-    raw = _limit_for_a_condition(_rule_for_a_condition(_ADD_THAT_MANY.sub(r"\1 of them\2", text.strip())))
+    raw = _limit_for_a_condition(_rule_for_a_condition(_said_as_without(_said_as_an_edit(_said_as_a_swap(_ADD_THAT_MANY.sub(r"\1 of them\2", text.strip())), whole=False))))
     low = normalise(raw)
     polite = None if _CAN_I_CANCEL.search(low) else _POLITE.match(low) or _REMINDS.match(low)
     body = low[polite.end():] if polite else low  # "can you add a dosa?" is a request, not a question
@@ -2101,7 +2360,9 @@ def _read_request(text: str, dish_vocab: list[str], restaurant_names: Iterable[s
     known_dish = not data.get("dish_query") or _on_a_menu(data["dish_query"], dish_vocab)
     clear_wish = bool(wants or mood or limited or restricted or asks_for_food) and known_dish
     left = _without_limits(rest) if data.get("max_total") or data.get("max_eta_minutes") or data.get("limit_wish") else rest
-    data["certain"] = clear_wish and (_says_nothing_more(left, ("or",) if data.get("one_of") else ()) or bool(_BUY.search(food)) and bool(wants or mood or limited))
+    sizes = [size for size in (data.get("size"), *(item.size for item in data.get("other_items") or [])) if size]
+    explained = [*(["or"] if data.get("one_of") else []), *([*sizes, "size"] if sizes else [])]
+    data["certain"] = clear_wish and (_says_nothing_more(left, explained) or bool(_BUY.search(food)) and bool(wants or mood or limited))
     intent = _build(data)
     intent.is_vague = not (intent.has_food_signal() or intent.has_hard_constraints() or intent.avoid_dishes)
     return intent
@@ -2298,7 +2559,7 @@ def _not_the_dish(words: list[str], data: dict[str, Any]) -> list[str]:
 
 
 def _without_limits(rest: str) -> str:
-    for understood in (_KEEP_LIMIT, _NO_LIMIT, _KEEP_TOTAL, _LIMIT_BEFORE, _LIMIT_AFTER, _LIMIT_FOR, _LIMIT_HAVE, _LIMIT_ABOUT, _ETA, _ORDER_SCOPE, _ITEM_SCOPE):
+    for understood in (_KEEP_LIMIT, _NO_LIMIT, _KEEP_TOTAL, _NOT_MORE_THAN, _TOO_MUCH, *_ETA_IN_WORDS, _LIMIT_BEFORE, _LIMIT_AFTER, _LIMIT_FOR, _LIMIT_HAVE, _LIMIT_ABOUT, _ETA, _ORDER_SCOPE, _ITEM_SCOPE):
         rest = understood.sub(" ", rest)
     return re.sub(r"\b(?:(?:arriv|deliver|reach)(?:e|es|ed|ing|s)?|rupees?|rs|inr|bucks)\b", " ", rest)
 

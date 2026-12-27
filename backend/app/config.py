@@ -47,6 +47,9 @@ class Settings(BaseSettings):
     llm_fallback_input_price_per_million: float = 0.33
     llm_fallback_output_price_per_million: float = 0.71
     llm_max_output_tokens: int = 800
+    # False: the model reads what the rules are unsure about. True: it reads every message except a plain yes, no or number, and the rules
+    # still win every clear command. That needs a plan with more than Groq's 100 free calls a day.
+    llm_reads_all: bool = False
 
     # Chat
     turn_wait_seconds: float = 8.0  # how long a message waits for the one before it in the same conversation

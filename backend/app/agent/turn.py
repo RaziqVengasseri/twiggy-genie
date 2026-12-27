@@ -62,6 +62,7 @@ class Turn:
         self.reason_given = False  # already said why a dish was refused
         self.asked = False  # this turn already ends with a question
         self.settled = False  # the waiting question was dropped on purpose
+        self.message = ""  # what the user wrote this time
         self.other_script = False  # the message has letters of another script, which the rules can't read
         self.no_rush = False  # "let me think": the question waits, but it is not repeated
         self.new_rules = False  # this message brought a diet or allergy that was not known before
