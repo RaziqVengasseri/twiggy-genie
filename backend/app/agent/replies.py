@@ -9,12 +9,19 @@ from collections.abc import Iterable
 from typing import Any
 
 from app.agent.mcp_client import ToolOutcome
+from app.commerce.rules import dish_allergens
 
 _ALLERGEN_NAMES = {"peanut": "peanuts", "tree_nut": "tree nuts"}
 
 
 def money(value: int | None) -> str:
     return f"₹{value:,}" if value is not None else "-"
+
+
+def contents(o: dict[str, Any]) -> str:
+    """"contains dairy and tree nuts", for a dish as the menus list it."""
+    listed = sorted(dish_allergens(o["veg_type"], o["allergens"]))
+    return f"contains {allergens_text(listed)}" if listed else "has no listed allergens"
 
 
 def join_words(words: Iterable[str], last: str = "and") -> str:

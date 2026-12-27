@@ -110,6 +110,9 @@ def base_name(dish_name: str) -> str:
     return _VARIANT.sub("", dish_name)
 
 
+SIZES = ("large", "regular", "combo", "special")
+
+
 def size_of(dish_name: str) -> str | None:
     found = _VARIANT.search(dish_name)
     return found.group(1).lower() if found else None

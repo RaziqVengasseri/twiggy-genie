@@ -14,42 +14,35 @@ The model never has authority over business or safety rules: those live in code 
 
 from __future__ import annotations
 
+import asyncio
 import re
 import time
-from dataclasses import dataclass, field
 from typing import Any
+from uuid import uuid4
 
-from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
 
 from app.agent import policy, topics, vocabulary
 from app.agent.answers import classify_answer
 from app.agent.cart_edits import PRONOUNS
-from app.agent.intent import Intent, ItemWish, extract_with_llm, merge_intents
+from app.agent.intent import READ_ONLY_INTENTS, Intent, ItemWish, extract_with_llm, merge_intents
 from app.agent.llm import LlmClient
 from app.agent.mcp_client import TwiggyMCPClient
 from app.agent.mood import ANOTHER_SCRIPT
-from app.agent.parser import extract_with_rules, normalise, split_clauses, split_commands
-from app.agent.replies import friendly_error, items_text, join_words, money
-from app.agent.state import (
-    BEFORE_AN_ORDER,
-    ChatMemory,
-    ConversationState,
-    OrderMemory,
-    Pending,
-    add_message,
-    load_or_create,
-    read_state,
-)
+from app.agent.parser import extract_with_rules, normalise, split_clauses, split_commands, without_permissions
+from app.agent.replies import friendly_error, items_text, join_words, line_as_option, money
+from app.agent.state import BEFORE_AN_ORDER, ChatMemory, OrderMemory, Pending
 from app.agent.talk import TalkSteps
 from app.agent.turn import PROPOSALS, WHAT_NEXT, Emit
+from app.agent.turn_store import OpenTurn, TurnResult, open_turn, save_turn
 from app.agent.vocabulary import base_name, names_match, size_of
 from app.agent.workflows import ANSWER_TOOLS, CART, READ, WORKFLOWS, tools_for
 from app.auth.service import issue_agent_token
-from app.commerce.context import UserContext, load_user_context
+from app.commerce.orders import order_for_confirmation
+from app.commerce.rules import strictest
+from app.config import get_settings
 from app.db import in_session
 from app.logging_setup import get_logger
-from app.models import Cart, Conversation
 
 log = get_logger("agent")
 MAX_COMMANDS = 5
@@ -63,48 +56,34 @@ _LIKES = re.compile(  # a taste, not an order: "I like dosas", "I'm vegetarian a
     r"(?:i'm|i am|we're|we are) (?:not )?(?:really )?(?:a |an )?(?:big |huge |great )?(?:fans? of|into) )", re.IGNORECASE)
 _MAKE_IT = re.compile(r"(?:please |just |also )*make (?:it|that|them|those)\b", re.IGNORECASE)
 _ORDER_IT = re.compile(r"\W*(?:(?:ok|okay|then|so|just|please|i'll|let's|lets|now|great|good)[\s,]+)*(?:order|buy|book) (?:it|that|this)(?:[\s,]+(?:please|then|now|too))*\W*$", re.IGNORECASE)
+_KEEP_THE_DISH = re.compile(
+    r"\W*(?:(?:no|nope|nah|ok|okay|thanks|thank you|please|actually|just|then|i'll|i will|i'd rather|let's|we'll)\b\W*)*(?:keep|leave|stay with|stick with|stick to) (?:the|my|that|both|all) "
+    r"(?P<dish>[a-z' ]+?)(?: (?:please|then|thanks|as it is|as is|for now|only|instead|in (?:my|the) cart))*\W*", re.IGNORECASE)
+_YES_IF = re.compile(  # "Yes, only if it's less than 250", "go ahead, provided it comes within 40 minutes"
+    r"\W*(?:(?:yes|yeah|yep|yup|ok|okay|sure|fine|alright|please|genie|go ahead|go for it|do it|do that|confirm(?:ed)?|place (?:it|the order|my order)|order it)\b\W*)+(?:(?:but|and)\b\W*)?(?:only\b\W*)?"
+    r"(?:if|when|as long as|so long as|provided(?: that)?|providing(?: that)?|assuming(?: that)?|on (?:the |one )?condition(?: that)?)\b(?P<met>.+)", re.IGNORECASE | re.DOTALL)
+_JUST_A_NUMBER = re.compile(r"\W*(?:rs\.? ?)?\d+\W*", re.IGNORECASE)
+_YES_FIRST = re.compile(r"\W*(?:yes|yeah|yep|yup|confirm(?:ed)?|place (?:it|the order))\b", re.IGNORECASE)
+_IF_YOU_CAN = re.compile(r"(?:possible|you (?:can|could|may|want|like|please|don't mind|do not mind)|i (?:may|can|could)|(?:it|that)(?:'s| is) (?:ok|okay|fine|possible|all ?right))\W*", re.IGNORECASE)
+_BARE_NUMBER = re.compile(  # "if it comes in 20", "if it's 250": no unit, so only the words in front can tell minutes from rupees
+    r"(?P<time>\b(?:in|within|takes?|taking|needs?) (?:about |only |just |around |like )?)?(?<![\d.:])(?P<number>\d{1,5})(?![\d.:]| ?(?:percent|per cent|am|pm|o'?clock|st|nd|rd|th|stars?|portions?|plates?|pieces?|"
+    r"servings?|people|persons?|times|years?|calories|kcal|km|cm|gm?|grams?|ml|kg)\b| ?%)")
+_NO_MONEY = re.compile(r"\b(?:flat|room|house|door|floor|block|sector|street|road|lane|gate|tower|pin ?code|code|coupon|voucher|phone|mobile|number|no\.)\b", re.IGNORECASE)
 _THAT_ONE = re.compile(r"\b(?:it|that|this|one)\b", re.IGNORECASE)
 _ABOUT_A_DISH = ("ask_price", "ask_info")
 _HYPOTHETICAL = re.compile(r"(?:what )?(?:if|suppose|assuming|when|unless)\b", re.IGNORECASE)
 
 
-@dataclass
-class TurnResult:
-    conversation_id: str
-    reply: str
-    cards: list[dict[str, Any]] = field(default_factory=list)
-    trace: list[dict[str, Any]] = field(default_factory=list)
-    usage: dict[str, Any] = field(default_factory=dict)
-    pending: str | None = None
-    pending_id: str | None = None  # send it back with a button press, so it can only answer this question
-    quick_replies: list[str] = field(default_factory=list)
-    intent: dict[str, Any] | None = None
-    context: dict[str, Any] = field(default_factory=dict)  # what Genie keeps in mind, by lifetime
-
-
-def _open_turn(session: Session, user_id: str, conversation_id: str | None,
-               shown: str) -> tuple[str, ConversationState, UserContext, str]:
-    """Load the memory and the saved profile, and store the user's message."""
-    vocabulary.load(session)
-    conversation = load_or_create(session, user_id, conversation_id)
-    state = read_state(conversation)
-    add_message(session, conversation.id, "user", shown)
-    if state.turns == 0:
-        conversation.title = shown[:60] or conversation.title
-        # A limit belongs to the order, not to the chat. An order that was started earlier still has it.
-        state.order.limit = session.scalar(select(Cart.spending_limit).where(Cart.user_id == user_id))
-        if state.order.limit and state.order.limit % 10 == 9:  # 299 came from "under 300", and both mean the same
-            state.below = state.order.limit + 1
-    return conversation.id, state, load_user_context(session, user_id), issue_agent_token(session, user_id)
-
-
-def _save_turn(session: Session, state: ConversationState, result: TurnResult) -> None:
-    conversation = session.get(Conversation, result.conversation_id, with_for_update=True)
-    assert conversation is not None
-    state.chat.add(read_state(conversation).chat)  # a message from a second tab may have finished in the meantime
-    conversation.state = state.model_dump(mode="json")
-    add_message(session, result.conversation_id, "assistant", result.reply,
-                {"cards": result.cards, "trace": result.trace, "usage": result.usage})
+def _bare_limit(text: str, total: int = 0) -> dict[str, Any] | None:
+    """"If it's 250" is about rupees and "if it comes in 20" is about minutes. A small number without such a word says too little,
+    and the total itself is no news."""
+    found = next((n for n in _BARE_NUMBER.finditer(normalise(text)) if int(n["number"]) != total), None) if not _NO_MONEY.search(text) else None
+    if found is None:
+        return None
+    number = int(found["number"])
+    if found["time"]:
+        return {"max_eta_minutes": number} if 5 <= number <= 180 else None
+    return {"max_total": number, "limit_scope": "order"} if number >= 50 else None
 
 
 class GenieAgent:
@@ -121,24 +100,29 @@ class GenieAgent:
         conversation_id: str | None = None,
         action: str | None = None,
         pending_id: str | None = None,
+        client_message_id: str | None = None,
         emit: Emit | None = None,
     ) -> TurnResult:
-        started = time.perf_counter()
-        shown = text.strip() or {"confirm": "Yes, go ahead.", "decline": "No."}.get(action or "", "")
-        conversation_id, state, user, token = await in_session(_open_turn, user_id, conversation_id, shown)
-        turn = Conversationalist(self, user, state, conversation_id, emit)
+        started, turn_id = time.perf_counter(), uuid4().hex
+        text = text.strip()
+        opened = await self._open(user_id, conversation_id, text or {"confirm": "Yes, go ahead.", "decline": "No."}.get(action or "", ""),
+                                  turn_id, f"{user_id}:{client_message_id}" if client_message_id else None, emit)
+        if isinstance(opened, TurnResult):  # this message was answered before, and only its answer got lost on the way
+            await _finish(Conversationalist(self, None, None, opened.conversation_id, emit), opened)
+            return opened
+        user, state = opened.user, opened.state
+        turn = Conversationalist(self, user, state, opened.conversation_id, emit)
         try:
-            async with TwiggyMCPClient(token, asgi_app=self.asgi_app, mode=self.mcp_mode) as client:
+            async with TwiggyMCPClient(opened.token, asgi_app=self.asgi_app, mode=self.mcp_mode) as client:
                 turn.client = client
-                await turn.handle(text.strip(), action, pending_id)
+                await turn.handle(text, action, pending_id)
                 if not turn.reply_text and not turn.repeat_question():
                     turn.ask(WHAT_NEXT)  # never answer with silence
+                await turn.tell_the_cart()
+                turn.mention_elsewhere(opened.elsewhere)
         except Exception:  # a failure must never become an approval or an order
-            log.exception("turn_failed conversation=%s", conversation_id)
-            turn.reply_text = (
-                "Sorry, something went wrong on my side and nothing was ordered. Please check your cart and try again."
-            )
-            state.pending, state.queue = None, []
+            log.exception("turn_failed conversation=%s", opened.conversation_id)
+            await turn.explain_failure()
 
         state.turns += 1
         usage = {
@@ -152,28 +136,62 @@ class GenieAgent:
             "latency_ms": int((time.perf_counter() - started) * 1000),
             "intent_source": turn.intent.source if turn.intent else "deterministic",
         }
-        result = TurnResult(
-            conversation_id=conversation_id, reply=turn.reply_text, cards=turn.cards, trace=turn.trace, usage=usage,
-            pending=state.pending.kind if state.pending else None,
-            pending_id=state.pending.id if state.pending else None,
-            quick_replies=state.pending.quick_replies(turn.cards) if state.pending else [],
-            intent=turn.intent.summary() if turn.intent else None,
-            context=policy.context_view(user, state),
-        )
-        await in_session(_save_turn, state, result)
-        if emit:
-            await turn.stream_text(result.reply)
-            await emit({"type": "message", "text": result.reply, "cards": result.cards})
-            await emit({"type": "done", "conversation_id": conversation_id, "usage": usage, "pending": result.pending,
-                        "pending_id": result.pending_id, "quick_replies": result.quick_replies,
-                        "context": result.context})
+        result = TurnResult(opened.conversation_id, turn.reply_text, turn.cards, turn.trace, usage, intent=turn.intent.summary() if turn.intent else None)
+        result = await in_session(save_turn, turn_id, user, state, result)
+        await _finish(turn, result)
         return result
+
+    async def _open(self, user_id: str, conversation_id: str | None, shown: str, turn_id: str, client_key: str | None,
+                    emit: Emit | None) -> OpenTurn | TurnResult:
+        """Wait until this message may start. Normally that is at once; otherwise the one before it is still being worked on."""
+        arrived, told = time.monotonic(), None
+        while True:
+            overtake = time.monotonic() - arrived >= get_settings().turn_wait_seconds
+            try:
+                opened = await in_session(open_turn, user_id, conversation_id, shown, turn_id, client_key, told, overtake)
+            except IntegrityError:  # the same message arrived twice at the same moment, and the other one is in already
+                opened = None
+            if opened is not None:
+                return opened
+            if told is None:
+                told = await self._tell_early(user_id, shown)
+                if emit:
+                    await emit({"type": "status", "text": "Finishing your last message first"})
+            await asyncio.sleep(0.1)
+
+    async def _tell_early(self, user_id: str, text: str) -> dict[str, Any]:
+        """An allergy, a diet or a lower limit in a message that has to wait. The cart learns it at once, so the server can still stop
+        an order that is being placed at this very moment."""
+        reads = [extract_with_rules(part, vocabulary.dish_names(), vocabulary.restaurant_names()) for part in split_commands(text)]
+        told = {"allergens": policy.unique(*((read.my_allergens if read.is_question else read.allergens) + read.unchecked for read in reads)),
+                "diet": strictest(*(read.my_diet for read in reads)),
+                "limit": min((read.max_total - read.limit_below for read in reads if read.max_total and read.is_fact), default=None)}
+        if any(told.values()):
+            token = await in_session(issue_agent_token, user_id)
+            async with TwiggyMCPClient(token, asgi_app=self.asgi_app, mode=self.mcp_mode) as client:
+                if told["allergens"] or told["diet"]:
+                    await client.call("edit_cart", {"action": "add_rules", "exclude_allergens": told["allergens"], "diet": told["diet"]})
+                cart = (await client.call("view_cart")).data if told["limit"] else {}
+                if cart and told["limit"] < (cart["budget"]["spending_limit"] or told["limit"] + 1):
+                    await client.call("edit_cart", {"action": "set_limit", "max_total": told["limit"], "cart_version": cart["version"]})
+        return told
+
+
+async def _finish(turn: Conversationalist, result: TurnResult) -> None:
+    await turn.stream_text(result.reply)
+    await turn.emit({"type": "message", "text": result.reply, "cards": result.cards})
+    await turn.emit({"type": "done", "conversation_id": result.conversation_id, "usage": result.usage, "pending": result.pending,
+                     "pending_id": result.pending_id, "quick_replies": result.quick_replies, "context": result.context})
 
 
 def as_one_wish(commands: list[str], intents: list[Intent]) -> list[Intent]:
-    """"Two dosas, make them mild", "a dosa. I'm vegetarian, and nothing spicy": the second part describes the first one."""
+    """"Two dosas, make them mild", "a dosa. I'm vegetarian, and nothing spicy": the second part describes the first one.
+    "I need dinner within 40 minutes. Order an idli": the first part describes the second one."""
     wishes: list[Intent] = []
     for text, more in zip(commands, intents, strict=False):
+        if wishes and wishes[-1].is_general and more.intent in ("order_food", "add_item") and (more.dish_query or more.cuisine):
+            wishes[-1] = more.within(wishes[-1])  # "I need dinner within 40 minutes. Order an idli" asks for one dish, not two
+            continue
         only_describes = more.intent == "order_food" and not more.asks_for_food or more.intent == "refine" and not more.target_reference or (
             more.intent == "set_preferences" and more.spice)  # "less spice", "make it spicy, I'm vegetarian"
         one = wishes[-1].described_by(more) if wishes and (only_describes or _MAKE_IT.match(text)) else None
@@ -189,7 +207,8 @@ _FOR_ONE = re.compile(_LIMIT_IS_FOR + r"(?:(?:that|this|each|per) )?(?:dish|item
 
 # "Approve ₹686 for this order?" - "I approve 600", "only up to 650", "700 is fine".
 _MONEY_WORDS = (r"(?:(?:i|we|it's|that's|ok|okay|yes|yeah|no|not|but|only|just|can|could|would|will|approve|allow|agree|go|spend|pay|do|make|it|say|let's|set|up|max|maximum|at|most|till|until|"
-                r"to|for|with|is|fine|good|enough|the|my|limit|budget|more|than|above|over|rs|rupees|inr|please|total|in|this|order|a|of|and|alright|sure|then)\b\W*|[₹\W])*")
+                r"to|for|with|is|fine|good|enough|the|my|limit|budget|more|than|above|over|rs|rupees|inr|please|total|in|this|order|a|of|and|alright|sure|then|"
+                r"stretch|extend|raise|increase|push|reach|manage|afford|further|beyond|higher|far|as|bit|little|absolute|ceiling|anything|nothing|genie|today|tonight|so|well|hmm)\b|\W)*")
 _AN_AMOUNT = re.compile(rf"{_MONEY_WORDS}(?P<amount>\d{{3,6}})\b{_MONEY_WORDS}")
 _MONEY = r"(?:the |that |this |my )?(?:budget|amount|price|cost|total|money|limit)"
 _SUM = r"(?:₹ ?|rs\.? ?|inr )?\d{2,6}(?: rupees| rs)?"
@@ -206,13 +225,24 @@ class Conversationalist(TalkSteps):
         self.other_script = bool(ANOTHER_SCRIPT.search(text))
         asked = focus.pop("asked", None)  # it counts for the next message only
         self.asked_dish = dict(focus, asked=asked) if asked else None
-        if action and pending_id and (waiting is None or waiting.id != pending_id):
-            self.say("That button belongs to an earlier question, so I haven't done anything.")
+        if self.answers_another_question(text, action, pending_id):
+            self.say("That answer belongs to an earlier question, so I haven't done anything." if pending_id else
+                     "I can't tell which question that button belongs to, so I haven't done anything.")
+            if not self.repeat_question():
+                self.ask(WHAT_NEXT)
+            return
+        said, text = text, without_permissions(text, self.rules.allergens)
+        if said and not text:  # "peanuts are fine", and nobody asked to leave them out
+            self.say("Good to know. I wasn't leaving that out.")
             if not self.repeat_question():
                 self.ask(WHAT_NEXT)
             return
         kind, amount = (waiting.asks, waiting.data.get("amount")) if waiting else (None, None)
+        if waiting and waiting.kind in BEFORE_AN_ORDER and _YES_FIRST.match(text):
+            amount = waiting.total  # "yes, ₹286" is a yes, if that is the total. "I approve ₹286" speaks of the budget and places nothing
         answer = {"confirm": "yes", "decline": "no"}.get(action or "") or classify_answer(text, kind, amount)
+        if answer == "other" and waiting and self.keeps_what_is_there(waiting, text):
+            answer = "no"
         if answer == "yes" and not action and self.asked_dish and waiting and waiting.kind in BEFORE_AN_ORDER and _ORDER_IT.match(text):
             self.ask_what_it_is(waiting, self.asked_dish)
             return
@@ -237,6 +267,49 @@ class Conversationalist(TalkSteps):
             return
         self.state.queue = []  # a new instruction replaces steps that were waiting for an answer
         await self.run_message(text)
+
+    def answers_another_question(self, text: str, action: str | None, pending_id: str | None) -> bool:
+        """A client says with `pending_id` which question was on the screen ("" for none). A button must say it, or it does nothing.
+
+        If that is no longer the question that waits, "yes", "2" or "the second one" would hit the wrong one. A sentence that
+        says what it wants by itself is fine.
+        """
+        waiting = self.state.pending
+        if pending_id is None:
+            return bool(action and waiting)
+        return pending_id != (waiting.id if waiting else "") and (action is not None or self.only_an_answer(text))
+
+    def keeps_what_is_there(self, waiting: Pending, text: str) -> bool:
+        """"Would you like one of these instead?" - "No, keep the dosa": only what is in the cart can be kept, so this is a no."""
+        kept = _KEEP_THE_DISH.fullmatch(text) if waiting.kind in ("choose_option", "replace_cart", "resolve_conflict") else None
+        return bool(kept) and any(names_match(line["name"], kept["dish"]) for line in (self.state.cart or {}).get("items", []))
+
+    def only_an_answer(self, text: str) -> bool:
+        if any(classify_answer(text, kind) != "other" for kind in ANSWER_TOOLS) or _JUST_A_NUMBER.fullmatch(text):
+            return True
+        read = self.read_by_rules(text)
+        names_food = read.dish_query or read.cuisine or read.meal_type or read.restaurant_name or read.asks_for_food
+        return read.intent in ("order_food", "add_item", "other") and not (read.is_question or names_food) and bool(
+            read.option_index or read.options or read.every or read.quantity or read.pick)
+
+    async def explain_failure(self) -> None:
+        """Something broke on our side. Say what is true now. If an order was asked for, look whether it exists, and never guess."""
+        call = next((c for c in reversed(self.client.calls if self.client else []) if c.name == "place_order"), None)
+        self.reply_text, self.cards = "", []
+        self.state.pending, self.state.queue = None, []
+        if call is None:
+            self.say("Sorry, something went wrong on my side and nothing was ordered. Please check your cart and try again.")
+            return
+        try:
+            order = await in_session(order_for_confirmation, self.user.user_id, call.arguments["confirmation_id"])
+            if order is None:
+                self.say("Sorry, something went wrong on my side and the order was not placed. Say \"checkout\" to review it again.")
+            else:
+                self.show_receipt(order.model_dump(mode="json"), "Order placed!")
+        except Exception:
+            log.exception("order_unknown conversation=%s", self.conversation_id)
+            self.reply_text = ("Sorry, something went wrong on my side, and I can't see right now whether your order was placed. "
+                               "Please look at the Orders page before you order again.")
 
     def ask_what_it_is(self, waiting: Pending, dish: dict[str, Any]) -> None:
         """"Shall I place it?" - "how much is an idli?" - "order it": the order, or the idli? Orders cost money, so this is asked."""
@@ -273,13 +346,47 @@ class Conversationalist(TalkSteps):
         return read.model_copy(update={"max_total": max(1, read.max_total - 1), "limit_below": False})
 
     def read_alone(self, text: str) -> Intent:
+        condition = self.condition_in(text)
+        if condition:
+            text = f"place it only if {condition}"  # the condition counts, so this is no yes yet: the order is checked and shown again
         read = extract_with_rules(text, vocabulary.dish_names(), vocabulary.restaurant_names())
+        if condition and read.intent == "checkout" and not (read.max_total or read.max_eta_minutes or read.side_topic) and (limit := _bare_limit(condition)):
+            return read.model_copy(update=limit)
         if read.topic == "cities":  # "a dosa in Mumbai" can't be ordered from Delhi, but in Mumbai the city adds nothing
             here = vocabulary.without_city(text, self.user.city)
             wish = extract_with_rules(here, vocabulary.dish_names(), vocabulary.restaurant_names()) if here != text else read
             if wish.intent != "ask_info" and not wish.is_vague:
                 return wish
         return self.what_must_go(read, text)
+
+    def condition_in(self, text: str) -> str | None:
+        """What a "yes, if ..." to "Shall I place it?" depends on."""
+        waiting = self.state.pending
+        found = _YES_IF.fullmatch(text) if waiting and waiting.kind in BEFORE_AN_ORDER else None
+        return found["met"].strip() if found else None
+
+    async def weigh_condition(self, condition: str, read: Intent) -> None:
+        """"Yes, if my friend agrees": money, time and food are checked by code. Of anything else, say what is known. The order is shown again either way."""
+        if read.max_total or read.max_eta_minutes or read.diet or read.allergens or read.unchecked or read.avoid_dishes or read.side_topic or _IF_YOU_CAN.fullmatch(condition):
+            return
+        self.allowed = READ
+        cart = await self.cart_in_progress()
+        if cart and read.spice:
+            for line in cart["items"][:3]:
+                self.say(self._describe(line_as_option(line, cart), read, "spice"))
+        elif cart and re.search(r"\bopen\b", condition, re.IGNORECASE):
+            self.say(f"{cart['restaurant_name']} is open now.")
+        else:
+            self.say("I can't check that condition for you, so I haven't placed the order yet.")
+
+    def limit_to_ask_about(self, text: str, reads: list[Intent]) -> dict[str, Any] | None:
+        """"I'd rather pay 250", "250 or nothing": after "Shall I place it?", a number that nobody understood is asked about and never passed over."""
+        waiting, alone = self.state.pending, self.read_by_rules(text)
+        if waiting is None or waiting.kind not in BEFORE_AN_ORDER or any(read.max_total or read.max_eta_minutes for read in reads):
+            return None
+        empty_question = alone.is_question and not (alone.certain or alone.topic)
+        nothing_said = not alone.has_food_signal() and (alone.is_vague or alone.too_many or empty_question)
+        return _bare_limit(text, waiting.total) if nothing_said else None
 
     def what_must_go(self, read: Intent, text: str) -> Intent:
         """"No dosa please", with a dosa in the cart: it goes. "No paneer" is about what is in a dish, so that stays a rule.
@@ -361,6 +468,14 @@ class Conversationalist(TalkSteps):
         commands, facts = self.read_parts(text)
         intents = as_one_wish(commands, [await self.understand(part) for part in commands[:MAX_COMMANDS]])
         useful = [i for i in intents if i.intent != "other" and not i.is_vague] or intents[:1]
+        if limit := self.limit_to_ask_about(text, [*intents, *facts]):
+            what = f"{money(limit['max_total'])} your limit" if "max_total" in limit else f"{limit['max_eta_minutes']} minutes the longest you want to wait"
+            wish = Intent(intent="set_preferences", certain=True, **limit)
+            self.ask(f"Is {what} for this order? (yes/no)", Pending(kind="clarify", data={
+                "on_yes": wish.model_dump(exclude_none=True), "before": self.state.pending.model_dump(mode="json") if self.state.pending else None}))
+            return
+        if (condition := self.condition_in(text)) and useful and useful[0].intent == "checkout" and not facts:
+            await self.weigh_condition(condition, useful[0])
         self.note_rules([*useful, self.read_by_rules(text)] if "?" in text else useful, facts)
         if len(commands) > MAX_COMMANDS:
             self.say(f"I can do {MAX_COMMANDS} things from one message, so I stop before \"{commands[MAX_COMMANDS]}\". Please send the rest again.")
@@ -405,6 +520,8 @@ class Conversationalist(TalkSteps):
             self.previous, self.state.pending = waiting, None
         self.remember_rules(intent)
         self.remember_tastes(intent)
+        if intent.relax:
+            self.refuse_to_relax()
         if intent.diet == "nonveg" and self.refuse_non_veg():
             return
         self.mention_special_requests(intent)
@@ -452,8 +569,10 @@ class Conversationalist(TalkSteps):
         for intent in (*intents, *facts):
             self.remember_rules(intent)
         for intent in intents:  # "checkout with a limit of 300"; but "is it under my limit of 300?" sets nothing
-            if intent.max_total and intent.limit_scope == "order" and (not intent.is_question or intent.intent in ("browse", "recommend")):
+            if intent.max_total and (intent.counts_for_order or intent.limit_scope == "order" and (not intent.is_question or intent.intent in ("browse", "recommend"))):
                 order.limit = intent.max_total
+            if intent.max_eta_minutes and intent.counts_for_order:
+                order.max_eta = intent.max_eta_minutes
         for fact in facts:
             self.remember_tastes(fact)
             order.limit, order.max_eta = fact.max_total or order.limit, fact.max_eta_minutes or order.max_eta
@@ -511,9 +630,8 @@ class Conversationalist(TalkSteps):
         if waiting and waiting.kind in ("resolve_conflict", "purchase_confirmation"):
             return  # these come after the same comparison
         self.allowed = READ
+        await self.tell_the_cart()
         cart = await self.cart_in_progress()
-        if cart:
-            cart = await self.store_limit(cart)
         if cart and waiting is None and not self.asked:
             await self.ask_about_conflict(cart)
         elif cart and (conflict := self.conflict_in(cart)):  # the turn already ends with a question, so this goes before it
@@ -534,7 +652,7 @@ class Conversationalist(TalkSteps):
                        "These still fit. Would you like one?", waiting.data.get("replace"))
             return
         cart = await self.cart_in_progress()
-        if cart and await self.ask_about_conflict(cart):
+        if cart and (await self.ask_about_conflict(cart) or waiting.kind in BEFORE_AN_ORDER and self.ask_about_time(cart)):
             return
         dish = next((d for d in waiting.dishes if d not in still_fit), None)
         if dish is None:  # every rule is kept, only the new limit is in the way
@@ -583,6 +701,11 @@ class Conversationalist(TalkSteps):
             self.keep_waiting()
             return
         self.more_to_come = False
+        if queue and waiting.kind in BEFORE_AN_ORDER and self.state.pending is None:  # bought: what is left of that message must not start a new order
+            looks = [step for step in queue if step.get("intent", {}).get("intent") in READ_ONLY_INTENTS]
+            if len(looks) < len(queue):
+                self.say("The rest of that request came too late for this order, so I've left it out.")
+            queue = looks
         if queue and self.state.pending is None:
             await self.run_steps(queue)
         elif queue:

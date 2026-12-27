@@ -11,22 +11,26 @@ from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
 from app.agent import policy
-from app.agent.intent import Intent, strictest
+from app.agent.intent import Intent
 from app.agent.llm import LlmUsage
 from app.agent.mcp_client import ToolOutcome, TwiggyMCPClient
 from app.agent.replies import line_as_option, money, summarise
-from app.agent.state import ConversationState, Pending
+from app.agent.state import ConversationState, Pending, cart_copy
 from app.agent.vocabulary import names_match, size_of, words_of
 from app.agent.workflows import NONE
 from app.commerce.context import UserContext
+from app.commerce.rules import strictest
+from app.logging_setup import get_logger
 
 if TYPE_CHECKING:
     from app.agent.controller import GenieAgent
 
+log = get_logger("agent")
 Emit = Callable[[dict[str, Any]], Awaitable[None]]
 _HIDDEN_ARGS = {"confirmation_id", "high_value_approval_id", "budget_approval_id"}
 WHAT_NEXT = "What would you like to order?"
 PROPOSALS = ("budget_approval", "replace_cart")  # a dish the user asked for is waiting for permission
+_NEEDS_THE_RULES = {"add_to_cart": None, "preview_order": None, "place_order": None, "edit_cart": ("set_quantity", "replace")}
 
 
 class ToolNotAllowed(RuntimeError):
@@ -65,6 +69,9 @@ class Turn:
         self.noted_at = 0  # where the reply stands after confirming them
         self.model_read = False  # at most one reading by the model per turn
         self.menus: dict[str, dict[str, Any]] = {}  # menus read in this turn
+        self.active: list[str] = []  # orders that are on their way, as the server said it in this turn
+        self.cancellable: list[str] = []
+        self.known = self.rules if state else None  # what counted before this message
 
     @property
     def rules(self) -> policy.ActiveRules:
@@ -73,8 +80,13 @@ class Turn:
     # ------------------------------------------------------------------------- tools
 
     async def emit(self, event: dict[str, Any]) -> None:
+        """Progress for the screen. It must never stop the work: the page may be closed while an order is being placed."""
         if self.emit_event:
-            await self.emit_event(event)
+            try:
+                await self.emit_event(event)
+            except Exception:
+                log.warning("event_not_delivered conversation=%s type=%s", self.conversation_id, event.get("type"), exc_info=True)
+                self.emit_event = None
 
     async def stream_text(self, text: str) -> None:
         chunk = ""
@@ -89,6 +101,11 @@ class Turn:
     async def call(self, tool: str, args: dict[str, Any] | None = None) -> ToolOutcome:
         if tool not in self.allowed:
             raise ToolNotAllowed(f"{tool} is not part of this workflow")
+        if tool in _NEEDS_THE_RULES and (args or {}).get("action") in (_NEEDS_THE_RULES[tool] or (None,)):
+            await self.tell_the_cart(buying=True)
+        return await self._send(tool, args)
+
+    async def _send(self, tool: str, args: dict[str, Any] | None = None) -> ToolOutcome:
         assert self.client is not None
         shown = {k: ("•••" if k in _HIDDEN_ARGS else v) for k, v in (args or {}).items() if v not in (None, [], False)}
         await self.emit({"type": "tool_call", "tool": tool, "args": shown})
@@ -99,18 +116,52 @@ class Turn:
         await self.emit({"type": "tool_result", **entry})
         if outcome.ok and tool in ("add_to_cart", "edit_cart", "view_cart"):
             cart = outcome.data.get("cart", outcome.data)
-            self.state.cart, self.cart_now = _copy(cart), cart
+            self.state.cart, self.cart_now = cart_copy(cart), cart
             await self.emit({"type": "cart", "cart": cart})
         elif outcome.ok and tool == "place_order" and outcome.data.get("order"):
             await self.emit({"type": "cart_cleared"})
         return outcome
+
+    async def tell_the_cart(self, *, buying: bool = False) -> None:
+        """Keep the limit and the rules of this chat with the cart, so they count in every chat, on the cart page and for every app.
+
+        This runs before every step that buys something, and once at the end of a turn that brought a rule. It needs no permission
+        from the workflow, because it only takes freedom away. Only what the server does not have yet is sent.
+        """
+        cart, chat, order = self.state.cart or {}, self.state.chat, self.state.order
+        rules, was = cart.get("rules") or {}, self.known
+        if not buying and not cart.get("items") and not self._brought_news(was):
+            return
+        here = policy.unique(chat.allergens, chat.unchecked, order.allergens)
+        missing = [a for a in here if a not in (*self.user.allergens, *rules.get("exclude_allergens", []))]
+        there = strictest(self.user.diet, rules.get("diet"))
+        diet = strictest(there, chat.diet, order.diet if buying or cart.get("items") else None)  # "something vegetarian" is about a dish
+        if missing or diet != there:
+            await self._send("edit_cart", {"action": "add_rules", "exclude_allergens": missing, "diet": diet if diet != there else None})
+        if order.limit and order.limit != (self.state.cart or {}).get("limit"):
+            await self._send_limit(order.limit)
+
+    async def _send_limit(self, limit: int) -> None:
+        """The version says which cart this was decided on. If another chat changed the limit at the same moment, the lower one counts."""
+        seen = self.state.cart or {}
+        outcome = await self._send("edit_cart", {"action": "set_limit", "max_total": limit, "cart_version": seen.get("version")})
+        if outcome.error_code == "CART_CONFLICT" and (await self._send("view_cart")).ok:
+            now = self.state.cart or {}
+            if now["limit"] and now["limit"] != seen.get("limit"):
+                self.state.order.limit = min(limit, now["limit"])
+            if self.state.order.limit != now["limit"]:
+                await self._send("edit_cart", {"action": "set_limit", "max_total": self.state.order.limit, "cart_version": now["version"]})
+
+    def _brought_news(self, was: policy.ActiveRules) -> bool:
+        now = self.rules
+        return bool((now.limit and now.limit != was.limit) or {*now.allergens, *now.unlisted} - {*was.allergens, *was.unlisted} or set(now.diets) - set(was.diets))
 
     async def read_cart(self) -> dict[str, Any] | None:
         outcome = await self.call("view_cart")
         return outcome.data if outcome.ok else None
 
     async def cart_in_progress(self) -> dict[str, Any] | None:
-        """The real cart if this conversation has put something in it. The user may have edited it on the page."""
+        """The real cart if there is something in it, whichever chat or page put it there."""
         if not (self.state.cart or {}).get("items"):
             return None
         cart = await self.read_cart()
@@ -151,9 +202,9 @@ class Turn:
 
     def outdated(self, waiting: Pending | None) -> bool:
         """Would a yes to this question break a rule or a limit that the user gave after it was asked?"""
-        limit = self.state.order.limit
+        limit, latest = self.state.order.limit, self.state.order.max_eta
         return waiting is not None and (any(self.rules.problems(dish) for dish in waiting.dishes)
-                                        or bool(limit and waiting.total > limit))
+                                        or bool(limit and waiting.total > limit) or bool(latest and (waiting.data.get("eta") or 0) > latest))
 
     def repeat_question(self) -> bool:
         """After a side question, return to the one that is still waiting."""
@@ -188,13 +239,21 @@ class Turn:
             self.say(f"Noted for this chat: {', '.join(news)}. To save it for next time, add it to your Profile page." if chat
                      else f"Noted for this order: {', '.join(news)}.")
 
+    def mention_elsewhere(self, news: policy.ActiveRules) -> None:
+        """A rule or a limit from another chat, the cart page or another app. It counts here too, so say once where it comes from."""
+        order = self.state.order
+        kept = policy.labels(next((diet for diet in news.diets if diet == order.diet), None), [a for a in news.allergens if a in order.allergens],
+                             limit=news.limit if news.limit == order.limit else None, below=self.state.below)
+        if kept:
+            self.reply_text = f"This order also keeps what you set outside this chat: {', '.join(kept)}.\n\n{self.reply_text}"
+
     def remember_rules(self, intent: Intent) -> None:
         """Store diet and allergies: about the person (this chat) or about this order. They only get stricter."""
         chat, order = self.state.chat, self.state.order
         chat.allergens = policy.unique(chat.allergens, intent.my_allergens)
         chat.diet = strictest(chat.diet, intent.my_diet)
         chat.unchecked = policy.unique(chat.unchecked, intent.unchecked)
-        if intent.intent in ("ask_price", "ask_info"):
+        if intent.intent in ("ask_price", "ask_info") and not intent.counts_for_order:
             return  # "does it have dairy?" asks about an allergen, it does not forbid one
         order.allergens = policy.unique(order.allergens, [a for a in intent.allergens if a not in intent.my_allergens])
         order.diet = strictest(order.diet, intent.diet if intent.diet != intent.my_diet else None)
@@ -204,7 +263,7 @@ class Turn:
     def remember_tastes(self, intent: Intent) -> None:
         """Store "no paneer" for this order."""
         order = self.state.order
-        if intent.intent in ("ask_price", "ask_info"):
+        if intent.intent in ("ask_price", "ask_info") and not intent.counts_for_order:
             return
         order.avoid = policy.unique(order.avoid, intent.avoid_dishes)
         # A taste, unlike an allergy, ends when the user asks for that very food.
@@ -239,11 +298,3 @@ class Turn:
 
     def note_shown(self, options: list[dict[str, Any]]) -> None:
         self.state.order.suggested = policy.unique(self.state.order.suggested, [o["dish_id"] for o in options])[-40:]
-
-
-def _copy(cart: dict[str, Any]) -> dict[str, Any]:
-    keep = ("dish_id", "name", "quantity", "unit_price")
-    return {
-        "restaurant_id": cart.get("restaurant_id"), "restaurant_name": cart.get("restaurant_name"),
-        "total": cart.get("total", 0), "items": [{k: line[k] for k in keep} for line in cart.get("items", [])],
-    }

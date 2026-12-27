@@ -100,7 +100,9 @@ class TokenOut(BaseModel):
 class ChatIn(BaseModel):
     message: str = Field(default="", max_length=2000)
     conversation_id: str | None = None
-    # Buttons are handled in code, without the model. `pending_id` names the question the button belongs to, so an old
-    # button cannot answer a newer question.
+    # Buttons are handled in code, without the model. `pending_id` names the question that was on the screen ("" for none), so
+    # an old button or a late "yes" can't answer a newer question. A button without it does nothing.
     action: Literal["confirm", "decline"] | None = None
     pending_id: str | None = Field(default=None, max_length=20)
+    # Any unique text per message. If the answer got lost, send the same message with the same id: it is not worked on twice.
+    client_message_id: str | None = Field(default=None, min_length=8, max_length=64)

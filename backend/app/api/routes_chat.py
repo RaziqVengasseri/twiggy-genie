@@ -36,6 +36,7 @@ from app.timeutil import iso
 
 router = APIRouter()
 log = get_logger("chat")
+_running: set[asyncio.Task] = set()  # A turn is a task of its own, so it is finished and saved even if the reader closes the page
 
 
 async def _rate_limit(user_id: str) -> None:
@@ -47,7 +48,7 @@ async def chat(body: ChatIn, request: Request, ctx: AuthContext = Depends(requir
     await _rate_limit(ctx.user_id)
     agent = GenieAgent(request.app)
     result = await agent.run_turn(ctx.user_id, body.message, conversation_id=body.conversation_id, action=body.action,
-                                  pending_id=body.pending_id)
+                                  pending_id=body.pending_id, client_message_id=body.client_message_id)
     return asdict(result)
 
 
@@ -64,7 +65,7 @@ async def chat_stream(body: ChatIn, request: Request, ctx: AuthContext = Depends
         try:
             await agent.run_turn(
                 ctx.user_id, body.message, conversation_id=body.conversation_id, action=body.action,
-                pending_id=body.pending_id, emit=emit,
+                pending_id=body.pending_id, client_message_id=body.client_message_id, emit=emit,
             )
         except CommerceError as exc:
             await queue.put({"type": "error", "code": exc.code, "message": exc.message})
@@ -76,14 +77,10 @@ async def chat_stream(body: ChatIn, request: Request, ctx: AuthContext = Depends
 
     async def stream():
         task = asyncio.create_task(run())
-        try:
-            while True:
-                event = await queue.get()
-                if event is None:
-                    break
-                yield f"event: {event['type']}\ndata: {json.dumps(event, default=str)}\n\n"
-        finally:
-            await task
+        _running.add(task)
+        task.add_done_callback(_running.discard)
+        while (event := await queue.get()) is not None:
+            yield f"event: {event['type']}\ndata: {json.dumps(event, default=str)}\n\n"
 
     return StreamingResponse(
         stream(), media_type="text/event-stream",

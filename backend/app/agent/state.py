@@ -16,11 +16,10 @@ from typing import Any, Literal
 from uuid import uuid4
 
 from pydantic import BaseModel, Field
-from sqlalchemy import select
-from sqlalchemy.orm import Session
 
-from app.agent.intent import Diet, strictest
-from app.models import ChatMessage, Conversation
+from app.agent.intent import Diet
+from app.commerce.rules import strictest
+from app.models import Conversation
 
 PendingKind = Literal[
     "purchase_confirmation",  # "Shall I place it?" after a preview
@@ -34,7 +33,7 @@ PendingKind = Literal[
 _CARD_WITH_BUTTONS = {"purchase_confirmation": "preview", "high_value_confirmation": "approval", "budget_approval": "approval",
                       "choose_option": "options"}
 HISTORY_LENGTH = 6
-ORDERS_REMEMBERED = 6
+ORDERS_REMEMBERED = 12
 
 
 BEFORE_AN_ORDER = ("purchase_confirmation", "high_value_confirmation")  # a yes to these places the order
@@ -120,9 +119,9 @@ class ConversationState(BaseModel):
     order: OrderMemory = Field(default_factory=OrderMemory)
     focus: dict[str, Any] | None = None  # the dish "it" refers to, with "where": cart | offered
     last_options: list[dict[str, Any]] = Field(default_factory=list)
-    cart: dict[str, Any] | None = None  # a copy for understanding words only; decisions read the real cart
+    cart: dict[str, Any] | None = None  # the cart as this chat saw it last, to understand words and to notice changes from elsewhere
     queue: list[dict[str, Any]] = Field(default_factory=list)  # steps that wait for the answer to `pending`
-    placed: list[dict[str, Any]] = Field(default_factory=list)  # the orders of this chat, oldest first: "my first order", "the dosa order"
+    placed: list[dict[str, Any]] = Field(default_factory=list)  # orders of this chat and active ones of other chats, oldest first: "my first order", "the dosa order"
     below: int | None = None  # the number in the user's last "under 300". The limit is kept as 299, and replies say 300
     last_order_id: str | None = None  # the placed order that "it" means
     current_intent: str | None = None
@@ -150,17 +149,14 @@ class ConversationState(BaseModel):
         self.last_options, self.queue = [], []
 
 
-def load_or_create(session: Session, user_id: str, conversation_id: str | None) -> Conversation:
-    conversation = None
-    if conversation_id:
-        conversation = session.scalar(
-            select(Conversation).where(Conversation.id == conversation_id, Conversation.user_id == user_id)
-        )
-    if conversation is None:
-        conversation = Conversation(user_id=user_id, state={})
-        session.add(conversation)
-        session.flush()
-    return conversation
+def cart_copy(cart: dict[str, Any]) -> dict[str, Any]:
+    """What a chat keeps of the cart: the dishes to understand words with, and the limit, rules and version to notice changes."""
+    keep = ("dish_id", "name", "quantity", "unit_price")
+    return {
+        "restaurant_id": cart.get("restaurant_id"), "restaurant_name": cart.get("restaurant_name"),
+        "total": cart.get("total", 0), "items": [{k: line[k] for k in keep} for line in cart.get("items", [])],
+        "limit": (cart.get("budget") or {}).get("spending_limit"), "rules": cart.get("order_rules") or {}, "version": cart.get("version"),
+    }
 
 
 def read_state(conversation: Conversation) -> ConversationState:
@@ -168,7 +164,3 @@ def read_state(conversation: Conversation) -> ConversationState:
         return ConversationState.model_validate(conversation.state or {})
     except ValueError:
         return ConversationState()
-
-
-def add_message(session: Session, conversation_id: str, role: str, text: str, payload: dict | None = None) -> None:
-    session.add(ChatMessage(conversation_id=conversation_id, role=role, text=text, payload=payload or {}))

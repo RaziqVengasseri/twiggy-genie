@@ -64,7 +64,7 @@ LATER_ON = (r"(?:later(?: on)?|tomorrow(?: (?:morning|afternoon|evening|night))?
 _LATER = re.compile(rf"\b{LATER_ON}\b")
 _AT_A_TIME = re.compile(r"\b(?:at|after|by) \d{1,2}(?:[:.]\d\d)?(?: ?(?:pm|am|o'clock))?\b(?! ?(?:min|rs|rupee))")  # "cancel my order at 8"
 _LATER_FIRST = re.compile(  # "tomorrow, make it two": the time stands in front of the command, with nothing else in between
-    rf"\W*(?:(?:ok|okay|and|but|please|so|then|also|maybe|only) )*{LATER_ON}\W+(?:(?:please|can|could|would|will|you|i|we|want|would like|need|like|to|let's|just|i'll|i'd|we'll|i will|should)\b\W*)*")
+    rf"\W*(?:(?:ok|okay|and|but|please|so|then|also|maybe|only) )*{LATER_ON}\W+(?:(?:please|can|could|would|will|you|i|we|want|need|like|to|let's|just|i'll|i'd|we'll|should)\b\W*)*")
 _DOUBT = re.compile(r"\b(?:maybe|perhaps|possibly|probably|not sure|don't know|i guess|i suppose|i think|or not)\b")
 
 _GETS_SOMETHING = re.compile(r"mak|doubl|swap|swit|replac|exchang|substitut|chang")

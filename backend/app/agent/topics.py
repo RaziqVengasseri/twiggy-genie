@@ -125,6 +125,8 @@ TOPICS: dict[str, Topic] = {
         "and cancel an order until the kitchen starts.", with_food=True),
     # ----------------------------------------------------------------- the order
     "if_yes": Topic(
+        r"\bif i (?:reply|say|type|answer|write|click|press|tap)\b[^.!]*\b(?:place|placed|order|ordered|buy|bought|happens?|confirm\w*|charged?|pay|go through)\b|\b(?:will|would|does) (?:saying|typing|replying|answering)\b|"
+        r"\bi (?:only |already )?(?:said|told you|wrote|typed) \W*(?:yes|ok|okay)\b[^.?!]*\b(?:yesterday|before|earlier|last|not (?:today|now|to this))\b|"
         r"\bwhat (?:happens|will happen|would happen|do you do|will you do) (?:if|when|after|once) i (?:say|type|click|press|tap|answer|confirm|agree)\b|\bwhat(?:'s| is| comes| happens) next\b|\bwhat happens now\b|"
         r"\bwhat (?:are|were) you (?:asking|waiting for)\b|\bwhy (?:do|are|must|should|did) (?:you|i)\b[^.?!]*\b(?:ask\w*|confirm\w*|say yes)\b|\b(?:do|should|must) (?:you want me to|i|i have to|i need to) (?:say|type|confirm)\b|"
         r"\bwhat (?:should|must|do) i (?:have to |need to )?(?:say|answer|type|do)(?: now| next)?" + _ENDS),
@@ -200,6 +202,10 @@ TOPICS: dict[str, Topic] = {
     "details": Topic(
         r"\btell me (?:more|everything|something) about\b|\bmore (?:info|information|details?)\b|\bdescribe\b|\bdetails? (?:of|about|on|for)\b|\b(?:difference|compare|comparison)\b(?!.*\b(?:large|regular|combo|special)\b)|\btell me more\b|\btell me about\b|\bwhat about (?:the )?(?:first|second|third|fourth|last|number|option)\b", with_food=True),
     # ----------------------------------------------------------------- what there is
+    "drinks": Topic(
+        r"\b(?:drinks(?! (?:no|only|milk)\b)|beverages?|thirsty)\b|\b(?:something|anything|what) (?:(?:cold|hot|cool|nice|sweet|refreshing|fresh|else|can|could|should|do|i|we|to) )*drink\b|"
+        r"\b(?:a|some|any|and|with|the|one|two|cold|soft|hot) (?:(?:cold|soft|hot|cool|nice|sweet|refreshing|fresh|fizzy|chilled) )*drink\b",
+        "The menus on Twiggy have only food, no drinks.", with_food=True),
     "cuisines": Topic(r"\bcuisines?\b(?=.*\?)|\bwhat (?:cuisines?|kinds? of food|types? of food|categor(?:y|ies)|sorts? of food)\b|\b(?:list|show)\b[^.?!]*\bcuisines\b"),
     "closed": Topic(
         r"\b(?:which|what|any|are)\b[^?]*\b(?:restaurants?|places?|shops?|anything|everything)\b[^?]*\bclosed\b|\bwhat(?:'s| is) closed\b",

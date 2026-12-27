@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from sqlalchemy.orm import Session
 
 from app.commerce.errors import CommerceError
+from app.commerce.rules import strictest
+from app.commerce.views import OrderRules
 from app.models import Profile
 
 
@@ -24,6 +26,11 @@ class UserContext:
     @property
     def address_fingerprint(self) -> str:
         return f"{self.address_line}|{self.city}|{self.lat:.5f}|{self.lng:.5f}"
+
+    def with_rules(self, rules: OrderRules) -> UserContext:
+        """The saved profile together with what was told for this order. Both count, so the result can only be stricter."""
+        return replace(self, diet=strictest(self.diet, rules.diet) or self.diet,
+                       allergens=tuple(dict.fromkeys((*self.allergens, *rules.exclude_allergens)))) if rules else self
 
 
 def load_user_context(session: Session, user_id: str) -> UserContext:

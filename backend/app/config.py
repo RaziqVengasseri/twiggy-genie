@@ -48,6 +48,9 @@ class Settings(BaseSettings):
     llm_fallback_output_price_per_million: float = 0.71
     llm_max_output_tokens: int = 800
 
+    # Chat
+    turn_wait_seconds: float = 8.0  # how long a message waits for the one before it in the same conversation
+
     # Speech-to-text
     stt_model: str = "whisper-large-v3-turbo"
     stt_max_upload_bytes: int = 4_000_000  # Vercel refuses request bodies above 4.5 MB

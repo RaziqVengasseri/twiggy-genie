@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 from fastapi import APIRouter
-from sqlalchemy import func, select
+from sqlalchemy import Connection, func, inspect, select
 
 from app.commerce.geo import city_centre, known_cities
 from app.commerce.rules import DIETS, KNOWN_ALLERGENS
 from app.config import get_settings
 from app.db import session_scope
-from app.models import Dish, Restaurant
+from app.models import Base, Dish, Restaurant
 
 router = APIRouter()
 
@@ -23,11 +23,19 @@ def health() -> dict:
 
 @router.get("/api/health/database")
 def database_health() -> dict:
-    """Is the catalogue loaded? For a check after deploying, not for a monitor."""
+    """Are the tables those of this version, and is the catalogue loaded? For a check after deploying, not for a monitor."""
     with session_scope() as db:
+        if missing := missing_columns(db.connection()):
+            return {"status": "migration needed", "run": "alembic upgrade head", "missing": missing}
         restaurants = db.scalar(select(func.count()).select_from(Restaurant)) or 0
         dishes = db.scalar(select(func.count()).select_from(Dish)) or 0
         return {"status": "ok" if restaurants and dishes else "empty", "restaurants": restaurants, "dishes": dishes}
+
+
+def missing_columns(database: Connection) -> list[str]:
+    """What the code needs and the database does not have: the sign of a migration that was not run."""
+    there = {(table, column["name"]) for (_, table), columns in inspect(database).get_multi_columns().items() for column in columns}
+    return [f"{table.name}.{column.name}" for table in Base.metadata.sorted_tables for column in table.columns if (table.name, column.name) not in there]
 
 
 @router.get("/api/meta")

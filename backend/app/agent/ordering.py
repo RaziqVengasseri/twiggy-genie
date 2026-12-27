@@ -9,14 +9,16 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from itertools import product
 from math import ceil
 from typing import Any
 
 from app.agent import policy
-from app.agent.intent import A_DESSERT, STRICTNESS, Intent, ItemWish
+from app.agent.intent import A_DESSERT, Intent, ItemWish
 from app.agent.policy import DIET_WORDS
 from app.agent.replies import (
     allergens_text,
+    contents,
     flatten,
     friendly_error,
     items_text,
@@ -26,10 +28,19 @@ from app.agent.replies import (
     option,
     option_lines,
 )
-from app.agent.state import Pending
+from app.agent.state import BEFORE_AN_ORDER, Pending
 from app.agent.turn import WHAT_NEXT, Turn
-from app.agent.vocabulary import base_name, city_of, cuisine_of, find_restaurant, names_match, short_name, size_of
-from app.commerce.rules import unverifiable_allergens
+from app.agent.vocabulary import (
+    base_name,
+    city_of,
+    cuisine_of,
+    dish_names,
+    find_restaurant,
+    names_match,
+    short_name,
+    size_of,
+)
+from app.commerce.rules import strictest, unverifiable_allergens
 from app.config import get_settings
 
 _BREAKFAST = "idli dosa upma vada"
@@ -44,6 +55,16 @@ class Found:
     fits: list[dict[str, Any]] = field(default_factory=list)
     blocked: list[tuple[dict[str, Any], str]] = field(default_factory=list)  # right dish, but breaks a rule
     similar: list[dict[str, Any]] = field(default_factory=list)  # fits the rules, but is not exactly the named dish
+
+
+@dataclass
+class Together:
+    """What one restaurant offers for several wishes at once."""
+
+    menu: dict[str, Any]
+    plan: list[tuple[dict[str, Any], int]] | None  # a different dish for each wish, within the limit
+    lowest: int | None  # what such a set costs at least. None: not everything is there
+    found: list[dict[str, Any] | None]  # the best match for each wish alone
 
 
 def is_named_dish(name: str, intent: Intent) -> bool:
@@ -115,6 +136,7 @@ class OrderingSteps(Turn):
         if self.may_be_an_edit(intent, cart):
             return
         if intent.only and cart and self.lines_matching(cart, intent.dish_query):  # "only the dosa": the others go
+            self.remember_limits(intent, None)  # "one dosa under 250 only"
             await self.remove_the_rest(cart, [intent.dish_query])
             return
         if cart and await self.ordered_before(intent, cart):
@@ -167,10 +189,11 @@ class OrderingSteps(Turn):
         if intent.other_items:
             if not any(found):
                 return False
-            wishes = [ItemWish(dish=intent.dish_query, quantity=intent.quantity or 1), *intent.other_items]
+            wishes = all_wishes(intent)
             steps = [Intent(intent="change_quantity", target_reference=lines[0]["name"].lower(), quantity=wish.quantity, certain=True) if lines
                      else Intent(intent="order_food", dish_query=wish.dish, quantity=wish.quantity, certain=True)
                      for wish, lines in zip(wishes, found, strict=True) if not lines or lines[0]["quantity"] != wish.quantity]
+            self.remember_limits(intent, None)  # "two dosas and a vada under 500": all of it together
             if steps:
                 await self.run_steps([{"intent": step.model_dump(exclude_none=True)} for step in steps])
             else:
@@ -183,8 +206,8 @@ class OrderingSteps(Turn):
         if intent.size and size_of(line["name"]) != intent.size or described and not (wanted or intent.definite):
             return False
         if wanted and wanted != there and (intent.exactly or wanted > there):
-            step = Intent(intent="change_quantity", target_reference=line["name"].lower(), quantity=wanted, certain=True)
-            await self.run_steps([{"intent": step.model_dump(exclude_none=True)}])
+            step = {"intent": "change_quantity", "target_reference": line["name"].lower(), "quantity": wanted, "certain": True}
+            await self.run_steps([{"intent": step | intent.limits}])
         elif wanted and wanted < there:
             self.focus_on(line_as_option(line, cart), "cart")
             self.ask(f"Your cart has {there} × {line['name']}. Do you want {wanted} in total, or {wanted} more?",
@@ -275,6 +298,8 @@ class OrderingSteps(Turn):
         """"add it": the dish shown last, not something new."""
         focus, waiting = self.state.focus, self.previous
         quantity = intent.quantity or (self.asked_dish or {}).get("asked") or 1  # "how much are two idlis?" - "add them"
+        buying = waiting is not None and waiting.kind in BEFORE_AN_ORDER
+        self.remember_limits(intent, None if buying or not (self.state.cart or {}).get("items") else self.state.cart, (focus or {}).get("dish_id"))
         if self.proposed() and not intent.quantity:
             self.keep_waiting("I need a clear yes for that first.")
         elif waiting and waiting.kind == "choose_option" and len(waiting.data["options"]) > 1 and not self.asked_dish:
@@ -302,7 +327,10 @@ class OrderingSteps(Turn):
         else:
             self.state.focus = dict(focus, where="cart")
             self.say(f"It's in your cart already: {line['quantity']} × {line['name']}.")
-            if not self.keep_waiting():
+            buying = self.previous is not None and self.previous.kind in BEFORE_AN_ORDER
+            if intent.max_eta_minutes or intent.max_total and (buying or line["unit_price"] > intent.max_total or len((cart or {})["items"]) == 1):
+                await self.set_preferences(Intent(intent="set_preferences", certain=True, **intent.limits))  # "sure, but it has to be less than 250"
+            elif not self.keep_waiting():
                 self.say('Say "checkout" to review the order, or "one more" to add another.')
 
     # ------------------------------------------------------------------------- limits
@@ -389,8 +417,8 @@ class OrderingSteps(Turn):
             args["min_spice"], args["max_spice"] = low or None, high if high < 5 else None
         return {k: v for k, v in args.items() if v is not None}
 
-    async def search(self, intent: Intent, cart: dict | None, quantity: int) -> tuple[Found | None, dict, dict]:
-        args = self.search_args(intent, self.price_cap(intent, cart, quantity))
+    async def search(self, intent: Intent, cart: dict | None, quantity: int, *, everywhere: bool = False) -> tuple[Found | None, dict, dict]:
+        args = self.search_args(intent, self.price_cap(intent, cart, quantity)) | ({"limit": 20} if everywhere else {})
         outcome = await self.call("search_restaurants", args)
         if not outcome.ok:
             self.say(friendly_error(outcome, "I couldn't search the menus"))
@@ -402,9 +430,9 @@ class OrderingSteps(Turn):
         exact = [o for o in options if is_named_dish(o["name"], intent)]
         return Found(fits=exact, similar=[] if exact else options), outcome.data, args
 
-    def match_menu(self, menu: dict, intent: Intent, cart: dict | None, quantity: int) -> Found:
+    def match_menu(self, menu: dict, intent: Intent, cart: dict | None, quantity: int, *, any_price: bool = False) -> Found:
         """Compare one restaurant's menu with the wish and every active rule."""
-        found, cap = Found(), self.price_cap(intent, cart, quantity)
+        found, cap = Found(), None if any_price else self.price_cap(intent, cart, quantity)
         for dish in menu["dishes"]:
             o = option(dish, menu["restaurant"])
             if intent.dish_query and not names_match(o["name"], intent.dish_query):
@@ -430,7 +458,7 @@ class OrderingSteps(Turn):
             return f"costs {money(o['price'])}{each}, above the {money(max(cap * quantity, 0))} you can still spend"
         eta = self.rules.max_eta or intent.max_eta_minutes
         if eta and (o.get("eta_minutes") or 0) > eta:
-            return f"needs about {o['eta_minutes']} minutes"
+            return f"needs about {o['eta_minutes']} minutes, longer than the {eta} you asked for"
         if intent.spice and not policy.spice_fits(o, intent.spice):
             return f"has spice level {o['spice_level']} of 5"
         return ""
@@ -605,53 +633,133 @@ class OrderingSteps(Turn):
     # ------------------------------------------------------------------------- several dishes in one message
 
     async def order_several(self, intent: Intent, cart: dict | None, preview: bool) -> None:
-        """"2 masala dosas and a medu vada": one restaurant must have them all, because a cart holds one."""
-        wishes = [ItemWish(dish=intent.dish_query or "", quantity=intent.quantity or 1), *intent.other_items]
-        intents = [_one_of_several(intent, wish) for wish in wishes]
-        plans: dict[str, list[tuple[dict, int]]] = {}
-        if intent.restaurant_name or intent.same_restaurant or cart:
+        """"2 masala dosas and a medu vada": a different dish for each wish, from one restaurant, and within the limit together.
+
+        All of it is checked before the first dish is added. If it can't be done, the cart stays as it is and the user decides.
+        """
+        wishes = [_one_of_several(intent, wish) for wish in all_wishes(intent)]
+        here = None
+        if intent.restaurant_name or intent.same_restaurant or cart and not intent.other_restaurant:
             menu = await self.restaurant_menu(intent, cart)
             if menu is None:
                 return
-            for wish in intents:
-                fits = _best(self.match_menu(menu, wish, cart, wish.quantity or 1).fits, wish)
-                if fits:
-                    plans.setdefault(menu["restaurant"]["id"], []).append((fits[0], wish.quantity or 1))
-        if not any(len(plan) == len(intents) for plan in plans.values()) and not intent.restaurant_name:
-            for wish in intents:
-                found, _, _ = await self.search(wish, None, wish.quantity or 1)
-                seen: set[str] = set()
-                for o in found.fits if found else []:
-                    if o["restaurant_id"] not in seen and o not in [d for d, _ in plans.get(o["restaurant_id"], [])]:
-                        seen.add(o["restaurant_id"])
-                        plans.setdefault(o["restaurant_id"], []).append((o, wish.quantity or 1))
-        complete = [plan for plan in plans.values() if len(plan) >= len(intents)]
-        if not complete:
-            await self.explain_split(intents, plans, preview)
+            if menu["orderable"]:
+                here = self.choose_together(menu, wishes, cart)
+            elif intent.restaurant_name:
+                self.say(f"{menu['restaurant']['name']} is closed right now, so it can't take orders.")
+                self.offer_open_places()
+                return
+        nearby, alone = [], []
+        if here is None or not (any(here.found) or intent.restaurant_name):
+            here = None
+            nearby, alone = await self.search_together(wishes)
+        plans = [place for place in (here, *nearby) if place and place.plan]
+        if plans:
+            plan = max(plans, key=lambda place: sum(o["rating"] for o, _ in place.plan)).plan
+            plan.sort(key=lambda pair: pair[0]["price"] * pair[1])  # so a budget question comes as late as possible
+            if not self.asks_which_limit(cart, plan):
+                await self.run_steps([{"add": o, "quantity": q, "preview": preview} for o, q in plan])
             return
-        plan = max(complete, key=lambda p: (cart is not None and p[0][0]["restaurant_id"] == cart["restaurant_id"],
-                                            sum(o["rating"] for o, _ in p)))
-        plan.sort(key=lambda pair: pair[0]["price"] * pair[1])  # so a budget question comes as late as possible
-        if self.asks_which_limit(cart, plan):
-            return
-        await self.run_steps([{"add": o, "quantity": q, "preview": preview} for o, q in plan])
+        possible = [place for place in (here, *nearby) if place and place.lowest]
+        if possible:
+            self.say_too_much_together(intent, wishes, min(possible, key=lambda place: place.lowest or 0), cart)
+        else:
+            self.explain_split(intent, wishes, here, alone, cart, preview)
+
+    def choose_together(self, menu: dict[str, Any], wishes: list[Intent], cart: dict | None) -> Together:
+        """The best rated set of different dishes that fits the limit. Without one, what the cheapest set would cost."""
+        there = cart["total"] if cart and cart["restaurant_id"] == menu["restaurant"]["id"] else 0
+        room = self.state.order.limit - there if self.state.order.limit else None
+        matches = []
+        for wish in wishes:
+            fits = _best(self.match_menu(menu, wish, None, wish.quantity or 1, any_price=True).fits, wish)
+            matches.append([o for o in fits if wish.limit_scope != "item" or o["price"] <= (wish.max_total or o["price"])][:8])
+        costs = {}
+        for places in product(*(range(len(fits)) for fits in matches)):
+            dishes = [fits[n] for fits, n in zip(matches, places, strict=True)]
+            if len({dish["dish_id"] for dish in dishes}) == len(dishes):
+                costs[places] = sum(dish["price"] * (wish.quantity or 1) for dish, wish in zip(dishes, wishes, strict=True))
+        fitting = [places for places, cost in costs.items() if room is None or cost <= room]
+        plan = None
+        if fitting:
+            best = min(fitting, key=lambda places: (sum(places), costs[places]))
+            plan = [(fits[n], wish.quantity or 1) for fits, n, wish in zip(matches, best, wishes, strict=True)]
+        found = [next((o for o in fits if room is None or o["price"] * (wish.quantity or 1) <= room), None) for fits, wish in zip(matches, wishes, strict=True)]
+        return Together(menu, plan, min(costs.values(), default=None), found)
+
+    async def search_together(self, wishes: list[Intent]) -> tuple[list[Together], list[dict | None]]:
+        """Restaurants that have something for every wish, and the best match for each wish alone."""
+        alone = []
+        for wish in wishes:
+            found, _, _ = await self.search(wish, None, wish.quantity or 1, everywhere=True)
+            alone.append(found.fits if found else [])
+        shared = set.intersection(*({o["restaurant_id"] for o in options} for options in alone))
+        cost = {place: sum(min(o["price"] for o in options if o["restaurant_id"] == place) for options in alone) for place in shared}
+        rating = {place: sum(max(o["rating"] for o in options if o["restaurant_id"] == place) for options in alone) for place in shared}
+        order = sorted(shared, key=lambda place: (cost[place] if self.state.order.limit else 0, -rating[place], place))
+        menus = [menu for place in order[:4] if (menu := await self.read_menu(place))]
+        return [self.choose_together(menu, wishes, None) for menu in menus], [_best(options, wish)[0] if options else None for options, wish in zip(alone, wishes, strict=True)]
+
+    def say_too_much_together(self, intent: Intent, wishes: list[Intent], place: Together, cart: dict | None) -> None:
+        """"Only if the total is at most 367": the cheapest set costs 368. So nothing is added, not even one of them."""
+        name, limit, lowest = place.menu["restaurant"]["name"], self.state.order.limit or 0, place.lowest or 0
+        there = cart["total"] if cart and cart["restaurant_id"] == place.menu["restaurant"]["id"] else 0
+        with_cart = f", which makes {money(lowest + there)} with your cart" if there else ""
+        dishes = join_words([_in_words(wish) for wish in wishes])
+        self.ask(f"{dishes[0].upper()}{dishes[1:]} from {name} cost at least {money(lowest)} together{with_cart}. That is {self.over(lowest + there, limit, 'the ')} "
+                 "limit you set for this order, so I haven't added anything. Would you like a different limit?",
+                 Pending(kind="clarify", data={"slot": "limit", "intent": intent.model_dump(exclude_none=True), "choices": ["A different limit", "Leave the cart as it is"]}),
+                 again="Would you like a different limit? You can also just tell me the new amount.")
+
+    def explain_split(self, intent: Intent, wishes: list[Intent], here: Together | None, alone: list[dict | None], cart: dict | None, preview: bool) -> None:
+        """Not everything can be had together. Say what is missing, and ask before a part of it is ordered."""
+        found = here.found if here else alone
+        missing = [wish for wish, dish in zip(wishes, found, strict=True) if dish is None]
+        names = [wish.dish_query or f"a {A_DESSERT}" for wish in missing]
+        if here:
+            place, reasons = here.menu["restaurant"]["name"], []
+            for wish in missing:
+                blocked = self.match_menu(here.menu, wish, cart, wish.quantity or 1).blocked
+                if blocked:
+                    dish, why = blocked[0]
+                    reasons.append(f"{base_name(dish['name'])} at {place} {why}.")
+                    names.remove(wish.dish_query or f"a {A_DESSERT}")
+            where = f"{place}, where your cart is from," if cart and not intent.restaurant_name else place
+            self.say(" ".join([f"{where} doesn't have {join_words(names, 'or')}."] * bool(names) + reasons))
+        elif missing:
+            self.say(f"No open restaurant near you has {join_words(names, 'or')} that fits what you asked for.")
+        else:
+            self.say(f"No single restaurant near you has {join_words([_in_words(wish) for wish in wishes])}, and a cart can hold only one restaurant.")
+        options = [dict(dish, quantity=wish.quantity or 1) for dish, wish in zip(found, wishes, strict=True) if dish]
+        if options:
+            self.offer(options, None, preview, f"I haven't added anything yet. {'Which one should I order?' if len(options) > 1 else 'Shall I order just this one?'}")
+        elif not self.keep_waiting():
+            self.ask("I haven't added anything. What would you like instead?")
 
     async def offer_each(self, intent: Intent, cart: dict | None, preview: bool) -> None:
         """"A dosa or an idli", "which is cheaper, a dosa or an idli?": the best match for each. The user chooses."""
-        menu = await self.read_menu(cart["restaurant_id"]) if cart else None
-        options, missing = [], []
-        for item in [ItemWish(dish=intent.dish_query or "", quantity=intent.quantity or 1), *intent.other_items]:
+        named = bool(intent.restaurant_name or intent.same_restaurant)  # "which arrives sooner from Chaat Hub 1, ...": only there
+        menu = await self.restaurant_menu(intent, cart) if named else await self.read_menu(cart["restaurant_id"]) if cart else None
+        if named and menu is None:
+            return
+        options, missing, refused = [], [], []
+        for item in all_wishes(intent):
             wish = _one_of_several(intent, item)
-            fits = self.match_menu(menu, wish, cart, item.quantity).fits if menu else []
-            if not fits:
+            match = self.match_menu(menu, wish, cart, item.quantity) if menu else Found()
+            fits = match.fits
+            if not fits and not named:
                 found, _, _ = await self.search(wish, cart, item.quantity)
                 fits = found.fits if found else []
             if fits:
                 options.append(dict(_best(fits, wish)[0], quantity=item.quantity))
+            elif named and match.blocked:
+                refused.append(f"{base_name(match.blocked[0][0]['name'])} at {match.blocked[0][0]['restaurant_name']} {match.blocked[0][1]}, so I left it out.")
             else:
                 missing.append(wish.dish_query or f"a {A_DESSERT}")
         if missing:
-            self.say(f"No open restaurant near you has {join_words(missing, 'or')} that fits what you asked for.")
+            self.say(f"{menu['restaurant']['name'] if named and menu else 'No open restaurant near you'} has {'no ' if named else ''}{join_words(missing, 'or')} that fits what you asked for.")
+        if refused:  # "which of these fits my allergies?": say why one does not, and what the other one contains
+            self.say(" ".join(refused + [f"{base_name(o['name'])} fits you: it {contents(o)}." for o in options]))
         if not options:
             if not self.keep_waiting():
                 self.ask("What would you like instead?")
@@ -661,23 +769,6 @@ class OrderingSteps(Turn):
             options.sort(key=_EXTREME_ORDER[intent.pick])
             lead = f"{name_the_most(options, intent.pick)} {lead}"
         self.offer(options, None, preview, lead)
-
-    async def explain_split(self, intents: list[Intent], plans: dict[str, list[tuple[dict, int]]], preview: bool) -> None:
-        names = [i.dish_query or f"a {A_DESSERT}" for i in intents]
-        options: dict[str, dict] = {}
-        for wish in intents:
-            match = next((dict(o, quantity=q) for plan in plans.values() for o, q in plan if _is_for(o, wish)), None)
-            if match:
-                options[match["dish_id"]] = match
-        missing = [n for n, wish in zip(names, intents, strict=True) if not any(_is_for(o, wish) for o in options.values())]
-        if missing:
-            self.say(f"No open restaurant near you has {join_words(missing, 'or')} that fits what you asked for.")
-        else:
-            self.say(f"No single restaurant near you has {join_words(names)}, and a cart can hold only one restaurant.")
-        if options:
-            self.offer(list(options.values()), None, preview, "Which one should I order?" if len(options) > 1 else "Shall I order this one?")
-        else:
-            self.ask("What would you like instead?")
 
     # ------------------------------------------------------------------------- changing the cart
 
@@ -818,6 +909,9 @@ class OrderingSteps(Turn):
         self.preview_due = False
         if cart is None:
             cart = await self.read_cart()
+        if cart is not None and not cart.get("items"):  # emptied on the cart page or in another chat
+            self.ask(f"Your cart is empty, so there is nothing to order yet. {WHAT_NEXT}")
+            return
         if cart and (await self.ask_about_conflict(cart) or self.ask_about_time(cart)):
             return
         outcome = await self.call("preview_order")
@@ -861,6 +955,11 @@ class OrderingSteps(Turn):
     async def place(self, confirmation_id: str, approval_id: str | None) -> None:
         """Runs only after a clear yes to a purchase or high-value question."""
         outcome = await self.call("place_order", {"confirmation_id": confirmation_id, "high_value_approval_id": approval_id})
+        if outcome.error_code == "MCP_CALL_FAILED":  # the order may exist already. The same confirmation never makes a second one
+            outcome = await self.call("place_order", {"confirmation_id": confirmation_id, "high_value_approval_id": approval_id})
+        if outcome.error_code == "MCP_CALL_FAILED":
+            self.keep_waiting("I couldn't reach the kitchen, so I can't see whether your order went through. Say yes to try again. It can't be placed twice.")
+            return
         if not outcome.ok:
             if outcome.error_code in ("CONFIRMATION_EXPIRED", "CONFIRMATION_INVALIDATED"):
                 await self.preview_and_ask(prefix="That preview is no longer valid, so here is a fresh one.")
@@ -876,16 +975,17 @@ class OrderingSteps(Turn):
                 "Please confirm once more: shall I place it? (yes/no)",
                 Pending(kind="high_value_confirmation", data={
                     "confirmation_id": confirmation_id, "approval_id": approval["approval_id"], "total": approval["amount"],
-                    "facts": asked.get("facts"), "items": asked.get("items")}),
+                    "facts": asked.get("facts"), "eta": asked.get("eta"), "items": asked.get("items")}),
                 again=f"Please confirm once more: shall I place this {money(approval['amount'])} order? (yes/no)",
             )
             return
-        order = data["order"]
+        self.show_receipt(data["order"], "That order was already placed, so here it is again (no duplicate)."
+                          if data["status"] == "already_placed" else "Order placed!")
+
+    def show_receipt(self, order: dict[str, Any], prefix: str) -> None:
         self.state.forget_order()  # limits, "no peanuts" for this order and the budget approval end here
         self.state.remember_placed(order)
         self.cards.append({"type": "order", "order": order})
-        prefix = ("That order was already placed, so here it is again (no duplicate)." if data["status"] == "already_placed"
-                  else "Order placed!")
         self.say(f"{prefix} {order['restaurant_name']} has your order of {items_text(order['items'])}. Total {money(order['total'])}. "
                  f"Estimated delivery in about {order['eta_minutes']} minutes. You can ask me to track it, or cancel it before "
                  "the kitchen starts preparing.")
@@ -894,7 +994,7 @@ class OrderingSteps(Turn):
 
     def warn_unlisted(self, what: str) -> None:
         """No menu lists fish or sesame, so only a name can show them. Said with the first list, and with every order."""
-        unlisted = [word for word in dict.fromkeys(unverifiable_allergens(list(self.user.allergens)) + self.state.chat.unchecked)
+        unlisted = [word for word in dict.fromkeys(unverifiable_allergens(list(self.rules.allergens)) + self.state.chat.unchecked)
                     if word not in self.state.chat.warned]
         if unlisted:
             self.state.chat.warned += unlisted
@@ -935,8 +1035,8 @@ class OrderingSteps(Turn):
                 several = what.endswith("s")  # "all the desserts contain", "all the Chinese food contains"
                 self.say(f"All the {what} near you contain{'' if several else 's'} {reason}{'them' if several else 'it'}.")
         elif excluded.get("diet") and named:
-            strictest = max(rules.diets, key=lambda d: STRICTNESS[d])
-            diet, egg = DIET_WORDS.get(strictest, strictest), excluded.get("diet_reasons") == ["contains egg"]
+            strict = strictest(*rules.diets) or ""
+            diet, egg = DIET_WORDS.get(strict, strict), excluded.get("diet_reasons") == ["contains egg"]
             self.say(f"The {what} options near you contain egg, so they don't fit your {diet} diet and I won't add them." if egg else
                      f"The {what} options near you don't fit your {diet} diet, so I won't add them.")
         elif excluded.get("eta") or excluded.get("spice"):
@@ -1096,9 +1196,19 @@ def _only_a_place(intent: Intent) -> bool:
         intent.dish_query or intent.cuisine or intent.meal_type or intent.spice or intent.qualities or intent.recommendation_requested)
 
 
+def all_wishes(intent: Intent) -> list[ItemWish]:
+    return [ItemWish(dish=intent.dish_query or "", quantity=intent.quantity or 1, size=intent.size), *intent.other_items]
+
+
+def _in_words(wish: Intent) -> str:
+    if (wish.quantity or 1) > 1:
+        return f"{wish.quantity} × {wish.dish_query or A_DESSERT}"
+    return wish.dish_query or f"a {A_DESSERT}"
+
+
 def _one_of_several(intent: Intent, wish: ItemWish) -> Intent:
     """One wish of "a masala dosa and something sweet" as a request of its own."""
-    alone = {"quantity": wish.quantity, "other_items": [], "exact_dish": False}
+    alone = {"quantity": wish.quantity, "size": wish.size, "other_items": [], "exact_dish": wish.dish.lower() in (name.lower() for name in dish_names())}
     if wish.dish == A_DESSERT:
         return intent.model_copy(update=alone | {"dish_query": None, "size": None, "cuisine": "Desserts", "meal_type": "dessert",
                                                  "spice": None, "qualities": []})

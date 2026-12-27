@@ -25,7 +25,7 @@ from pydantic import BaseModel, Field, ValidationError, field_validator, model_v
 from app.agent.llm import LlmClient, LlmUsage
 from app.agent.topics import TOPICS
 from app.agent.vocabulary import words_of
-from app.commerce.rules import KNOWN_ALLERGENS, normalize_allergens
+from app.commerce.rules import KNOWN_ALLERGENS, normalize_allergens, strictest
 
 IntentName = Literal[
     # buy
@@ -41,7 +41,8 @@ IntentName = Literal[
     # answers and talk
     "confirm", "decline", "greeting", "help", "other",
 ]
-READ_ONLY_INTENTS = {"browse", "recommend", "ask_price", "ask_info", "view_cart", "track_order"}
+LOOKS = frozenset({"ask_price", "ask_info", "view_cart", "track_order"})
+READ_ONLY_INTENTS = LOOKS | {"browse", "recommend"}
 SPICE_WORDS = ("mild", "medium", "spicy", "less_spicy", "more_spicy")
 Diet = Literal["veg", "jain", "eggetarian", "nonveg"]
 VEGAN_AVOIDS = ("dairy", "egg")
@@ -62,6 +63,7 @@ A_DESSERT = "dessert"  # an ItemWish that names no dish: "a masala dosa and some
 class ItemWish(BaseModel):
     dish: str = Field(max_length=80)
     quantity: int = Field(default=1, ge=1, le=25)
+    size: Literal["large", "regular", "combo", "special"] | None = None
 
 
 class Intent(BaseModel):
@@ -98,6 +100,7 @@ class Intent(BaseModel):
     max_total: int | None = Field(default=None, ge=1, le=100_000)
     limit_below: bool = False  # "under 300": 300 itself is too much
     limit_scope: Literal["item", "order"] | None = None  # "under 150 each" vs "keep the total under 500"
+    counts_for_order: bool = False  # the model sees only a question, but the rules see demands: they are kept for the order
     limit_wish: Literal["remove", "keep", "change"] | None = None  # "no limit", "keep my limit", "raise my limit" (to what?)
     max_eta_minutes: int | None = Field(default=None, ge=5, le=240)
     # Restrictions: everything in this message, and the part that describes the person ("I'm allergic to...")
@@ -197,6 +200,19 @@ class Intent(BaseModel):
         return self.intent == "order_food" and bool(rules) and not (
             self.asks_for_food or self.has_food_signal() or self.qualities or self.spice or self.min_rating or self.quantity or self.size or self.pick
             or self.option_index or self.options or self.target_reference or self.compare or self.other_items or self.one_of)
+
+    @property
+    def is_general(self) -> bool:
+        """"I need dinner within 40 minutes", "I'm looking for lunch under 300": food, and how it must be, but not which."""
+        which = (self.dish_query or self.cuisine or self.restaurant_name or self.same_restaurant or self.other_restaurant or self.spice or self.pick or self.min_rating
+                 or self.recommendation_requested or self.other_items or self.option_index or self.options or self.target_reference or self.quantity
+                 or self.special_requests or self.goes_with_cart or self.meal_type == "dessert" or set(self.qualities) - SOFT_QUALITIES - {"quick"} or self.diet == "nonveg")
+        return self.intent in ("order_food", "browse", "recommend") and not which and not self.unread and not self.is_question
+
+    def within(self, general: Intent) -> Intent:
+        """"I need dinner within 40 minutes. Order an idli": one wish. The tighter of two limits counts."""
+        limits = {name: min(both) for name in ("max_total", "max_eta_minutes") if (both := [v for v in (getattr(self, name), getattr(general, name)) if v])}
+        return self.joined([general]).model_copy(update=limits | {"meal_type": self.meal_type or general.meal_type})
 
     def joined(self, others: list[Intent]) -> Intent:
         """Several facts as one: "no dairy, and keep it under 300"."""
@@ -418,14 +434,6 @@ def _keep_grounded(intent: Intent, text: str) -> Intent:
     return intent
 
 
-STRICTNESS = {"jain": 3, "veg": 2, "eggetarian": 1, "nonveg": 0}  # each one allows everything the one before allows
-
-
-def strictest(*diets: str | None) -> str | None:
-    known = [d for d in diets if d]
-    return max(known, key=lambda d: STRICTNESS[d]) if known else None
-
-
 def stricter(intent: Intent, also: Intent | dict[str, Any]) -> Intent:
     """The same reading plus the person's own allergies and diet from `also`: whatever a message asks for, these always count."""
     said = also if isinstance(also, dict) else also.model_dump(include={"my_allergens", "my_diet"})
@@ -443,11 +451,21 @@ def _lowest(*values: int | None) -> int | None:
 _ANY_FOOD = words_of("some something anything food dish item snack meal")
 
 
+def _without_numbers_of_names(llm_intent: Intent, rules: Intent) -> Intent:
+    """"One dosa from Tiffin Hub 10" was read as ten dosas. A number of a name counts as a number only if the rules read it as one too."""
+    from app.agent.parser import mentioned_numbers
+
+    of_names = mentioned_numbers(f"{rules.restaurant_name or ''} {rules.dish_query or ''}".lower())
+    return llm_intent.model_copy(update={name: getattr(rules, name) for name in ("quantity", "max_total", "max_eta_minutes", "option_index")
+                                         if getattr(llm_intent, name) in of_names})
+
+
 def merge_intents(llm_intent: Intent | None, rules_intent: Intent) -> Intent:
     """The model brings understanding; the rules bring certainty. See the module docstring."""
     if llm_intent is None:
         return rules_intent
     rules = rules_intent
+    llm_intent = _without_numbers_of_names(llm_intent, rules)
     merged = llm_intent.model_copy(update={"source": "llm+rules", "is_question": rules.is_question,
                                            "certain": rules.certain})
 
@@ -465,8 +483,9 @@ def merge_intents(llm_intent: Intent | None, rules_intent: Intent) -> Intent:
     says_how = rules.max_total or rules.max_eta_minutes or rules.allergens or rules.diet or rules.unchecked or rules.avoid_dishes or rules.spice
     if says_how and merged.intent in ("confirm", "decline", "greeting", "help", "other"):  # "yes, only if it's under 250": the limit must not get lost
         merged.intent = rules.intent
-    elif rules.only_rules and not (llm_intent.has_food_signal() or llm_intent.target_reference or rules.is_question):
-        merged.intent, merged.compare = rules.intent, None  # "it must be under 250" asks for no other dish
+    elif rules.only_rules and not rules.is_question and not (rules.unread and (llm_intent.has_food_signal() or llm_intent.target_reference)):
+        # "It has to be less than 250" asks for no other dish. If every word is known, a dish in the model's reading is only its context.
+        merged = rules.model_copy(update={"source": "llm+rules"})
     if merged.topic in TOPICS and merged.intent in ("other", "greeting", "help"):
         merged.intent = "ask_info"  # the model named a subject from the closed list, and code has the answer to it
 
@@ -502,6 +521,8 @@ def merge_intents(llm_intent: Intent | None, rules_intent: Intent) -> Intent:
     # 3. Limits and restrictions: both readings apply, so they can only get stricter.
     merged.max_total = rules.max_total if rules.limit_wish else _lowest(llm_intent.max_total, rules.max_total)
     merged.max_eta_minutes = _lowest(llm_intent.max_eta_minutes, rules.max_eta_minutes)
+    if merged.intent in LOOKS and rules.intent not in LOOKS and not rules.is_question:
+        merged.counts_for_order = True  # "the rice is ok, just without peanuts", taken for a question about the rice
     merged.my_allergens = normalize_allergens(llm_intent.my_allergens + rules.my_allergens)
     merged.allergens = normalize_allergens(llm_intent.allergens + rules.allergens + merged.my_allergens)
     merged.my_diet = strictest(llm_intent.my_diet, rules.my_diet)

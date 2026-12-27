@@ -101,6 +101,16 @@ class BudgetStatus(BaseModel):
     within_budget: bool
 
 
+class OrderRules(BaseModel):
+    """Told for this order, in any chat or app. They only add up, and they end when the order is placed or the cart is cleared."""
+
+    diet: Literal["veg", "eggetarian", "nonveg", "jain"] | None = None
+    exclude_allergens: list[str] = Field(default_factory=list)
+
+    def __bool__(self) -> bool:
+        return bool(self.diet or self.exclude_allergens)
+
+
 class ApprovalRequest(BaseModel):
     approval_id: str = Field(description="After the user's yes, send it back as budget_approval_id or high_value_approval_id (see kind)")
     kind: Literal["budget_approval", "high_value_approval"]
@@ -118,6 +128,7 @@ class CartOut(BaseModel):
     version: int
     eta_minutes: int | None
     budget: BudgetStatus
+    order_rules: OrderRules = Field(default_factory=OrderRules, description="Allergies and diet told for this order, enforced on top of the saved profile")
     pending_approval: ApprovalRequest | None = None
 
 
@@ -172,6 +183,25 @@ class OrderOut(BaseModel):
     cancellable: bool
     timeline: list[TimelineStep]
     cancelled_at: str | None = None
+
+
+class OrderedDish(BaseModel):
+    name: str
+    quantity: int
+
+
+class OtherOrder(BaseModel):
+    order_id: str
+    restaurant_name: str
+    items: list[OrderedDish]
+    placed_at: str
+    status: str
+    cancellable: bool
+
+
+class TrackedOrder(OrderOut):
+    other_active_orders: list[OtherOrder] = Field(
+        description="The user's other orders that are still on their way. If 'my order' could mean one of these, ask which one")
 
 
 class PlaceOrderOut(BaseModel):

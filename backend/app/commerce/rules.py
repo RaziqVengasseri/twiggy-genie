@@ -15,6 +15,8 @@ DIETS = ("veg", "eggetarian", "nonveg", "jain")
 VEG_TYPES = ("veg", "egg", "nonveg")
 KNOWN_ALLERGENS = ("dairy", "egg", "gluten", "peanut", "shellfish", "soy", "tree_nut")
 
+STRICTNESS = {"jain": 3, "veg": 2, "eggetarian": 1, "nonveg": 0}  # each one allows everything the one before allows
+
 _DIET_ALIASES = {
     "veg": "veg",
     "vegetarian": "veg",
@@ -50,6 +52,11 @@ def normalize_diet(value: str | None) -> str | None:
     if value is None:
         return None
     return _DIET_ALIASES.get(value.strip().lower())
+
+
+def strictest(*diets: str | None) -> str | None:
+    known = [d for d in diets if d]
+    return max(known, key=lambda d: STRICTNESS[d]) if known else None
 
 
 def normalize_allergens(values: list[str] | None) -> list[str]:

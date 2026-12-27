@@ -14,7 +14,6 @@ from app.api.deps import require_auth
 from app.auth.service import AuthContext
 from app.commerce import approvals, catalog, orders
 from app.commerce import cart as cart_svc
-from app.commerce.context import load_user_context
 from app.commerce.errors import CommerceError
 from app.commerce.views import CartMutationOut, CartOut, MenuOut, OrderListOut, OrderOut, SearchOut
 from app.db import session_scope
@@ -36,6 +35,7 @@ class EditCartIn(BaseModel):
     new_dish_id: str | None = Field(default=None, max_length=10)
     replace_cart: bool = False
     budget_approval_id: str | None = Field(default=None, max_length=60)
+    cart_version: int | None = None  # the cart on the screen. If it has changed since, nothing is changed (CART_CONFLICT)
 
 
 @router.get("/api/cart", response_model=CartOut)
@@ -59,6 +59,7 @@ def edit_cart(body: EditCartIn, ctx: AuthContext = Depends(require_auth)):
         return cart_svc.edit_cart(
             db, ctx.user_id, body.action, dish_id=body.dish_id, quantity=body.quantity,
             new_dish_id=body.new_dish_id, replace_cart=body.replace_cart, budget_approval_id=body.budget_approval_id,
+            cart_version=body.cart_version,
         )
 
 
@@ -98,7 +99,7 @@ def search(
     ctx: AuthContext = Depends(require_auth),
 ) -> SearchOut:
     with session_scope() as db:
-        user = load_user_context(db, ctx.user_id)
+        user = cart_svc.order_context(db, ctx.user_id)
         return catalog.search(
             db, user,
             catalog.SearchFilters(query=query, cuisine=cuisine, veg_only=veg_only, max_price=max_price,
@@ -109,4 +110,4 @@ def search(
 @router.get("/api/restaurants/{restaurant_id}/menu", response_model=MenuOut)
 def menu(restaurant_id: str, ctx: AuthContext = Depends(require_auth)) -> MenuOut:
     with session_scope() as db:
-        return catalog.get_menu(db, load_user_context(db, ctx.user_id), restaurant_id)
+        return catalog.get_menu(db, cart_svc.order_context(db, ctx.user_id), restaurant_id)

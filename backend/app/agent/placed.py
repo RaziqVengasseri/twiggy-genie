@@ -1,6 +1,7 @@
 """Workflow steps for orders that are placed already: which one is meant, how it is going, and cancelling it.
 
-Cancelling can't be undone. So if a message can mean more than one order, Genie asks which one, and never guesses.
+Cancelling can't be undone. So if a message can mean more than one order, Genie asks which one, and never guesses. Orders belong
+to the account and not to one chat, so an active order from another chat can be meant as well.
 """
 
 from __future__ import annotations
@@ -32,8 +33,21 @@ class PlacedOrderSteps(OrderingSteps):
     def names_an_order(intent: Intent) -> bool:
         return bool(intent.order_ids or intent.which_order or intent.dish_query or intent.restaurant_name)
 
+    async def learn_orders(self) -> dict[str, Any] | None:
+        """The latest order as it is now, or None without any. All active orders are remembered, and which can still be cancelled."""
+        latest, it = await self.call("track_order", {}), self.state.last_order_id
+        if not latest.ok:
+            return None
+        active = [*latest.data["other_active_orders"], latest.data]
+        for order in active:
+            self.state.remember_placed(order)
+        self.state.last_order_id = it or latest.data["order_id"]
+        self.active = [order["order_id"] for order in active if order["status"] in ON_ITS_WAY]
+        self.cancellable = [order["order_id"] for order in active if order["cancellable"]]
+        return latest.data
+
     def orders_meant(self, intent: Intent) -> list[dict[str, Any]]:
-        """The orders of this chat that fit the words: "the first one", "the dosa order", "the one from Chaat Hub 1". Oldest first."""
+        """The known orders that fit the words: "the first one", "the dosa order", "the one from Chaat Hub 1". Oldest first."""
         orders = self.state.placed
         if intent.order_ids:
             return [order for order in orders if order["order_id"] in intent.order_ids]
@@ -48,7 +62,7 @@ class PlacedOrderSteps(OrderingSteps):
                 and (not intent.restaurant_name or intent.restaurant_name.lower() in order["restaurant_name"].lower())]
 
     def place_in_words(self, order: dict[str, Any]) -> str:
-        """Nothing for the only order of this chat, or else "first ", "second ", "last "."""
+        """Nothing for the only order Genie knows, or else "first ", "second ", "last "."""
         ids = [known["order_id"] for known in self.state.placed]
         if len(ids) < 2 or order["order_id"] not in ids:
             return ""
@@ -57,17 +71,22 @@ class PlacedOrderSteps(OrderingSteps):
 
     async def look_up(self, intent: Intent) -> list[dict[str, Any]]:
         """The orders a question is about, as they are now: the one it names, or else every order that is on its way."""
-        named, meant = self.names_an_order(intent), self.orders_meant(intent)
-        if named and not meant and self.state.placed:
-            self.say("I know no such order from this chat. This is your latest one:")
+        latest = await self.learn_orders()
+        if latest is None:
+            return []
+        meant = [order["order_id"] for order in self.orders_meant(intent)] if self.names_an_order(intent) else self.active
+        if self.names_an_order(intent) and not meant:
+            self.say("I don't see such an order among your active ones. This is your latest one:")
         found = []
-        for order_id in [order["order_id"] for order in meant] or [self.state.placed[-1]["order_id"] if self.state.placed else None]:
+        for order_id in meant or [latest["order_id"]]:
+            if order_id == latest["order_id"]:
+                found.append(latest)
+                continue
             outcome = await self.call("track_order", {"order_id": order_id})
             if outcome.ok:
                 found.append(outcome.data)
-            elif outcome.error_code != "ORDER_NOT_FOUND":
+            else:
                 self.say(friendly_error(outcome, "I couldn't look up the order"))
-        found = found if named else [order for order in found if order["status"] in ON_ITS_WAY] or found[-1:]
         for order in found:
             self.state.remember_placed(order)
             self.cards.append({"type": "order", "order": order})
@@ -78,6 +97,10 @@ class PlacedOrderSteps(OrderingSteps):
     # ------------------------------------------------------------------------- track_order
 
     async def track(self, intent: Intent) -> None:
+        in_cart = [line for line in (self.state.cart or {}).get("items", []) if intent.dish_query and names_match(line["name"], intent.dish_query)]
+        if in_cart and not (await self.learn_orders() and self.orders_meant(intent)):
+            self.say(f"{in_cart[0]['name']} is still in your cart, so it isn't ordered yet.")
+            return
         said = self.reply_text
         orders = await self.look_up(intent)
         if not orders and self.reply_text == said:
@@ -109,8 +132,8 @@ class PlacedOrderSteps(OrderingSteps):
 
     async def cancel(self, intent: Intent) -> None:
         waiting = self.previous
-        if waiting and waiting.kind in ("purchase_confirmation", "high_value_confirmation", "budget_approval") \
-                and not (self.names_an_order(intent) and self.orders_meant(intent)) and not intent.every:
+        if waiting and waiting.kind in ("purchase_confirmation", "high_value_confirmation", "budget_approval") and not intent.every \
+                and not (self.names_an_order(intent) and await self.learn_orders() and self.orders_meant(intent)):
             self.state.note_answer(waiting.kind, "no")
             self.settled = True
             self.say("Okay, I haven't placed this order. Your cart is still there if you change your mind.")
@@ -130,27 +153,18 @@ class PlacedOrderSteps(OrderingSteps):
 
     async def which_to_cancel(self, intent: Intent) -> list[dict[str, Any]]:
         """The orders to cancel now. Empty if there is none, or if a question must be answered first."""
-        known = bool(self.state.placed)
-        if not known:  # nothing was ordered in this chat, but perhaps in another one
-            latest = await self.call("track_order", {})
-            if not latest.ok:
-                self.say("You don't have an order to cancel.")
-                return []
-            self.state.remember_placed(latest.data)
-        orders, named = self.orders_meant(intent), self.names_an_order(intent)
         if intent.order_ids:  # the user chose from a list, or said yes to these
-            return orders
-        if intent.which_order == "unclear":  # "all my orders except the last one": what stays is easy to misread, so the user picks what goes
-            self.ask_which_order([order for order in self.state.placed if await self.can_be_cancelled(order)] or self.state.placed[-1:])
+            return self.orders_meant(intent)
+        if await self.learn_orders() is None:
+            self.say("You don't have an order to cancel.")
             return []
-        if not known and (intent.every or named and (not orders or intent.which_order not in (None, "last"))):
-            latest_order = self.state.placed[-1]
-            self.say(f"In this chat I only know your latest order: {_name(latest_order)}. Say \"cancel my last order\" to cancel it. "
-                     "You find the others on the Orders page.")
+        orders = self.orders_meant(intent)
+        if intent.which_order == "unclear":  # "all my orders except the last one": what stays is easy to misread, so the user picks what goes
+            self.ask_which_order([order for order in self.state.placed if order["order_id"] in self.cancellable] or self.state.placed[-1:])
             return []
         if len(orders) == 1:
             return orders
-        still = [order for order in orders or self.state.placed if await self.can_be_cancelled(order)]
+        still = [order for order in orders or self.state.placed if order["order_id"] in self.cancellable]
         if not still:
             return self.state.placed[-1:]  # the server says why it can't be cancelled
         if len(still) == 1 and orders:
@@ -159,12 +173,8 @@ class PlacedOrderSteps(OrderingSteps):
             self.ask(f"Shall I cancel {'both orders' if len(still) == 2 else f'all {len(still)} orders'}: {join_words([_name(order) for order in still])}? (yes/no)",
                      Pending(kind="clarify", data={"on_yes": {"intent": "cancel_order", "order_ids": [order["order_id"] for order in still]}}))
             return []
-        self.ask_which_order(still, None if orders else "None of your orders in this chat fits that.")
+        self.ask_which_order(still, None if orders else "None of your orders fits that.")
         return []
-
-    async def can_be_cancelled(self, order: dict[str, Any]) -> bool:
-        outcome = await self.call("track_order", {"order_id": order["order_id"]})
-        return outcome.ok and bool(outcome.data["cancellable"])
 
     def ask_which_order(self, orders: list[dict[str, Any]], note: str | None = None) -> None:
         if note:

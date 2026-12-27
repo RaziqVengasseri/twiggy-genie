@@ -3,7 +3,7 @@
 The purchase approval is the confirmation id from `preview_order`. `place_order` succeeds only if:
 - the id exists, belongs to this user, is unused, not invalidated and not expired;
 - the cart still has the same version, contents and total, and the address is unchanged;
-- the restaurant is still open and every item still passes the diet and allergen rules;
+- the restaurant is still open and every item still passes the diet and allergen rules, those of the profile and those of this order;
 - the explicit limit and default budget (or its approved override) still hold;
 - above the high-value threshold, a second, separate approval has also been given.
 Then, in one transaction: mark the id used (conditional UPDATE), create the order
@@ -18,10 +18,10 @@ from datetime import timedelta
 
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.commerce import approvals
-from app.commerce.cart import cart_view, clear_after_order, get_or_create_cart, validate_orderable_dish
+from app.commerce.cart import cart_view, clear_after_order, get_or_create_cart, limit_and_rules, validate_orderable_dish
 from app.commerce.context import UserContext, load_user_context
 from app.commerce.errors import CommerceError
 from app.commerce.geo import haversine_km, travel_minutes
@@ -29,12 +29,15 @@ from app.commerce.rules import unverifiable_note
 from app.commerce.simulator import cancellable, minutes_remaining, schedule, stage_times, status_at
 from app.commerce.views import (
     CartLineOut,
+    OrderedDish,
     OrderLineOut,
     OrderListOut,
     OrderOut,
+    OtherOrder,
     PlaceOrderOut,
     PreviewOut,
     TimelineStep,
+    TrackedOrder,
 )
 from app.config import get_settings
 from app.models import Cart, Order, OrderConfirmation, OrderItem, Restaurant
@@ -53,9 +56,9 @@ def _address_hash(user: UserContext) -> str:
 def _check_cart_is_orderable(session: Session, user: UserContext, cart: Cart) -> Restaurant:
     if not cart.items or cart.restaurant_id is None:
         raise CommerceError("CART_EMPTY", "The cart is empty.")
-    restaurant = None
+    restaurant, strict = None, user.with_rules(limit_and_rules(cart)[1])
     for item in cart.items:
-        restaurant = validate_orderable_dish(session, item.dish, user)  # open, same city, diet, allergens
+        restaurant = validate_orderable_dish(session, item.dish, strict, to_be="ordered")  # open, same city, diet, allergens
     assert restaurant is not None
     return restaurant
 
@@ -146,7 +149,7 @@ def preview_order(session: Session, user_id: str) -> PreviewOut:
         delivery_city=user.city,
         high_value=high_value,
         requires_second_confirmation=high_value,
-        note=unverifiable_note(list(user.allergens)),
+        note=unverifiable_note([*user.allergens, *view.order_rules.exclude_allergens]),
         instructions=instructions,
     )
 
@@ -155,6 +158,12 @@ def _existing_order_for(session: Session, confirmation_id: str) -> Order | None:
     return session.scalar(
         select(Order).where(Order.confirmation_id == confirmation_id).options(selectinload(Order.items))
     )
+
+
+def order_for_confirmation(session: Session, user_id: str, confirmation_id: str) -> OrderOut | None:
+    """What became of a confirmation whose answer got lost."""
+    order = _existing_order_for(session, confirmation_id)
+    return order_out(session, order, utcnow()) if order is not None and order.user_id == user_id else None
 
 
 def place_order(
@@ -329,8 +338,19 @@ def _get_user_order(session: Session, user_id: str, order_id: str | None) -> Ord
     return order
 
 
-def track_order(session: Session, user_id: str, order_id: str | None = None) -> OrderOut:
-    return order_out(session, _get_user_order(session, user_id, order_id), utcnow())
+def track_order(session: Session, user_id: str, order_id: str | None = None) -> TrackedOrder:
+    order, now = _get_user_order(session, user_id, order_id), utcnow()
+    others = session.scalars(
+        select(Order)
+        .where(Order.user_id == user_id, Order.id != order.id, Order.cancelled_at.is_(None), Order.delivered_at > now)
+        .options(selectinload(Order.items), joinedload(Order.restaurant))
+        .order_by(Order.placed_at.desc())
+        .limit(10)
+    ).all()
+    return TrackedOrder(**order_out(session, order, now).model_dump(), other_active_orders=[
+        OtherOrder(order_id=o.id, restaurant_name=o.restaurant.name, items=[OrderedDish(name=i.dish_name, quantity=i.quantity) for i in o.items],
+                   placed_at=iso(o.placed_at) or "", status=status_at(o, now), cancellable=cancellable(o, now))
+        for o in others])
 
 
 def cancel_order(session: Session, user_id: str, order_id: str | None) -> OrderOut:
@@ -359,7 +379,7 @@ def list_orders(session: Session, user_id: str, limit: int = 20) -> OrderListOut
     rows = session.scalars(
         select(Order)
         .where(Order.user_id == user_id)
-        .options(selectinload(Order.items))
+        .options(selectinload(Order.items), joinedload(Order.restaurant))
         .order_by(Order.placed_at.desc())
         .limit(limit)
     ).all()

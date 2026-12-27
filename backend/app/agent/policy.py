@@ -13,10 +13,10 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.agent.replies import allergens_text, money
-from app.agent.state import ConversationState, OrderMemory
+from app.agent.state import ConversationState, OrderMemory, cart_copy
 from app.agent.vocabulary import words_of
 from app.commerce.context import UserContext
-from app.commerce.rules import allergens_in_dish, dish_violations
+from app.commerce.rules import allergens_in_dish, dish_violations, strictest
 
 DIET_WORDS = {"veg": "vegetarian", "jain": "Jain", "eggetarian": "eggetarian", "nonveg": "non-veg"}
 
@@ -27,11 +27,11 @@ def unique(*groups: Any) -> list[str]:
 
 @dataclass(frozen=True)
 class ActiveRules:
-    diets: tuple[str, ...]
-    allergens: tuple[str, ...]
-    avoid: tuple[str, ...]
-    limit: int | None
-    max_eta: int | None
+    diets: tuple[str, ...] = ()
+    allergens: tuple[str, ...] = ()
+    avoid: tuple[str, ...] = ()
+    limit: int | None = None
+    max_eta: int | None = None
     below: int | None = None  # the user said "under 300", which is kept as 299
     unlisted: tuple[str, ...] = ()  # told in this chat, but on no menu ("mushroom"): only a dish's name can show it
 
@@ -85,6 +85,30 @@ def active_rules(user: UserContext, state: ConversationState) -> ActiveRules:
         below=state.below,
         unlisted=tuple(chat.unchecked),
     )
+
+
+def meet_the_cart(user: UserContext, state: ConversationState, cart: dict[str, Any], told: Mapping[str, Any] | None = None) -> ActiveRules:
+    """The cart belongs to the account. A limit or a rule from another chat, the cart page or another app counts in this chat too.
+    Returns what this chat did not know yet.
+
+    `state.cart` is what this chat saw last, so only news is taken over. A limit that is gone while there are dishes in the cart
+    was taken back by the user. With an empty cart the order has ended, and what this chat was told stays with this chat.
+    `told` comes from the message that starts now. It was stored in advance, and it still has to be confirmed in the reply.
+    """
+    seen, now, told = state.cart or {}, cart_copy(cart), told or {}
+    chat, order, limit, known = state.chat, state.order, now["limit"], active_rules(user, state)
+    if limit != seen.get("limit") and (limit or now["items"]) and limit != told.get("limit"):
+        order.limit = limit
+        if limit and limit % 10 == 9:  # 299 came from "under 300", and both mean the same
+            state.below = limit + 1
+    elsewhere = [a for a in now["rules"].get("exclude_allergens", []) if a not in told.get("allergens", ())]
+    order.allergens = unique(order.allergens, [a for a in elsewhere if a not in (*user.allergens, *chat.allergens, *chat.unchecked)])
+    diet, strict = now["rules"].get("diet"), strictest(user.diet, chat.diet, order.diet)
+    if diet and diet != told.get("diet") and strictest(diet, strict) != strict:
+        order.diet = diet
+    state.cart = now
+    return ActiveRules(diets=(order.diet,) if order.diet and order.diet not in known.diets else (), allergens=tuple(a for a in order.allergens if a not in known.allergens),
+                       limit=order.limit if order.limit != known.limit else None, below=state.below)
 
 
 # --------------------------------------------------------------------------- wishes

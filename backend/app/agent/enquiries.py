@@ -6,6 +6,8 @@ waiting ("Shall I place it?"), it is repeated after the answer.
 
 from __future__ import annotations
 
+import re
+from dataclasses import replace
 from typing import Any
 
 from app.agent import policy
@@ -20,12 +22,14 @@ from app.agent.ordering import (
     _one_dish,
     _pick,
     _request,
+    all_wishes,
     most,
     name_the_most,
     with_reason,
 )
 from app.agent.replies import (
     allergens_text,
+    contents,
     flatten,
     friendly_error,
     items_text,
@@ -36,8 +40,8 @@ from app.agent.replies import (
 )
 from app.agent.state import BEFORE_AN_ORDER, Pending
 from app.agent.turn import WHAT_NEXT
-from app.agent.vocabulary import base_name, names_match
-from app.commerce.rules import dish_allergens
+from app.agent.vocabulary import base_name, names_match, size_of
+from app.commerce.rules import dish_allergens, unverifiable_allergens
 
 ABILITIES = ('Tell me what you\'d like, for example "a spicy dinner under ₹300" or "two masala dosas". You can also ask about prices, '
              "ingredients or delivery time, change your cart, and track or cancel an order.")
@@ -97,8 +101,8 @@ class EnquirySteps(CartSteps):
             return
         if not found.fits:
             self.say(f"I couldn't find {intent.dish_query} exactly, but these are close.")
-        elif cart.get("items") and not (intent.pick or intent.other_restaurant or intent.compare):
-            self.say(f"{cart['restaurant_name']}, where your cart is from, has nothing more like that. One cart holds dishes from one restaurant.")
+        else:
+            self.say_it_is_elsewhere(intent)
         if intent.pick:
             options = await self.rank(intent, options)
         different = _different_dishes(options)
@@ -129,6 +133,12 @@ class EnquirySteps(CartSteps):
         there = set() if intent.dish_query else {base_name(line["name"]) for line in cart["items"]}
         return _different_dishes(_best([o for o in fits if base_name(o["name"]) not in there], intent))
 
+    def say_it_is_elsewhere(self, intent: Intent) -> None:
+        """Before dishes of other restaurants are listed: the cart can't hold them together with what is in it."""
+        cart = self.state.cart or {}
+        if cart.get("items") and not (intent.pick or intent.other_restaurant or intent.compare):
+            self.say(f"{cart['restaurant_name']}, where your cart is from, has nothing more like that. One cart holds dishes from one restaurant.")
+
     def remember_wish(self, intent: Intent) -> None:
         cart = self.state.cart
         self.remember_limits(intent, cart)
@@ -156,11 +166,23 @@ class EnquirySteps(CartSteps):
             if intent.pick:
                 lead = f"The {most(intent.pick)} {intent.dish_query or 'dish'} at {with_reason(options[0], intent.pick, place_first=True)}."
             self.offer(options[:5], intent.quantity, True, f"{lead} Would you like {'one of these' if len(options) > 1 else 'it'}?")
+        elif len(found.blocked) > 1 and not intent.dish_query:
+            self.say(f"Nothing at {restaurant['name']} fits you: {self.why_none(found.blocked)}.")
+            self.offer_open_places()
         elif found.blocked:
             dish, why = found.blocked[0]
             self.say(f"{base_name(dish['name'])} at {restaurant['name']} {why}, so it isn't something I can order for you.")
         else:
             self.say(f"{restaurant['name']} doesn't have {intent.dish_query or 'anything'} that fits what you asked for.")
+
+    @staticmethod
+    def why_none(blocked: list[tuple[dict[str, Any], str]]) -> str:
+        """"All 25 dishes there contain soy", or else an example."""
+        reasons = {why for _, why in blocked}
+        dish, why = blocked[0]
+        if len(reasons) == 1:
+            return f"all {len(blocked)} dishes there {re.sub(r'^needs', 'need', re.sub(r'^contains', 'contain', re.sub(r'^isn.t', 'are not', why)))}"
+        return f"every dish there breaks at least one of your rules. For example, {base_name(dish['name'])} {why}"
 
     async def list_restaurants(self, wish: Intent) -> None:
         """"which restaurants are open?", "the best rated chinese restaurant": only places with a dish this person can order."""
@@ -231,6 +253,8 @@ class EnquirySteps(CartSteps):
                 if found is None:
                     return
                 options = found.fits or found.similar
+                if options:
+                    self.say_it_is_elsewhere(intent)
         if not options:
             await self.nothing_found(intent, None, data, args, intent.quantity or 1, True)
             return
@@ -257,10 +281,10 @@ class EnquirySteps(CartSteps):
         if not intent.dish_query:
             if intent.restaurant_name:
                 return []
-            return await self.discussed(every=intent.every)
+            return self.just_these(await self.discussed(every=intent.every), intent)
         if intent.other_items:  # "compare the dosa and the idli": one of each
-            each = [await self.subjects(intent.model_copy(update={"dish_query": name, "other_items": [], "exact_dish": False}))
-                    for name in (intent.dish_query, *(item.dish for item in intent.other_items))]
+            each = [await self.subjects(intent.model_copy(update={"dish_query": wish.dish, "size": wish.size, "other_items": [], "exact_dish": False}))
+                    for wish in all_wishes(intent)]
             return [_pick(matches, "cheapest" if intent.topic == "price" else "best") for matches in each if matches]
         if intent.restaurant_name or intent.same_restaurant:
             menu = await self.restaurant_menu(intent, self.state.cart if intent.same_restaurant else None)
@@ -269,17 +293,17 @@ class EnquirySteps(CartSteps):
             matches = [option(d, menu["restaurant"]) for d in menu["dishes"] if names_match(d["name"], intent.dish_query)]
             if not matches:
                 self.say(f"{menu['restaurant']['name']} doesn't have {intent.dish_query} on its menu.")
-            return matches
+            return self.just_these(matches, intent, menu["restaurant"]["name"])
         if intent.topic != "price":  # prices are compared between restaurants
             near = await self.discussed(intent.dish_query)
             if near:
-                return near
+                return self.just_these(near, intent)
         # No personal filters here: the answer about a dish must be the same whether or not the user may order it.
         outcome = await self.call("search_restaurants", {"query": intent.dish_query, "match_all_words": True, "limit": 20})
         matches = flatten(outcome.data) if outcome.ok else []
         exact = [o for o in matches if base_name(o["name"]).lower() == intent.dish_query.lower()]
-        if exact or matches:
-            return exact or matches
+        if matches:
+            return self.just_these(exact or matches, intent, "No open restaurant near you")
         excluded = outcome.data.get("excluded", {}) if outcome.ok else {}
         if excluded.get("allergens") or excluded.get("diet"):
             why = (f"contains {allergens_text(excluded.get('allergen_names') or self.user.allergens, 'and' if intent.exact_dish else 'or')}" if excluded.get("allergens")
@@ -289,6 +313,14 @@ class EnquirySteps(CartSteps):
         else:
             self.say(f"I couldn't find {intent.dish_query} at any open restaurant in {self.user.city}.")
         return []
+
+    def just_these(self, dishes: list[dict[str, Any]], intent: Intent, where: str | None = None) -> list[dict[str, Any]]:
+        """"How long does a regular masala dosa take?" is not about the Mysore Masala Dosa, and not about the large one."""
+        named = [d for d in dishes if base_name(d["name"]).lower() == (intent.dish_query or "").lower()] or dishes
+        sized = [d for d in named if size_of(d["name"]) == intent.size] if intent.size else named
+        if named and not sized and where:
+            self.say(f"{where} has {'a' if where.startswith('No ') else 'no'} {intent.size} {intent.dish_query or 'one'}.")
+        return sized or named
 
     async def rated(self, dish: dict[str, Any]) -> float:
         """A cart line has no rating, but the menu does."""
@@ -358,6 +390,8 @@ class EnquirySteps(CartSteps):
         prices = [f"{money(min(p))}{' to ' + money(max(p)) if max(p) > min(p) else ''} at {place}" for place, p in list(by_place.items())[:3]]
         best = self.asked_about(dishes, intent.quantity)
         name = base_name(best["name"]) if len({base_name(o["name"]) for o in dishes}) == 1 else (intent.dish_query or best["name"]).capitalize()
+        if intent.size and all(size_of(o["name"]) == intent.size for o in dishes):
+            name += f" ({intent.size.capitalize()})"
         self.say(f"{name} costs {join_words(prices)}. There are no extra taxes or delivery fees.")
         if quantity > 1:
             self.say(f"{quantity} × {best['name']} at {best['restaurant_name']} would be {money(best['price'] * quantity)}.")
@@ -467,6 +501,8 @@ class EnquirySteps(CartSteps):
         """"What if I add another dosa?", "should I remove the vada?": the new total, and then a question. Without a yes nothing changes."""
         cart = await self.cart_in_progress()
         lines = self.lines_matching(cart, wish.target_reference) if cart and wish.intent != "add_item" else []
+        if cart and wish.intent == "swap_item" and wish.target_reference == "it" and wish.dish_query:  # "how much more is the special dosa?": than the dosa
+            lines = [ln for ln in cart["items"] if names_match(ln["name"], wish.dish_query or "")] or lines
         line = lines[0] if len(lines) == 1 else None
         if cart is None or line is None and (lines or wish.intent not in ("add_item", "change_quantity") or not wish.dish_query):
             return False
@@ -483,7 +519,10 @@ class EnquirySteps(CartSteps):
         if quantity > MAX_PER_DISH or wish.intent == "change_quantity" and line and _new_quantity(wish, 1) is None:
             return False
         total = rest + quantity * (dish["price"] if dish else line["unit_price"] if line else 0)
-        change = f"your total would be {money(total)} instead of {money(cart['total'])}" if total != cart["total"] else f"your total would stay at {money(total)}"
+        more = total - cart["total"]
+        change = f"your total would be {money(total)} instead of {money(cart['total'])}, {money(abs(more))} {'more' if more > 0 else 'less'}" if more else f"your total would stay at {money(total)}"
+        if total:
+            self.yes_or_no(self.intent, [total])
         waiting = self.state.pending
         data: dict[str, Any] = {"before": waiting.model_dump(mode="json")} if waiting else {}
         if dish and line is None:
@@ -527,7 +566,12 @@ class EnquirySteps(CartSteps):
         shown = _different_dishes(dishes) if intent.dish_query else dishes
         if len(shown) == 1:
             self.asked_about(shown)
-        self.say(" ".join(self._describe(o, intent, topic) for o in (shown if intent.every else shown[:3])))
+        shown_now = shown if intent.every else shown[:3]
+        one = intent.asked_allergens[0] if len(intent.asked_allergens) == 1 and not intent.asked_diet and topic not in ("spice", "diet") else None
+        if one and len(shown_now) > 1 and one not in self.rules.allergens:
+            self.say(_who_contains(one, shown_now))
+        else:
+            self.say(" ".join(self._describe(o, intent, topic) for o in shown_now))
         problems = self.rules.problems(shown[0])
         if problems and len(shown) == 1 and not intent.asked_allergens:
             self.say(f"For you: it {join_words(problems)}, so I can't order it.")
@@ -550,7 +594,7 @@ class EnquirySteps(CartSteps):
             parts = ([f"{name} is {kind}."] if intent.asked_diet else []) + ([f"The menu says {name} contains {allergens_text(has)}{so}."] if has else []) + (
                 [f"The menu doesn't list {allergens_text(lacks, 'or')} for {name}."] if lacks else [])
             return " ".join(parts)
-        contains = f"contains {allergens_text(listed)}" if listed else "has no listed allergens"
+        contains = contents(o)
         if topic == "ingredients":
             return f"According to the menu, {name} {contains}. Full ingredient lists aren't available."
         rated = f"rated {o['rating']}, " if o["rating"] else ""  # a cart line has no rating
@@ -646,10 +690,10 @@ class EnquirySteps(CartSteps):
             if intent.intent == "help":
                 self.say(ABILITIES)
             return
-        kept = policy.active_rules(self.user, self.state).in_words()
-        self.say(
-            f"Hi! {ABILITIES} " + (f"I keep to: {', '.join(kept)}. " if kept else "") + "I always ask before placing an order."
-        )
+        rules, unlisted = self.rules, unverifiable_allergens(list(self.rules.allergens))
+        kept = replace(rules, allergens=tuple(a for a in rules.allergens if a not in unlisted), unlisted=()).in_words()  # no promise that no menu can keep
+        self.say(f"Hi! {ABILITIES} " + (f"I keep to: {', '.join(kept)}. " if kept else "") + "I always ask before placing an order.")
+        self.warn_unlisted("dishes")
 
     async def not_an_answer(self, intent: Intent) -> None:
         """The model read a yes or no, but the words were not clear enough. Consent is never guessed."""
@@ -669,3 +713,11 @@ def _place_line(match: dict[str, Any], order: str | None) -> str:
     extra = {"fastest": f", food in about {match['fastest_eta_minutes']} min",
              "cheapest": f", dishes from {money(match['dishes'][0]['price'])}"}.get(order or "", "")
     return f"{r['name']}: {r['cuisine']}, rated {r['rating']}, {r['distance_km']} km away{extra}"
+
+
+def _who_contains(allergen: str, dishes: list[dict[str, Any]]) -> str:
+    """"Of those, which ones contain dairy?", in one or two sentences."""
+    have = [base_name(o["name"]) for o in dishes if allergen in dish_allergens(o["veg_type"], o["allergens"])]
+    others = [name for o in dishes if (name := base_name(o["name"])) not in have]
+    said = [f"The menu says {join_words(have)} contain{'s' if len(have) == 1 else ''} {allergens_text([allergen])}."] if have else []
+    return " ".join(said + ([f"{'It' if have else 'The menu'} doesn't list {allergens_text([allergen])} for {join_words(others, 'or')}."] if others else []))

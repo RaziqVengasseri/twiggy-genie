@@ -164,6 +164,9 @@ class Cart(Base):
     version: Mapped[int] = mapped_column(Integer, default=0)
     # Explicit limit stated for the current order ("under 300"). Hard cap. Cleared with the cart.
     spending_limit: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Allergies and a diet told for the current order, in any chat or app: {"diet": "veg", "exclude_allergens": ["peanut"]}.
+    # They count on top of the saved profile and end together with the limit.
+    order_rules: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     # Amount the user explicitly approved above their default budget, for the current order only.
     budget_override: Mapped[int | None] = mapped_column(Integer, nullable=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
@@ -312,6 +315,9 @@ class Conversation(Base):
     title: Mapped[str] = mapped_column(String(120), default="New chat")
     # Agent working memory: pending question, last results, referenced items, active limits.
     state: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    # The message that is being worked on, and until when it may keep the conversation for itself (agent/turn_store.py).
+    turn_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    turn_until: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
 
@@ -328,6 +334,8 @@ class ChatMessage(Base):
     role: Mapped[str] = mapped_column(String(16))  # user | assistant
     text: Mapped[str] = mapped_column(Text)
     payload: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)  # cards, trace, usage
+    # "user:id" of a message that the client may send again. Unique, so the same message is never worked on twice.
+    client_key: Mapped[str | None] = mapped_column(String(110), nullable=True, unique=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
     conversation: Mapped[Conversation] = relationship(back_populates="messages")

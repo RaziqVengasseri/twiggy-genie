@@ -26,8 +26,7 @@ from app.agent.replies import (
 )
 from app.agent.state import Pending
 from app.agent.turn import WHAT_NEXT
-from app.agent.vocabulary import base_name, cuisine_of, names_match
-from app.agent.workflows import CART
+from app.agent.vocabulary import SIZES, base_name, cuisine_of, names_match, size_of
 
 PRONOUNS = {"it", "that", "this", "them", "those", "these", "one", "ones"}
 _WORTH_IT = 0.1  # "cheaper" should save at least a tenth, if any dish does
@@ -103,7 +102,9 @@ class CartSteps(PlacedOrderSteps):
         lines = cart["items"]
         if _is_named(reference):
             exactly = [ln for ln in lines if ln["name"].lower() == reference]
-            return exactly or [ln for ln in lines if names_match(ln["name"], reference or "")]
+            named = exactly or [ln for ln in lines if names_match(ln["name"], reference or "")]
+            size, _, plain = (reference or "").partition(" ")
+            return named or [ln for ln in lines if size in SIZES and size_of(ln["name"]) is None and names_match(ln["name"], plain)]  # "the regular vada", and the menu names no size
         focus = self.state.focus or {}
         touched = [ln for ln in lines if focus.get("where") == "cart" and ln["dish_id"] == focus["dish_id"]]
         return touched or lines  # one line is clear; several without a focus are not
@@ -602,11 +603,8 @@ class CartSteps(PlacedOrderSteps):
     async def set_preferences(self, intent: Intent) -> None:
         """"I'm allergic to peanuts", "keep it under 400": remember it, then check it against what is in progress."""
         order = self.state.order
-        if intent.relax:
-            self.refuse_to_relax()
-            if intent.dish_query or intent.cuisine:
-                await self.order(intent.model_copy(update={"intent": "order_food", "relax": False}))
-            elif not self.keep_waiting() and not self.more_to_come:
+        if intent.relax and not intent.model_copy(update={"relax": False}).is_fact:  # that was answered before this step
+            if not self.keep_waiting() and not self.more_to_come:
                 self.ask(WHAT_NEXT)
             return
         if intent.max_total:
@@ -696,7 +694,7 @@ class CartSteps(PlacedOrderSteps):
         cart, waiting = await self.read_cart(), self.previous
         had_limit = self.state.order.limit
         if cart and cart["budget"]["spending_limit"]:  # the server keeps the limit too, and it decides
-            outcome = await self.call("edit_cart", {"action": "set_limit", "remove_limit": True})
+            outcome = await self.call("edit_cart", {"action": "set_limit", "remove_limit": True, "cart_version": cart["version"]})
             if not outcome.ok:
                 self.say(friendly_error(outcome, "I couldn't remove the limit from your cart"))
                 return
@@ -751,18 +749,8 @@ class CartSteps(PlacedOrderSteps):
 
     async def recheck_cart(self, cart: dict[str, Any], intent: Intent) -> None:
         if intent.max_total:
-            cart = await self.store_limit(cart)
-        await self.after_change(cart, False, None)
-
-    async def store_limit(self, cart: dict[str, Any]) -> dict[str, Any]:
-        """Keep the limit with the cart as well, so the server enforces it too, also on the cart page."""
-        limit = self.state.order.limit
-        if not limit or cart["total"] > limit or cart["budget"]["spending_limit"] == limit:
-            return cart
-        allowed, self.allowed = self.allowed, CART  # a limit only takes freedom away, so any message may store one
-        outcome = await self.call("edit_cart", {"action": "set_limit", "max_total": limit})
-        self.allowed = allowed
-        return outcome.data["cart"] if outcome.ok and outcome.data["status"] == "applied" else cart
+            await self.tell_the_cart()
+        await self.after_change(self.cart_now or cart, False, None)
 
     # ------------------------------------------------------------------------- conflicts
 
@@ -904,6 +892,8 @@ def _new_quantity(intent: Intent, current: int) -> int | None:
         return intent.quantity
     if "double" in intent.qualities:
         return current * 2
+    if "half" in intent.qualities:
+        return None if current % 2 else current // 2  # there is no half portion, so ask how many
     if intent.quantity_change is not None:
         return current + intent.quantity_change
     return None
