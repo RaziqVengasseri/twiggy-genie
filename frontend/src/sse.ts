@@ -1,29 +1,29 @@
 // Reads a Server-Sent Events stream from a POST request (EventSource only supports GET).
+import type { ChatRequest } from "./types";
+
 export type ChatEvent = { type: string; [key: string]: unknown };
 
-export async function streamChat(
-  body: { message: string; conversation_id?: string | null; action?: "confirm" | "decline" | null; pending_id?: string | null },
-  onEvent: (event: ChatEvent) => void,
-  signal?: AbortSignal,
-): Promise<void> {
+// False: the connection ended before the answer was complete, so nobody knows yet what became of the message.
+export async function streamChat(body: ChatRequest, onEvent: (event: ChatEvent) => void): Promise<boolean> {
   const response = await fetch("/api/chat/stream", {
     method: "POST",
     credentials: "same-origin",
     headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
     body: JSON.stringify(body),
-    signal,
   });
-  if (!response.ok || !response.body) {
+  if (response.status >= 500 || !response.body) return false;
+  if (!response.ok) {
     const err = await response.json().catch(() => ({}));
     onEvent({ type: "error", message: err?.error?.message ?? `Request failed (${response.status})` });
-    return;
+    return true;
   }
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
+  let complete = false;
   for (;;) {
     const { value, done } = await reader.read();
-    if (done) break;
+    if (done) return complete;
     buffer += decoder.decode(value, { stream: true });
     let boundary = buffer.indexOf("\n\n");
     while (boundary >= 0) {
@@ -36,7 +36,9 @@ export async function streamChat(
         .join("\n");
       if (data) {
         try {
-          onEvent(JSON.parse(data));
+          const event: ChatEvent = JSON.parse(data);
+          complete ||= event.type === "done" || event.type === "error";
+          onEvent(event);
         } catch {
           /* ignore malformed event */
         }

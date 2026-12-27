@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { streamChat, type ChatEvent } from "../sse";
-import type { Cart, ChatCard, ChatContext, ChatMessage, Meta, TraceEntry, Usage, User } from "../types";
+import type { Cart, ChatCard, ChatContext, ChatMessage, ChatRequest, Meta, TraceEntry, Usage, User } from "../types";
+import { allergensInWords, dietInWords } from "../words";
 import CardView from "../components/Cards";
 import ToolTrace from "../components/ToolTrace";
 import CartPanel from "../components/CartPanel";
@@ -9,19 +10,21 @@ import ContextBar from "../components/ContextBar";
 import { useRecorder, useSpeech } from "../hooks/useVoice";
 
 const SAFE_SUGGESTIONS = ["Which restaurants are open?", "What can you do?"];
-const DIET_WORDS: Record<string, string> = { veg: "vegetarian", jain: "Jain", eggetarian: "vegetarian or egg" };
-const ALLERGEN_WORDS: Record<string, string> = { peanut: "peanuts", tree_nut: "tree nuts", egg: "eggs" };
+const RETRY_AFTER_SECONDS = [1, 4]; // a broken connection is usually back within seconds
 
 // What Genie keeps to for this user. A non-vegetarian without allergies sees every dish.
 function rulesInWords(profile: User["profile"]) {
-  const diet = profile && DIET_WORDS[profile.diet];
-  const avoid = (profile?.allergens ?? []).map((a) => ALLERGEN_WORDS[a] ?? a);
-  const without = avoid.length ? ` without ${avoid.join(", ").replace(/, ([^,]+)$/, " or $1")}` : "";
-  return diet || without ? `I only suggest ${diet ? `${diet} ` : ""}dishes${without}, and I always ask before ordering.` : "I always ask before ordering.";
+  const diet = dietInWords(profile?.diet);
+  const unlisted = profile?.unverifiable_allergens ?? []; // no menu lists fish or sesame, so nothing is promised about them
+  const avoid = allergensInWords((profile?.allergens ?? []).filter((a) => !unlisted.includes(a)));
+  const only = diet || avoid ? `I only suggest ${diet ? `${diet} ` : ""}dishes${avoid ? ` without ${avoid}` : ""}, and I` : "I";
+  const names = unlisted.length ? ` The menus don't list ${allergensInWords(unlisted)}, so for that I can check only the names of dishes.` : "";
+  return `${only} always ask before ordering.${names}`;
 }
 
 let idCounter = 0;
 const newId = () => `m${Date.now()}_${idCounter++}`;
+const newMessageId = () => `${newId()}_${Math.random().toString(36).slice(2)}`;
 
 // "Yes" and "No" are sent as actions tied to the question; other choices are sent as text.
 function QuickReplies({ replies, onSend }: { replies: string[]; onSend: (text: string, action?: "confirm" | "decline") => void }) {
@@ -46,6 +49,7 @@ function QuickReplies({ replies, onSend }: { replies: string[]; onSend: (text: s
 export default function GeniePage({ user, meta }: { user: User; meta: Meta | null }) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [conversationId, setConversationId] = useState<string | null>(null);
+  const [questionId, setQuestionId] = useState(""); // the question on the screen that waits for an answer
   const [conversations, setConversations] = useState<{ id: string; title: string }[]>([]);
   const [cart, setCart] = useState<Cart | null>(null);
   const [context, setContext] = useState<ChatContext | null>(null);
@@ -76,18 +80,22 @@ export default function GeniePage({ user, meta }: { user: User; meta: Meta | nul
   const patchLast = (fn: (m: ChatMessage) => ChatMessage) =>
     setMessages((prev) => (prev.length ? [...prev.slice(0, -1), fn(prev[prev.length - 1])] : prev));
 
-  const send = async (text: string, action?: "confirm" | "decline") => {
+  const send = (text: string, action?: "confirm" | "decline") => {
     const message = text.trim();
     if (busy || (!message && !action)) return;
-    setBusy(true);
     setInput("");
     const shown = message || (action === "confirm" ? "Yes, go ahead." : "No.");
-    const pendingId = action ? (messages[messages.length - 1]?.pendingId ?? null) : null;
     setMessages((prev) => [
-      ...prev.map((m) => ({ ...m, pending: null })),
+      ...prev.map((m) => ({ ...m, pending: null, unsent: undefined })),
       { id: newId(), role: "user", text: shown, cards: [], trace: [] },
       { id: newId(), role: "assistant", text: "", cards: [], trace: [], streaming: true, status: "Thinking" },
     ]);
+    deliver({ message, action: action ?? null, conversation_id: conversationId, pending_id: questionId, client_message_id: newMessageId() });
+  };
+
+  // If the connection breaks, the same message goes out again with the same id. The server does it only once, so a second "yes" can't buy twice.
+  const deliver = async (request: ChatRequest) => {
+    setBusy(true);
     let finalText = "";
     const onEvent = (event: ChatEvent) => {
       switch (event.type) {
@@ -115,6 +123,7 @@ export default function GeniePage({ user, meta }: { user: User; meta: Meta | nul
           break;
         case "done":
           setConversationId(String(event.conversation_id));
+          setQuestionId((event.pending_id as string) ?? "");
           setContext(event.context as ChatContext);
           patchLast((m) => ({
             ...m,
@@ -122,7 +131,6 @@ export default function GeniePage({ user, meta }: { user: User; meta: Meta | nul
             status: undefined,
             usage: event.usage as Usage,
             pending: (event.pending as string) ?? null,
-            pendingId: (event.pending_id as string) ?? null,
             quickReplies: (event.quick_replies as string[]) ?? [],
           }));
           break;
@@ -131,22 +139,36 @@ export default function GeniePage({ user, meta }: { user: User; meta: Meta | nul
           break;
       }
     };
-    try {
-      await streamChat({ message, conversation_id: conversationId, action: action ?? null, pending_id: pendingId }, onEvent);
-    } catch {
-      onEvent({ type: "error", message: "Connection lost. Please try again." });
-    } finally {
-      setBusy(false);
-      patchLast((m) => ({ ...m, streaming: false, status: undefined }));
-      speech.speak(finalText);
-      refreshConversations();
-      api.cart().then(setCart).catch(() => undefined);
+    let answered = false;
+    for (const wait of [0, ...RETRY_AFTER_SECONDS]) {
+      if (wait) {
+        patchLast((m) => ({ ...m, text: "", cards: [], trace: [], status: "The connection broke. Asking again" }));
+        await new Promise((resolve) => setTimeout(resolve, wait * 1000));
+      }
+      answered = await streamChat(request, onEvent).catch(() => false);
+      if (answered) break;
     }
+    if (!answered) {
+      const lost = "⚠ I can't reach the server, so I don't know yet whether your message arrived. Try again: it is never done twice.";
+      patchLast((m) => ({ ...m, text: lost, cards: [], trace: [], unsent: request }));
+      finalText = "";
+    }
+    setBusy(false);
+    patchLast((m) => ({ ...m, streaming: false, status: undefined }));
+    speech.speak(finalText);
+    refreshConversations();
+    api.cart().then(setCart).catch(() => undefined);
+  };
+
+  const tryAgain = (request: ChatRequest) => {
+    patchLast((m) => ({ ...m, text: "", unsent: undefined, streaming: true, status: "Trying again" }));
+    deliver(request);
   };
 
   const openConversation = async (id: string) => {
     const data = await api.conversation(id);
     setConversationId(id);
+    setQuestionId(data.pending_id ?? "");
     setContext(data.context);
     setMessages(
       data.messages.map((m, i) => {
@@ -159,7 +181,6 @@ export default function GeniePage({ user, meta }: { user: User; meta: Meta | nul
           trace: (m.trace as TraceEntry[]) ?? [],
           usage: m.usage as Usage | null,
           pending: last ? data.pending : null,
-          pendingId: last ? data.pending_id : null,
           quickReplies: last ? data.quick_replies : [],
         };
       }),
@@ -168,6 +189,7 @@ export default function GeniePage({ user, meta }: { user: User; meta: Meta | nul
 
   const newChat = () => {
     setConversationId(null);
+    setQuestionId("");
     setContext(null);
     setMessages([]);
   };
@@ -249,6 +271,14 @@ export default function GeniePage({ user, meta }: { user: User; meta: Meta | nul
                         {m === lastAssistant && !busy && !!m.quickReplies?.length && (
                           <QuickReplies replies={m.quickReplies} onSend={send} />
                         )}
+                        {m.unsent && !busy && (
+                          <button
+                            onClick={() => m.unsent && tryAgain(m.unsent)}
+                            className="mt-3 rounded-lg bg-brand-600 px-4 py-1.5 text-sm font-semibold text-white hover:bg-brand-700"
+                          >
+                            Try again
+                          </button>
+                        )}
                         <ToolTrace trace={m.trace} usage={m.usage} live={m.streaming && m.trace.length > 0} />
                       </div>
                     </div>
@@ -262,7 +292,7 @@ export default function GeniePage({ user, meta }: { user: User; meta: Meta | nul
         {/* Composer */}
         <div className="border-t border-stone-200 bg-white px-4 py-3">
           <div className="mx-auto max-w-3xl">
-            <ContextBar context={context} user={user} limit={cart?.budget.spending_limit} />
+            <ContextBar context={context} user={user} cart={cart} />
             {(recorder.error || recorder.transcribing) && (
               <div className={`mb-2 text-xs ${recorder.error ? "text-red-600" : "text-stone-500"}`}>
                 {recorder.error ?? "Transcribing… you can edit the text before sending."}

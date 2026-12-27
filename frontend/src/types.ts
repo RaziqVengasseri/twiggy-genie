@@ -63,6 +63,7 @@ export interface Cart {
     approved_override: number | null;
     within_budget: boolean;
   };
+  order_rules: { diet: string | null; exclude_allergens: string[] }; // told for this order, in any chat or app
   pending_approval: ApprovalRequest | null;
 }
 
@@ -158,6 +159,14 @@ export interface ChatContext {
   restaurant: string | null;
 }
 
+export interface ChatRequest {
+  message: string;
+  conversation_id: string | null;
+  action: "confirm" | "decline" | null;
+  pending_id: string; // the question on the screen ("" for none), so a late "yes" can't answer a newer one
+  client_message_id: string; // the server works on an id only once, so sending it again is safe
+}
+
 export interface ChatMessage {
   id: string;
   role: "user" | "assistant";
@@ -168,8 +177,8 @@ export interface ChatMessage {
   status?: string;
   streaming?: boolean;
   pending?: string | null; // the question this reply ends with
-  pendingId?: string | null; // sent back with a button, so an old button cannot answer a newer question
   quickReplies?: string[];
+  unsent?: ChatRequest; // the connection broke, so "Try again" sends exactly this once more
 }
 
 export interface PersonalToken {
