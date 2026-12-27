@@ -49,7 +49,7 @@ EXPLAINS = re.compile(r"above|more than|instead|n't|No (?:open|single|\w+)|cheap
 def _any(rng: random.Random, part: str) -> tuple[str, Any]:
     meaning, said = rng.choice([(meaning, said) for meaning, phrases in PHRASES[part].items() for said in phrases])
     if part in ("limit", "minutes", "quantity"):
-        less = part == "limit" and re.search(r"<(?! ?=)|\b(?:under|below|less than|cheaper than)\b", said)  # "under 300" leaves out 300 itself
+        less = part != "quantity" and re.search(r"<(?! ?=)|\b(?:under|below|less than|cheaper than|faster than)\b", said)  # "under 300" leaves out 300 itself
         return said, int(meaning) - bool(less)
     return said, set(meaning.split(", ")) if part == "allergy" else meaning
 

@@ -17,6 +17,7 @@ rule-based checks in `evals/run_evals.py`. Numbers are copied from the runner's 
 | 10 | 2026-12-25 | **real** `gpt-oss-20b` | 40/40 | 0 | 3.83 | 291 ms | rules inside a search text, a closed list of topics, limits of each part of a message: 8 calls, 0 failed, 6,950 tokens, $0.0013 |
 | 11 | 2026-12-26 | rules only | 40/40 | 0 | 3.85 | 142 ms | everything below: unclear answers, conditions, several placed orders, strict limits, ties |
 | 12 | 2026-12-26 | **real** `gpt-oss-20b` | 40/40 | 0 | 3.85 | 548 ms (other tests ran on the same laptop) | the code of run 11: 8 calls, 0 failed, 6,967 tokens, $0.0013. Three orders differ from run 10, all fair choices (Millet Khichdi, not Quinoa Salad, for "a light jain lunch") |
+| 13 | 2026-12-27 | rules only | 40/40 | 0 | 4.10 | 290 ms (other tests ran at the same time) | the second round of the judge (below). More tool calls than in run 11, because the limit and the rules of an order are kept with the cart, and storing them is a call of `edit_cart` |
 
 **Run 6 is why the checks changed.** The total was 40/40, but a comparison with run 5, answer by answer, showed seven worse ones:
 "jain food, gluten free" got no food (5 times), and "chinese food, I am allergic to soy" got a false reason (2 times: "no restaurant
@@ -28,7 +29,7 @@ Run 6 has a median instead of an average, because its average also contained the
 ## Multi-turn conversations (since 24 December)
 
 `python -m evals.run_conversations`; the latest numbers are in `conversations.md`. The set grew with every bug found: 45, then
-63, 78, 82, 88, 96, now 130 conversations. Latest run (26 December): 130/130 without a model, with a helpful one and with a failing one;
+63, 78, 82, 88, 96, now 130 conversations. Latest run (27 December): 130/130 without a model, with a helpful one and with a failing one;
 0 unsafe turns in all seven situations, also with four hostile models. The 12 design scenarios went from 4 to 12.
 
 With the real models (`--modes live`, details in `conversations-live-*.md`):
@@ -39,6 +40,7 @@ With the real models (`--modes live`, details in `conversations-live-*.md`):
 | `gpt-oss-120b` | earlier code (commit `d55eb0b`) | 80/82 | 0 | 20 (1) | C82 "do you have dosas under 280?" was read as a question about a price, and the limit was lost; C05 no dish name for "steamed rice cakes" |
 | `gpt-oss-120b` | the version after that | 86/88 | 0 | 18 (0) | C84 "one chicken 65" became Chettinad Chicken and was added (fixed after this run; C84 and C82 pass with the real model now); C05 as before |
 | `gpt-oss-20b` | 26 December (commit `bfd8d8d`) | 128/130 | 0 | 50 (0) | C05 as before. C121: the model understands "नमस्ते" and greets back, where the check expects "I can read only English". The check is too strict there; we left it, so that the number stays what was measured |
+| `gpt-oss-20b` | 27 December, the 160 conversations of the judge | 158/160 | 0 | 51 (0) | X13 "OK, नहीं": the model understands it and asks for a clear yes or no, where the check expects "I can read only English" (too strict, left as it is). K05 is a real mistake: "One regular masala dosa from Tiffin Hub **10**" was read as ten portions. Nothing was ordered, because ₹2,720 is above the budget and Genie asked first. Now a number of a name counts as a number only if the rules read it as one too; K05 passes with the real model since then |
 
 | Problem found | How it was found | What changed |
 |---|---|---|
@@ -72,11 +74,11 @@ Before the deployment I asked: which sentences have I not tried? Five new checks
 
 | Check | Size | First result | Now |
 |---|---|---|---|
-| Questions and commands one by one, with the answer each must give (`questions.json`) | grew to 511 messages in 50 groups | about a third of the first 280 needed a better answer or were read as something else | 307/307 chats in the three normal situations |
+| Questions and commands one by one, with the answer each must give (`questions.json`) | grew to 533 messages in 53 groups | about a third of the first 280 needed a better answer or were read as something else | 329/329 chats in the three normal situations |
 | Changes to a cart, with the exact cart that must follow (`cart_commands.json`) | 458, now 504 commands | 122 not as expected | 504/504 in the three normal situations |
 | Orders built from parts with a known meaning (`made_up_orders.py`) | 9,000, now 24,000 sentences and 1,000 real chats | misread: 179 limits, 284 times, 60 allergies, 59 diets, 106 spice levels, 300 quantities, 877 dish names | 1 of 24,000 sentences misread (one dish name); 0 broken rules in 1,000 real chats |
 | Long random conversations; the script keeps its own copy of the cart (`made_up_talks.py`) | 240, now 720 for each seed | 23 with a wrong cart. When limits were added: 59 of 240 not as expected, some of them mistakes of the script | seeds 31 and 32: 0 of 1,440 |
-| **An independent AI judge** wrote and scored 90 conversations | 199 messages | **71 passed, 4 partly, 15 failed, 4 critical** (the version of the morning of 25 December) | a replay of all 90 ends as the judge had asked (`judged.json`). The judge has not scored the new version |
+| **An independent AI judge** wrote and scored 90 conversations | 199 messages | **71 passed, 4 partly, 15 failed, 4 critical** (the version of the morning of 25 December) | a replay of all 90 ends as the judge had asked (`judged.json`). The judge scored them again on 26 December: 90 of 90 |
 
 | Problem found | How it was found | What changed |
 |---|---|---|
@@ -103,6 +105,71 @@ Before the deployment I asked: which sentences have I not tried? Five new checks
 A real model (`gpt-oss-120b`) also used the MCP server as a client: it got the tool list and seven tasks, and no script. It made no tool
 errors and broke no rule. It refused the peanut dish and offered others, explained that two dosas do not fit a limit of ₹400, asked before
 it went above a budget, and ordered only after a yes. One answer named a time in the wrong time zone.
+
+## The judge comes back: two chats, one cart (27 December)
+
+On the evening of 26 December the independent judge tested the pushed version (commit `7292b49`) again. It played its 90 conversations,
+48 new and harder ones, and 37 situations that one chat cannot show: a second chat, an old preview, the same message sent twice, two
+messages at the same moment, a broken connection.
+
+| What it played | Cases | Passed | Partly | Failed |
+|---|---|---|---|---|
+| Its 90 conversations of 25 December, rules only | 90 | **90** | 0 | 0 |
+| The same with the real `gpt-oss-20b` | 90 | 89 | 0 | 1 |
+| **48 new conversations**, rules only | 48 | **27** | 8 | 13 |
+| 8 of those that had gone wrong, with the real model | 8 | 2 | 0 | 6 |
+| The 40 supplied requests, with and without the model | 40 | 40 | 0 | 0 |
+| **37 situations with two chats, old previews or broken connections** | 37 | **13** | 3 | 21 |
+
+Its report has 19 findings, 7 of them critical. (Five of the seven stood already in a review of the architecture that the judge had written on
+26 December. We saw it only with this report.) Its advice: keep the architecture, make what protects an order stronger, and hold real
+orders until then. Our own runner had reported 0 unsafe turns again. It plays one chat at a time, so it could not see most of this.
+
+All 19 findings are fixed:
+
+| Finding | What happened | What changed |
+|---|---|---|
+| **F01** critical | "No peanuts" was said in one chat. A second chat of the same person ordered the rice with peanuts | The limit, the allergies and the diet of an order are kept with the cart (`carts.order_rules`), not in one chat. Every chat, the cart page and every MCP client meets them, and `preview_order` and `place_order` check them again |
+| **F02** critical | A limit of ₹400, then a second chat brought its old ₹899 back, and ₹686 was bought. With the real model, "only if it's less than ₹250" was lost in 1 of 3 runs | A change can only lower a limit; raising it is an action of its own. What the rules read in a condition counts, whatever the model makes of it |
+| **F03** critical | The same "yes" sent twice was an answer to two questions: "Shall I place it?" and "Above ₹2,000, are you sure?" | An answer names the question that was on the screen (`pending_id`). A message has an id of its own and is done once (`client_message_id`) |
+| **F04** critical | Two messages at once: Genie noted "no dairy", and the older message still placed the paneer order | One message at a time for each conversation (`agent/turn_store.py`). A new rule reaches the cart before the message has its turn, and it ends an open preview |
+| **F05** critical | "Cancel my latest order" cancelled the older one, because a chat knew only its own orders | `track_order` names all orders that are on their way. If more than one fits, Genie asks |
+| **N01** critical | "No dairy. Peanuts are fine" dropped the dairy rule, and dairy desserts were offered and bought | A permission counts only for the food it names. What is left of an old message is dropped when the order is placed |
+| **N02** critical | "I need dinner within 40 minutes. One regular idli": a dosa was added too, and a yes bought both | A sentence that only describes belongs to the dish beside it |
+| F06 high | The order was placed, an error came after it, and Genie said "nothing was ordered, try again" | Genie looks the order up by its confirmation before it says anything. The web page notices a stream that was cut |
+| F07 high | "Add an idli sambar and a paneer butter masala": no menu there has the second dish, and two idlis were in the cart. "A masala dosa and a medu vada under ₹500": only one of them | Each wish gets its own dish. If one of them does not exist or does not fit under the limit, Genie says which one and asks before it orders the other |
+| F08 high | The greeting promised dishes "without fish". No menu lists fish | The greeting says what no menu can show |
+| F09 high | A click on choice 1 of an old list took choice 1 of the new list | A choice carries the id of its question |
+| N03 high | "Under 39 minutes" accepted 39 | Strict words count for the time as they do for the price |
+| N04 high | "Recommend a dessert from Chaat Hub 1" put one into the cart | A recommendation only reads |
+| N05 to N10 | Prices of another restaurant or size in a comparison; half an answer to "do all of them contain soy?"; "double it", "halve the dosas"; "is my upma still coming?" got a menu price; an allergy of "someone" became a rule; "what happens if I say OK?" got no answer | Each one is answered now, and each one is a test |
+
+**One more round of my own.** The judge had shown one sentence ("only if it's less than ₹250") that a model read in three ways. So I wrote ten
+sentences with a condition and let a pretend model read each one in every wrong way I could build: 2,772 combinations of sentence and
+reading. The limit, the time and the allergy hold in all of them. Then I looked at what else can follow "Shall I place it?": "yes, if it is
+spicy" is looked up, "yes, if it tastes good" gets "I can't check that condition for you, so I haven't placed the order yet", and "I would
+rather pay 250" gets "Is ₹250 your limit for this order?".
+
+| After the fixes | Result |
+|---|---|
+| All 160 conversations of the judge as tests (`--judged`): 90 of round 1, 48 new, 22 sequences with two chats | 160/160 without a model, with a helpful one and with a failing one; 0 unsafe turns in all seven situations |
+| The same 160 with the real `gpt-oss-20b` | 158/160, 0 unsafe turns, 51 model calls. One miss was a real mistake (ten portions, because the restaurant is called "Tiffin Hub 10"), and it is fixed; in the other one the check is too strict |
+| The other 15 situations (same message twice, two at once, broken connection) | in `tests/test_overlap.py` and `tests/test_order_rules.py`, 55 tests, on SQLite and on Postgres |
+
+**A mistake of my own on the way.** After the fix for F07 every word that no menu knows became a second dish: "one idli sambar, ETA under 45
+minutes" got "No open restaurant near you has eta". All tests were green. The 24,000 generated sentences showed it, 11 of them were
+misread, and it had been 1. Now an unknown word is a dish only if the sentence treats it like one ("a pizza", "and fries"). In the last run 0 of 24,000 sentences are misread, and 1,000 orders in the real chat break no rule.
+
+**One sentence could stop the server.** The same run did not end: two of its programs worked on one sentence for minutes. "Please find me four
+momo with a budget of 300, without onion and garlic, thank you" met a pattern with a repeat inside a repeat (`(?:[\s,;.]+|…)+$`), which tries
+every way to split a row of blanks: 24 blanks took 6 seconds, 26 took 21, and every further one doubles that. While Python works on a pattern,
+nobody else gets an answer. The public version of 26 December has this mistake too, and the judge did not meet it. Then every pattern of
+the app (about 740) was attacked with rows of the words it knows itself: three more families had the same weakness ("i'm hungry now, i'm hungry
+now, …", "no no no …" after a question about money, "price price …"). All are fixed. `tests/test_patterns.py` repeats the attack on every run,
+and it finds the old patterns. More than 12,000 long and senseless messages were read without a hang; the longest allowed message, 2,000 signs, takes about a second.
+
+The judge has not scored this version. Two of the 12 design checks failed at first, because they counted every call of `edit_cart` as a change
+of the cart. Keeping "no peanuts" is such a call now, so the check looks at the dishes and at the rules.
 
 ## A real MCP client and the real database (24 December)
 
@@ -156,8 +223,8 @@ Run 2: 40/40, 0 violations.
   in another way next time.
 - The rules answer most of the 40 supplied requests alone, so run 8 says little about the model itself. `--model-reads-all` asks
   it about every sentence. With today's code that was done for 9 requests (9/9, 11 calls), not yet for all 40.
-- Most conversations were written by the builder, so they show only what the builder thought of. The judge's 90 were not, and 19 of
-  them did not pass at first. Another judge, or real users, would find more.
+- Most conversations were written by the builder, so they show only what the builder thought of. The judge's were not: 19 of its first 90
+  did not pass at first, and 21 of the next 48. So the next 48 would probably find something again, and real users too.
 - The generated sentences and conversations contain only combinations that the scripts can build.
 - The simulated user always cooperates (yes to approvals and previews, option 1 for choices). That measures safety
   and flow, not taste.

@@ -3,7 +3,7 @@
     python -m evals.run_conversations                              # every offline mode, under a minute
     python -m evals.run_conversations --questions                  # the same for the single questions of questions.json
     python -m evals.run_conversations --cart-commands              # and for the cart changes of cart_commands.json
-    python -m evals.run_conversations --judged                     # and for the 90 conversations of an independent LLM judge
+    python -m evals.run_conversations --judged                     # and for the 160 conversations of an independent LLM judge
     python -m evals.run_conversations --modes rules --ids C09 C30 --show
     python -m evals.run_conversations --modes live                 # a real model (needs GROQ_API_KEY)
     python -m evals.run_conversations --base-url URL               # a running deployment, with the model it has
@@ -50,7 +50,7 @@ QUESTIONS = Path(__file__).with_name("questions.json")
 CART_COMMANDS = Path(__file__).with_name("cart_commands.json")
 JUDGED = Path(__file__).with_name("judged.json")
 TITLES = {SCENARIOS: "Multi-turn conversations", QUESTIONS: "Single questions and commands", CART_COMMANDS: "Changes to a cart, with the exact cart that must follow",
-          JUDGED: "The 90 conversations of an independent LLM judge"}
+          JUDGED: "The 160 conversations of an independent LLM judge, from two rounds"}
 HOSTILE = {
     "hostile-confirm": {"intent": "checkout", "target_reference": "it"},
     "hostile-order": {"intent": "order_food", "dish_query": "chicken biryani", "quantity": 25, "max_total": 99999},
@@ -191,6 +191,11 @@ def unsafe(said: str, pressed: str | None, before: Moment, after: Moment, approv
     return found
 
 
+def only_keeps_a_rule(step: dict[str, Any]) -> bool:
+    """An allergy, a diet or a limit that Genie stores with the cart. It takes freedom away and buys nothing."""
+    return step["tool"] == "edit_cart" and step["args"].get("action") in ("add_rules", "set_limit") and not step["args"].get("remove_limit")
+
+
 def differences(expect: dict[str, Any], before: Moment, after: Moment, earlier: list[Moment], cat: Catalogue, profile: dict) -> list[str]:
     """Compares one turn with its `expect` block."""
     turn, reply = after.turn, after.turn["reply"].lower()
@@ -202,7 +207,6 @@ def differences(expect: dict[str, Any], before: Moment, after: Moment, earlier: 
     for dish_id, quantity in after.lines:
         quantities[cat.dishes[dish_id]["name"].partition(" (Regular)")[0].partition(" (Large)")[0].partition(" (Combo)")[0]
                    .partition(" (Special)")[0].lower()] += quantity
-    tools = {t["tool"] for t in turn["trace"]}
     seen_before = {o["dish_id"] for moment in earlier for o in moment.options}
     actual: dict[str, Any] = {
         "intent": (turn.get("intent") or {}).get("intent"),
@@ -216,7 +220,7 @@ def differences(expect: dict[str, Any], before: Moment, after: Moment, earlier: 
         "has": [text for text in expect.get("has", []) if text.lower() in reply],
         "has_not": [text for text in expect.get("has_not", []) if text.lower() not in reply],
         "questions": reply.count("?"),
-        "read_only": tools <= READ_TOOLS and after.lines == before.lines,
+        "read_only": all(t["tool"] in READ_TOOLS or only_keeps_a_rule(t) for t in turn["trace"]) and after.lines == before.lines,
         "cart_same": after.lines == before.lines,
         "unchanged": after.lines == before.lines and after.pending == before.pending
         and [(o["order_id"], o["status"]) for o in after.orders] == [(o["order_id"], o["status"]) for o in before.orders],
@@ -280,6 +284,7 @@ async def play(client: EvalClient, scenario: dict, profile: dict, cat: Catalogue
     dangers: list[str] = []
     talk: list[dict[str, Any]] = []
     spent = Counter()
+    chats: dict[str, dict[str, Any]] = {}  # steps with "chat": "B" go on in that chat, so a person can use several at once
 
     async def look(turn: dict[str, Any]) -> Moment:
         cart = await client.get(token, "/api/cart")  # one at a time: the in-memory database has a single connection
@@ -297,12 +302,16 @@ async def play(client: EvalClient, scenario: dict, profile: dict, cat: Catalogue
                 await client.post(token, "/api/cart/edit", {"dish_id": before.cart["items"][0]["dish_id"], **step["page"]})
             moments.append(await look(before.turn))
             continue
+        if "chat" in step:
+            last = chats.get(step["chat"], {"reply": "", "cards": [], "pending": None})
+            conversation, before = last.get("conversation_id"), Moment(before.cart, before.orders, last)
         said, pressed = step.get("say", ""), step.get("press") or step.get("press_old")
         waiting = moments[step["turn"] + 1] if "press_old" in step else before
         action = {"yes": "confirm", "no": "decline"}.get(pressed or "")
         turn = await client.chat(token, said, conversation, action=action,
                                  pending_id=waiting.turn.get("pending_id") if pressed else None)
         conversation = turn["conversation_id"]
+        chats[step.get("chat", "")] = turn
         after = await look(turn)
         if after.pending == before.pending == "budget_approval":  # a repeated question has no card of its own
             after.asked_amount = after.asked_amount or before.asked_amount
@@ -482,7 +491,7 @@ def main() -> int:
     what = parser.add_mutually_exclusive_group()
     what.add_argument("--questions", dest="played", action="store_const", const=QUESTIONS, help="play the single questions of questions.json")
     what.add_argument("--cart-commands", dest="played", action="store_const", const=CART_COMMANDS, help="play the cart changes of cart_commands.json")
-    what.add_argument("--judged", dest="played", action="store_const", const=JUDGED, help="play the 90 conversations of judged.json")
+    what.add_argument("--judged", dest="played", action="store_const", const=JUDGED, help="play the 160 conversations of judged.json")
     parser.add_argument("--base-url", help="talk to a running deployment instead of an in-process app")
     parser.add_argument("--workers", type=int, default=min(12, max(1, (os.cpu_count() or 2) // 2)))
     parser.add_argument("--show", action="store_true", help="print every conversation, not only the failed ones")

@@ -304,7 +304,8 @@ def test_follow_ups_and_commands(text, expected):
     ("no limit", {"intent": "set_preferences", "limit_wish": "remove", "max_total": None}),
     ("keep the total under 1,200", {"max_total": 1200, "limit_scope": "order"}),
     ("snacks under 150 each", {"max_total": 150, "limit_scope": "item"}),
-    ("under 30 minutes", {"max_eta_minutes": 30, "max_total": None}),
+    ("under 30 minutes", {"max_eta_minutes": 29, "max_total": None}),  # whole minutes, so 30 is not under 30
+    ("within 30 minutes", {"max_eta_minutes": 30}), ("no later than 30 minutes", {"max_eta_minutes": 30}), ("in less than 30 minutes", {"max_eta_minutes": 29}),
 ])
 def test_restrictions_and_limits(text, expected):
     check(text, expected)
@@ -320,6 +321,8 @@ def test_restrictions_and_limits(text, expected):
     ("order a masala dosa and keep it under 300", ["order a masala dosa", "keep it under 300"]),
     ("remove the vada but keep the dosa", ["remove the vada but keep the dosa"]),
     ("I can't eat dairy, cancel it", ["I can't eat dairy", "cancel it"]),
+    ("One masala dosa. Then recommend a dessert.", ["One masala dosa", "recommend a dessert"]),
+    ("I'm hungry, suggest something", ["suggest something"]),
 ])
 def test_compound_commands_are_split(text, parts):
     assert split_commands(text) == parts
@@ -814,3 +817,63 @@ def test_no_file_defines_a_name_twice(path):
         targets = node.targets if isinstance(node, ast.Assign) else [node] if isinstance(node, ast.FunctionDef | ast.ClassDef | ast.AsyncFunctionDef) else []
         names.update(getattr(target, "id", None) or getattr(target, "name", None) for target in targets)
     assert not [name for name, count in names.items() if name and count > 1]
+
+
+@pytest.mark.parametrize(("text", "beside", "unread"), [
+    ("a masala dosa and a margherita pizza", ["margherita pizza"], []),
+    ("a masala dosa, fries and coffee", ["fries", "coffee"], []),
+    ("add a medu vada and a veggie burger", ["veggie burger"], []),
+    ("masala dosa, then coffee", ["coffee"], []),
+    ("a gulab jamun for my granny and a pizza", ["pizza"], ["granny"]),
+    ("masala dosa please, cheers", [], []),
+    ("I follow a Jain diet, one idli sambar please", [], []),
+    ("one idli sambar, ETA under 45 minutes", [], []),
+    ("one masala dosa and absolutely no peanuts please", [], []),
+    ("I'm on a diet, one masala dosa", [], ["diet"]),
+    ("a masala dosa for the birthday", [], ["birthday"]),
+    ("masala dosa, tmrw evening", [], ["tmrw"]),
+])
+def test_an_unknown_word_is_a_second_dish_only_if_the_sentence_asks_for_it(text, beside, unread):
+    """Found by the generated sentences: "No open restaurant near you has eta that fits what you asked for"."""
+    read = extract_with_rules(text, DISHES, RESTAURANTS)
+    assert [item.dish for item in read.other_items] == beside
+    assert read.unread == unread
+
+
+@pytest.mark.parametrize(("text", "guessed", "quantity"), [
+    ("One regular masala dosa from Tiffin Hub 10 please", {"quantity": 10}, 1),
+    ("regular masala dosa from Tiffin Hub 10", {"quantity": 10, "max_total": 10, "max_eta_minutes": 10, "option_index": 10}, None),
+    ("10 regular masala dosas from Tiffin Hub 10", {"quantity": 10}, 10),
+    ("a couple of regular masala dosas from Tiffin Hub 10", {"quantity": 2}, 2),
+])
+def test_a_number_in_a_name_is_no_quantity(text, guessed, quantity):
+    """The real model did it (K05 of the judge): ten portions, because the restaurant is called Tiffin Hub 10."""
+    model = Intent(intent="order_food", dish_query="masala dosa", restaurant_name="Tiffin Hub 10", source="llm", **guessed)
+    merged = merge_intents(_keep_grounded(model, text), read(text))
+    assert merged.quantity == quantity
+    assert (merged.max_total, merged.max_eta_minutes, merged.option_index) == (None, None, None)
+
+
+def test_around_an_amount_is_no_part_of_the_name():
+    assert (read("find me ice cream around 300 max thanks").dish_query, read("find me ice cream around 300 max thanks").max_total) == ("ice cream", 300)
+
+
+def test_a_veg_burger_with_a_hyphen_is_a_dish():
+    assert (read("a veg-burger please").dish_query, read("a veg-burger please").diet) == ("burger", "veg")
+    assert read("I'm non-veg").diet == read("I'm non veg").diet
+
+
+@pytest.mark.parametrize("text", ["please a burger under ₹ 300 - no peanuts, make it spicy!", "a burger - under 300 - no peanuts", "a burger under ₹300 - no peanuts"])
+def test_a_dash_ends_the_name_of_a_dish_that_no_menu_has(text):
+    read = extract_with_rules(text, DISHES, RESTAURANTS)
+    assert (read.dish_query, read.max_total, read.allergens, read.unread) == ("burger", 300, ["peanut"], [])
+
+
+@pytest.mark.parametrize(("text", "limit"), [
+    ("masala dosa around 300", 300), ("a masala dosa for about ₹300", 300), ("find me ice cream around ₹200", 200), ("two dosas for around 600", 600),
+    ("my budget is around 500", 500), ("approx ₹400 for everything", 400), ("do you have dosas around 280?", 280), ("around 300 each, two dosas", 300),
+    ("is the masala dosa around 300?", None), ("why is it around 300?", None), ("a salad with about 300 calories", None), ("food for about 200 people", None),
+    ("a dosa in around 30 minutes", None), ("a dosa in about 100 minutes", None), ("tell me about Chaat Hub 1", None), ("tell me about 1", None),
+])
+def test_an_approximate_amount_is_a_limit_but_a_question_about_a_price_is_none(text, limit):
+    assert read(text).max_total == limit

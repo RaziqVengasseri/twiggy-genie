@@ -15,7 +15,8 @@
       " <= 300", " for 300 or less", " 300 or less", " maximum 300", " max. 300", ", not exceeding 300", ", it should cost less than 300",
       ", must be under 300", ", nothing above 300", ", limit 300", ", limit of 300", ", price under 300", " with price below 300",
       " at 300 max", " for a maximum of 300", " around 300 max", " under 300 total", " under 300 in total", " under 300 only",
-      " for max 300"
+      " for max 300", " around 300", " around ₹300", " for around 300 rupees", " for about 300 rupees", ", about 300 rupees", " roughly 300 rupees",
+      " approx 300", ", my budget is around 300", " for about ₹300"
     ],
     "1200": [" under 1200", " under 1,200", " under ₹1,200", " below 1200 rupees"],
     "1500": [" under 1.5k", " under 1500"],

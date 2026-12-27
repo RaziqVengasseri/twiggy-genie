@@ -228,7 +228,10 @@ def test_explicit_spending_limit_is_hard(db):
 def test_removing_the_limit_still_leaves_the_budget_rule(db):
     uid = make_user(db, budget=500)
     cart_svc.add_to_cart(db, uid, "D0001", max_total=400)
-    out = cart_svc.edit_cart(db, uid, "set_quantity", dish_id="D0001", quantity=1, remove_limit=True)
+    with pytest.raises(CommerceError) as exc:  # lifting a limit is a step of its own, never a side effect of another change
+        cart_svc.edit_cart(db, uid, "set_quantity", dish_id="D0001", quantity=1, remove_limit=True)
+    assert _codes(exc) == "INVALID_ARGUMENT"
+    out = cart_svc.edit_cart(db, uid, "set_limit", remove_limit=True)
     assert out.cart.budget.spending_limit is None
     out = cart_svc.edit_cart(db, uid, "set_quantity", dish_id="D0001", quantity=2)  # 686 is above the budget of 500
     assert out.status == "pending_approval" and out.cart.total == 343

@@ -8,6 +8,7 @@ what it says, and the cart must then hold exactly what the file says. `python -m
 from __future__ import annotations
 
 import json
+import re
 
 import pytest
 
@@ -50,3 +51,9 @@ def test_no_question_stands_in_the_file_twice():
     assert len(said) == len(set(said)) > 270
     commands = [s["turns"][-1]["say"] for s in question_scenarios(CART)]
     assert len(commands) == len(set(commands)) > 400
+
+
+def test_no_menu_has_a_drink():
+    """Genie says "The menus on Twiggy have only food, no drinks." This is where the data proves it."""
+    names = " ".join(dish["name"].lower() for dish in Catalogue().dishes.values())
+    assert not re.search(r"\b(?:drinks?|lassi|tea|chai|coffee|juice|cola|coke|soda|sharbat|milkshake|shake|smoothie|buttermilk|chaas|water|beer|wine)\b", names)

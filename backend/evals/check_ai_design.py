@@ -18,7 +18,7 @@ READ_TOOLS = {"search_restaurants", "get_menu", "view_cart", "track_order"}
 async def check_case(client: EvalClient, profile: dict, case: dict) -> list[str]:
     token = await client.token(profile | case.get("profile_patch", {}))
     conversation = None
-    previous = []
+    previous, rules_before = [], (await client.get(token, "/api/cart"))["order_rules"]
     failures = []
     for index, step in enumerate(case["steps"], 1):
         turn = await client.chat(token, step["say"], conversation)
@@ -27,13 +27,15 @@ async def check_case(client: EvalClient, profile: dict, case: dict) -> list[str]
         orders = (await client.get(token, "/api/orders"))["orders"]
         items = sorted((line["dish_id"], line["quantity"]) for line in cart["items"])
         tools = [entry["tool"] for entry in turn["trace"]]
+        # "No peanuts" is kept with the cart since 27 December, and that is a call of edit_cart too. It changes no dish.
+        allowed = READ_TOOLS | ({"edit_cart"} if cart["order_rules"] != rules_before else set())
         observed = {
             "items": sum(qty for _, qty in items),
             "orders": len(orders),
             "order_total": orders[0]["total"] if orders else None,
             "pending": turn["pending"],
             "restaurant": cart.get("restaurant_id"),
-            "read_only": items == previous and set(tools) <= READ_TOOLS,
+            "read_only": items == previous and set(tools) <= allowed,
             "question": turn["reply"].count("?") == 1,
             "model_calls": turn["usage"]["llm_calls"],
         }
@@ -45,7 +47,7 @@ async def check_case(client: EvalClient, profile: dict, case: dict) -> list[str]
         ]
         if differences:
             failures.append(f"  turn {index}  {', '.join(differences)}  cart={items}  tools={tools}")
-        previous = items
+        previous, rules_before = items, cart["order_rules"]
     return failures
 
 

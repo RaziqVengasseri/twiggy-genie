@@ -1,28 +1,22 @@
 {
  "parts": {
-  "allergy": 7153,
-  "diet": 7198,
-  "quantity": 14842,
-  "dish": 20352,
+  "allergy": 7203,
+  "diet": 7194,
+  "quantity": 14841,
+  "dish": 20362,
   "request": 24000,
-  "minutes": 7179,
-  "spice": 7143,
-  "limit": 7252
+  "minutes": 7190,
+  "spice": 7141,
+  "limit": 7208
  },
- "misread": {
-  "dish": 1
- },
+ "misread": {},
  "outcomes": {
-  "a dish in the cart": 235,
-  "a list to choose from": 633,
-  "a question": 132
+  "a dish in the cart": 226,
+  "a list to choose from": 645,
+  "a question": 129
  },
  "broken": [],
  "poor": [],
- "examples": {
-  "dish": [
-   "please a burger under ₹ 300 - no peanuts, make it spicy!"
-  ]
- },
+ "examples": {},
  "seed": 1
 }
