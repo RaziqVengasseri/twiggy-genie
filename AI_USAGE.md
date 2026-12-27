@@ -80,4 +80,5 @@ used, so the walkthrough can address it directly.
 ## What still needs the author
 
 - Read and understand every file before submitting (start with `LEARNING_NOTES.md` → "Recommended reading order").
-- Run the migration `0002` on the Neon database, deploy to Vercel, and verify the ⚠ items in `docs/DEPLOYMENT.md`.
+- Try the live site once by hand, with the microphone, and submit. (The migration on Neon and the deployment on Vercel were done by the author
+  on 27 December. The passwords and keys were typed in by the author.)

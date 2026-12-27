@@ -7,7 +7,7 @@ real row locks on Postgres. The 40 supplied requests score 40/40 with 0 violatio
 longer conversations, the 160 conversations of an independent AI judge (two rounds), 538 single questions and 504 changes to a cart
 behave as expected without a model. With the real model 128 of our 130 and 158 of the judge's 160 do. None is unsafe. Voice was tested
 with the real Whisper model, and the MCP server with MCP Inspector, a client that we did not write. The Neon database is ready and was
-tested with the app. The Vercel deployment still has to be checked with an account.
+tested with the app. The app is live on Vercel: https://twiggy-genie-orders.vercel.app.
 
 **New here?** Read Part 0: the whole app as one story, in simple words.
 **Short on time?** Read Part 0, A1, A3, B8, B11, C2, C4 and C6, then practise with C10.
@@ -1384,8 +1384,11 @@ last change, not before it.
 
 ### C8. Limitations and future improvements
 
-- The Vercel deployment is prepared but not tested live yet. It needs an account. The Neon database is ready. The real Groq models and voice were tested on
-  one computer only. The free plan allows 100 calls a day for each model.
+- The live site was tested on the day of the submission only, and voice only on one computer. The free plan of Groq allows 100 calls a day for each model;
+  after that Genie works with its rules alone.
+- When the language model reads a sentence and leaves a wish out, Genie does not notice. Seen on the live site: "I'd fancy a wee nibble of something cheesy,
+  though nuts and I are sworn enemies". The nuts were left out, as they must be, but "cheesy" was lost without a word. When the rules read "something
+  cheesy" alone, Genie says that the menus don't mention it.
 - ETA uses straight-line distance and a fixed speed. Addresses are placed at the city centre.
 - The server cannot prove that another assistant showed the preview to a person. It can only insist on a fresh, matching,
   single-use id, and tell the assistant to ask.

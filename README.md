@@ -5,7 +5,8 @@ Order food from any AI assistant, safely. Twiggy Genie is a food-delivery commer
 same tools. Diet, allergens, budgets and confirmations are enforced in code on the server, so Claude
 Desktop, Cursor and the graders' scripts all meet the same rules as Genie.
 
-- Live link: _not deployed yet (see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md))_
+- **Live link: https://twiggy-genie-orders.vercel.app** (log in with one of the [test logins](#test-logins-after-python--m-appseed_demo) or create an account)
+- **MCP server: `https://twiggy-genie-orders.vercel.app/mcp`** (token from the page "Connect an assistant", or from `POST /api/eval/token`)
 - [Architecture](ARCHITECTURE.md) · [How Genie holds a conversation](docs/CONVERSATION_DESIGN.md) · [API and MCP reference](docs/API.md) · [Deployment](docs/DEPLOYMENT.md)
 - [Evaluation history](backend/evals/results/HISTORY.md) · [AI usage log](AI_USAGE.md) · [Learning notes](LEARNING_NOTES.md) · [Technology choices](docs/TECH_STACK.md) · [AI design review of the first version, 22 Dec](docs/AI_DESIGN.md)
 

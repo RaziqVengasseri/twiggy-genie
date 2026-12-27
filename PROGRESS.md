@@ -7,7 +7,7 @@ Last updated: 2026-12-27, afternoon. **Everything is built and tested locally**,
 twice, on 25 and on 26 December. All findings of both rounds are fixed; the second round changed the database (migration `0002`).
 Since the afternoon of 27 December an allergy, an amount or a time that neither the rules nor the model can explain is asked back (`agent/open_rules.py`),
 and everyday sentences are brought to a few known forms before they are read (`agent/parser.py`).
-What remains needs the author: the migration on Neon, the deployment on Vercel, study, and the submission (27 December, 11:59 PM IST).
+The app is live: https://twiggy-genie-orders.vercel.app. What remains needs the author: one try by hand, study, and the submission (27 December, 11:59 PM IST).
 
 ## Confirmed decisions (2026-12-22)
 
@@ -66,7 +66,7 @@ addresses, 33 checks with MCP Inspector, four evaluation conversations and an or
 
 ## Needs live verification
 
-- Vercel deployment: lifespan support, SSE streaming and rewrites (see docs/DEPLOYMENT.md, items marked ⚠).
+- The microphone on the live site, and the first request after Neon was asleep. Everything else on Vercel was checked (docs/DEPLOYMENT.md).
 - Claude Desktop or Cursor with a personal token. MCP Inspector works; these two were not opened yet.
 - `run_evals --model-reads-all`: the model reads all 40 requests alone. Needs about 50 of the 100 free calls of a day.
 
@@ -90,18 +90,10 @@ addresses, 33 checks with MCP Inspector, four evaluation conversations and an or
 
 Everything must be submitted before **27 December, 11:59 PM IST**. After that the links are locked.
 
-1. Done on 27 December: the code is on GitHub, where Vercel reads it.
-2. In Neon, reset the database password (project → branch → Postgres database → Roles → menu of the role → Reset password),
-   because the old one was used during development. Copy the new addresses from "Connect": the direct one for step 3, the pooled one for
-   step 5.
-3. **Run the migration on Neon before the new code goes live** (docs/DEPLOYMENT.md, "Update an existing database"). Afterwards
-   `/api/health/database` says `ok`. If it says `migration needed`, this step is missing.
-4. Create a new key at Groq, for the same reason as in step 2, and delete the old one after the deployment works.
-5. Deploy (docs/DEPLOYMENT.md, step 2). Type `DATABASE_URL` and `GROQ_API_KEY` into Vercel yourself.
-6. Verify the ⚠ items, run `python -m evals.run_conversations --base-url https://<app> --ids C01 C09 C30 C41 --no-save`, and put
-   the live URL in the README.
-7. Try the live `/mcp` with MCP Inspector (docs/API.md has the commands), and Cursor or Claude Desktop with a personal token.
-   Test the microphone on the live site, and open the site in a private window.
-8. Read `LEARNING_NOTES.md` (reading order in A2), then the code it points to. Practise with C10.
-9. Submit the form with the live link, the repository and the 3-line description (C10). Keep Vercel, Neon and Groq active until
+1. Done on 27 December: the code is on GitHub, the migration `0002` ran on Neon, and the app is live on Vercel: https://twiggy-genie-orders.vercel.app.
+2. Done: the live site was checked with MCP Inspector, the 15 trap tasks, the 40 supplied requests, four conversations and the attacks. The results
+   are at the top of docs/DEPLOYMENT.md.
+3. Open the live site in a private window, log in with a demo login, order something, and try the microphone.
+4. Read `LEARNING_NOTES.md` (reading order in A2), then the code it points to. Practise with C10.
+5. Submit the form with the live link, the repository and the 3-line description (C10). Keep Vercel, Neon and Groq active until
    31 January.

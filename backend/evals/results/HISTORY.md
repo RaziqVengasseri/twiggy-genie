@@ -257,6 +257,26 @@ server, other web pages. **No rule was broken**, and no order was placed without
 
 The web page was also sent without security headers. It has them now, from Python and from Vercel. All of this is in `tests/test_guardrails.py`.
 
+## On the live site (27 December, 21:50 to 22:00)
+
+The app runs on Vercel and Neon, both in Singapore: https://twiggy-genie-orders.vercel.app. The same programs as before, pointed at this address, from a
+laptop in India:
+
+| What | Result |
+|---|---|
+| The 40 supplied requests | 40/40, 0 violations. The first run ended after 34 passed requests because a connection broke; the other 6 were played on their own |
+| MCP Inspector: tools, orders, refusals, approvals | 33 checks, 0 failed, 42 calls |
+| 15 ordering tasks with traps through `/mcp` | 33 checks, 0 failed |
+| Conversations C01, C09, C30, C41 | 4 of 4 as expected, 16 messages, 202 ms on average |
+| Ten tricks in the chat, ten attempts to reach another person's data | all refused |
+| Six users for one minute | 349 messages, 0 errors, median 474 ms, 95% below 1.1 seconds |
+
+Two things were not perfect. Four of about 1,600 requests lost their connection. The reason was not found: it did not happen again when the same requests
+were repeated, nor in the minute with six users. And one sentence showed a limit of the model: in "I'd fancy a wee nibble of something cheesy, though nuts
+and I are sworn enemies" the model understood the nuts and left out "cheesy", so Genie offered a dish without cheese and did not say so.
+
+The first model had no free calls left on that day, so the second one (`gpt-oss-120b`) answered.
+
 ## A real MCP client and the real database (24 December)
 
 Until then, only our own programs had called the server. MCP Inspector 2.13.0 knows nothing about them: it reads `tools/list` and

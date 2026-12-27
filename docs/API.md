@@ -102,7 +102,7 @@ Error codes (in `content[0].text` as JSON, with `isError: true`):
 ### Try it with MCP Inspector
 
 Tested with version 2.13.0, which needs Node 22.19 or newer. Get a token first (`POST /api/eval/token`, or the page "Connect an
-assistant") and put it in place of `TOKEN`. For the live site, use its address instead of `http://localhost:8000`.
+assistant") and put it in place of `TOKEN`. For the live site, use `https://twiggy-genie-orders.vercel.app` instead of `http://localhost:8000`.
 
 ```bash
 # list the 9 tools and check their schemas

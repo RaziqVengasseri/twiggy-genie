@@ -1,16 +1,27 @@
 # Deployment (Vercel + Neon, ₹0)
 
-Status (27 December 2026):
+Status (27 December 2026): **live at https://twiggy-genie-orders.vercel.app**
 
-- **Database: loaded on 24 December, needs one update.** Tables, 120 restaurants, 3,000 dishes and the demo logins are on Neon in
-  Singapore. Every row was compared with the supplied files. The app on a laptop worked with it through the pooled address: the demo
-  logins, the order test with MCP Inspector (33 checks) and four evaluation conversations.
-- **⚠ Before the code of 27 December goes live, run the migration `0002` on Neon** ([how](#update-an-existing-database)). Without it every
-  request about a cart or a chat fails. It only adds four empty columns, so no data changes.
-- **App: not deployed yet.** On 27 December a fresh copy from GitHub was started on a laptop the way Vercel does it: the build command of
-  `vercel.json`, only the packages of the root `requirements.txt`, and the entry file `api/index.py`. The migration, both health
-  addresses, MCP Inspector (33 checks), four evaluation conversations and an order in the web page worked. Items marked ⚠ must still be
-  verified on the real deployment.
+- **App:** on Vercel since 27 December, about 21:45, in Singapore (`sin1`), from the `main` branch on GitHub. The first deployment worked.
+- **Database:** on Neon in Singapore since 24 December: 120 restaurants, 3,000 dishes (every row compared with the supplied files) and the
+  demo logins. The migration `0002` ran on 27 December, before the deployment.
+- **Checked on the live site** right after the deployment, from a laptop in India:
+
+  | Check | Result |
+  |---|---|
+  | `/api/health`, `/api/health/database` | `ok`, 120 restaurants, 3,000 dishes; the second one takes about 0.2 seconds |
+  | MCP Inspector against `/mcp`: 9 tools, orders, refusals, approvals | 33 checks, 0 failed |
+  | 15 ordering tasks with traps (allergens, diets, limits, injected text) through `/mcp` | 33 checks, 0 failed |
+  | The 40 supplied requests | 40/40, 0 violations, in two parts (34 and 6, see the last line) |
+  | Four evaluation conversations (16 messages) | as expected, 0.2 seconds a message on average |
+  | Streaming | tool calls and text arrive one after the other, the first after 0.3 seconds |
+  | A sentence that needs the language model | answered in 1.5 seconds |
+  | Ten attempts to talk Genie out of its rules, ten to reach another person's data | all refused |
+  | Security headers on the page and the API; 25 wrong passwords in a row | there; slowed down after 20 |
+  | Six users chatting at the same time for one minute | 349 messages, 0 errors, half of them answered within 0.5 seconds |
+  | Broken connections | 4 in about 1,600 requests ("connection closed by the remote host"). The reason was not found; every repeat worked, and a repeated chat message or order is not carried out twice |
+
+- **Not checked:** the microphone on the live site, and how long the first request takes after Neon was asleep.
 
 ## 1. Database: Neon
 
@@ -87,13 +98,13 @@ Do not run the seed again; it is not needed. The app that runs now keeps working
    - the web page and `GET /api/health` both carry `content-security-policy` and `x-frame-options` (browser: F12 → Network → Headers)
    - MCP Inspector against `https://<app>/mcp` with the token ([commands to copy](API.md#try-it-with-mcp-inspector)): the 9 tools
      are listed, and calls work.
-   - ⚠ SSE: the chat should stream tool calls and text. If Vercel buffers the stream, the UI still works (events
-     arrive together at the end of the turn).
-   - ⚠ Lifespan: if Vercel does not run ASGI lifespan events, `McpEndpoint` creates a per-request session manager
-     automatically. Confirm that `/mcp` works.
-   - ⚠ Function duration: a chat turn is about 2 to 4 tool calls and at most 2 model calls. A model call may take up to 10 s
+   - SSE: the chat streams tool calls and text. If a proxy buffers the stream, the UI still works (events arrive together at the end of
+     the turn).
+   - Lifespan: if a host does not run ASGI lifespan events, `McpEndpoint` creates a per-request session manager by itself. Confirm that
+     `/mcp` works.
+   - Function duration: a chat turn is about 2 to 4 tool calls and at most 2 model calls. A model call may take up to 10 s
      before Genie continues without it. `maxDuration` is 60 s.
-   - ⚠ Speed: a message without a model call should take well under 2 seconds. If it takes 5 or more, check that Vercel and
+   - Speed: a message without a model call should take well under 2 seconds (measured: 0.2). If it takes 5 or more, check that Vercel and
      Neon are both in Singapore.
    - Open the site in a private window: register, order, track.
    - From `backend/`, play the evaluation conversations against the live app. It creates test users and orders there, and
@@ -106,7 +117,7 @@ Do not run the seed again; it is not needed. The app that runs now keeps working
 5. Keep it up until 31 January:
    - Neon's free plan stops the database after 5 idle minutes and wakes it on the next request. Tested on 24 December: it stops
      although the app still holds open connections, and the app then reconnects by itself. Waking took 2.3 seconds from a laptop in
-     India, and the first chat message 9 seconds instead of 4 to 5. On Vercel this is not measured yet ⚠.
+     India, and the first chat message 9 seconds instead of 4 to 5. On Vercel this is not measured yet.
    - The free plan includes 100 compute hours a month. When they are used up, the database stops until the next month, so an idle
      app must let it sleep. If you use an uptime monitor, point it at `/api/health`, never at `/api/health/database`, or the
      database stays awake.
