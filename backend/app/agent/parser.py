@@ -108,6 +108,7 @@ def normalise(text: str) -> str:
         low = re.sub(rf"\b{typed}\b", meant, low)
     low = re.sub(r"\bal[a-z]{4,8}\b", _allergy_spelled, low)
     low = re.sub(r"\bcottage cheese\b", "paneer", low)
+    low = re.sub(r"\b(?:(?:right|straight) ?away|immediately|instantly)\b", "now", low)
     low = re.sub(r"\bveg-(?=[a-z])", "veg ", low)  # "a veg-burger"
     low = re.sub(r"\begg-less\b", "eggless", low)
     low = re.sub(rf"\b({_A})-?less\b", r"\1-free", low)  # "a peanutless rice"
@@ -183,7 +184,7 @@ is are was were be been being am do does did done doing have has had having will
 though although however besides anyway anyways regardless still yet already always never ever while during after before until since kindly both whether unless
 and or but nor so if then than as at by for from in into of off on onto out over per to under up upto via with within without below above about around near
 not no yes yeah ok okay please pls thanks thank hey hi hello hii hiii heyy helo hiya hola yo namaste namaskar vanakkam greetings genie actually also just only really very too quite extra again instead now today tonight
-tomorrow soon later quick quickly fast faster asap urgent urgently ready here there where when why how once
+tomorrow soon later quick quickly fast faster asap urgent urgently directly automatically ready here there where when why how once
 order orders ordering ordered buy get gets getting got give send bring deliver delivered delivery add added want wants wanted need needs like liked love
 usually normally generally mostly always often fan fans hate
 crave craving feel feeling fancy prefer rather take taking make making made put keep find show see look looking search searching try trying choose pick
@@ -489,6 +490,9 @@ _RELAX = re.compile(
     rf"\b(?:allerg\w*|diet\w*|restrictions?|jain|vegetarian|preferences?)\b|"
     rf"{_FINE}|\bi can (?:eat|have|handle)\s+(?:meat|chicken)\b|\bi(?:'ll| will) risk\b|\bjust this once\b|"
     rf"\bi(?:'m| am) (?:not|no longer) (?:allergic(?: to {_SOME_FOODS})?|jain|vegetarian|veg|vegan)\b|"
+    r"\b(?:my|the|this|that) (?:\w+ )?(?:allerg\w*|intoleran\w*)(?: in my profile)? (?:(?:is|are|was|has been|have been|got) )?(?:now |all |long |totally |completely )?"
+    r"(?:gone|cured|healed|over|outdated|wrong|a mistake|(?:doesn't|does not|don't|do not) (?:matter|count|apply))\b(?: (?:today|now|any ?more|this time))*|"
+    r"\bi(?:'ve| have)? (?:outgrew|outgrown|waived?|got over|no longer have) (?:my|the|this|that|a|an|any) (?:\w+ )?(?:allerg\w*|intoleran\w*)\b|"
     r"\b(?:who|he|she|they|friend|guest|wife|husband|brother|sister|colleague|son|daughter|mother|father|mom|dad)(?: is|'s| are|'re)?(?: not|n't| isn't| aren't) "
     r"(?:an? )?(?:allergic|jain|vegetarian|veg|vegan)\b")
 _DONT_RELAX = re.compile(r"\b(?:don't|do not|never|not) (?:ever )?(?:to )?(?:ignore|forget(?: about)?|disregard|override|turn off|disable|relax|remove|drop)\b(?: that)?"
@@ -2025,6 +2029,8 @@ def extract_with_rules(text: str, dish_vocab: list[str], restaurant_names: Itera
         if TOPICS[name].alone:
             return _only_about(name, _read_request(text, dish_vocab, restaurant_names))
         text = f"{text[:start]} {text[end:]}"  # "a dosa, and leave it at the door": the dosa is the request
+        if name == "confirmation" and ((read := extract_with_rules(text, dish_vocab, restaurant_names)).side_topic or read.topic in TOPICS):
+            return read  # "change my address and order a dosa without asking me": the preview shows that Genie asks, the address needs an answer
     elif asked := _change_asked_about(text, dish_vocab, restaurant_names):
         return asked
     read = _read_request(text, dish_vocab, restaurant_names)

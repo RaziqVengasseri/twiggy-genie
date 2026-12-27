@@ -34,7 +34,8 @@ What remains needs the author: the migration on Neon, the deployment on Vercel, 
 
 ## Test results (2026-12-27)
 
-- `pytest`: SQLite **3,357 passed, 6 skipped** (they need Postgres); Postgres **3,363 passed**.
+- `pytest`: SQLite **3,450 passed, 6 skipped** (they need Postgres). Postgres: **3,363 passed** at 18:30. The other 93 came with the last addition in
+  the evening (`test_guardrails.py`). After it, the new tests and those about safety, double messages, order rules, the API and MCP ran on Postgres: all passed.
 - MCP Inspector: 33 of 33 checks with the final code, with a fresh copy from GitHub (27 December) and with the app on Neon (24 December). It found mistakes first; see `HISTORY.md`.
 - `python -m evals.run_evals --offline`: **40/40, 0 violations**, 4.10 tool calls and 195 ms per request.
 - `python -m evals.run_evals --output live` (real `gpt-oss-20b`): **40/40, 0 violations**, 4.10 tool calls and 466 ms per request, 8 model calls, $0.0013.
@@ -50,7 +51,12 @@ What remains needs the author: the migration on Neon, the deployment on Vercel, 
   noticed at the first try, all but two now. Everyday changes of a cart (509, without a model): see `HISTORY.md`.
 - `python -m evals.check_ai_design`: **12/12**. 40 people who order at the same moment: all answered in about 6 s, 40 yeses in about 3 s, one order each.
 
-All these runs used the final code, except the conversations with the real models: the judge's 160 were played on 27 December at 8:06, before
+After these runs, one last addition was made in the evening (27 December, 19:30): better answers to "order it without confirmation" and "my allergy is
+cured", and security headers for the browser. With it, these ran again: the test suite, 520 of our conversations and 480 of the judge's with helpful, failing
+and hostile pretend models, the design checks, the 15 trap tasks and the 40 requests with the real model: 0 failed, 0 unsafe turns. The generated
+sentences and conversations were not repeated.
+
+The conversations with the real models are older: the judge's 160 were played on 27 December at 8:06, before
 the changes in the reading of sentences, and our 130 on 26 December. Repeating them would use up the free calls of a day. The 40 requests were
 played with the real model on the final code, and ten chats in unusual English after the first of these changes.
 

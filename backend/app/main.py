@@ -19,6 +19,7 @@ from app import provider
 from app.commerce.errors import CommerceError
 from app.config import get_settings
 from app.logging_setup import configure_logging, get_logger
+from app.web_security import SecurityHeaders
 
 log = get_logger("main")
 
@@ -48,6 +49,7 @@ def create_app() -> FastAPI:
         allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
         allow_headers=["*"],
     )
+    app.add_middleware(SecurityHeaders)  # added last, so it is the outermost: errors and refusals get the headers too
 
     @app.exception_handler(CommerceError)
     async def _commerce_error(_request: Request, exc: CommerceError) -> JSONResponse:

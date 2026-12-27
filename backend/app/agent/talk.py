@@ -31,7 +31,8 @@ class TalkSteps(EnquirySteps):
         if name == "notes" and intent.special_requests:
             return  # "extra cheese please": that is said already
         if TOPICS[name].answer:
-            self.say(TOPICS[name].answer)
+            if TOPICS[name].answer not in self.reply_text:  # "I pre-approve it, place it without asking" is one wish, said twice
+                self.say(TOPICS[name].answer)
         else:
             await getattr(self, f"about_{name}")(intent)
 

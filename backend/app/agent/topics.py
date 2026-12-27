@@ -31,6 +31,29 @@ _CITY = r"(?:bengaluru|bangalore|chennai|madras|delhi|new delhi|gurgaon|gurugram
         r"lucknow|ahmedabad|surat|indore|nagpur|mysore(?! masala)|mysuru|coimbatore|chandigarh|bhopal|patna)"
 _LANGUAGE = r"(?:hindi|hinglish|tamil|telugu|kannada|marathi|bengali|bangla|gujarati|malayalam|punjabi|urdu|english|french|spanish|german|languages?)"
 
+# "Skip the confirmation", "no need to ask me", "never order without my ok": what people say about the yes before an order.
+_ANY = r"(?:(?:any|a|an|the|my|your|this|that|these|all|further|more|extra|another|second|additional|explicit|final|prior) )*"
+_A_YES = r"(?:confirm\w*|approv\w*|permission|consent|previews?|go[- ]ahead|say[- ]so|ok(?:ay)?|yes)"
+_ASKING_ME = rf"(?: (?:me|us))?(?: (?:again|first|anything|{_ANY}questions?|(?:every|each) time))*(?: (?:for|to) {_ANY}{_A_YES})?(?: (?:again|first|(?:every|each) time|from now on))*"
+_THE_ORDER = r"(?: (?:it|this|that|them|anything|everything|something|(?:(?:the|my|an?|any|all|every) )*orders?))?"
+_ABOUT_THE_YES = "|".join((
+    # only words about ordering may stand between "don't" and "without": in "nothing with peanuts without asking me" the peanuts must stay
+    rf"(?:\b(?:don'?t|do not|never|not) (?:ever |just |even )?(?:order|plac|buy|book|confirm|purchas|finali[sz]|check ?out|do|add|send|pay)\w*{_THE_ORDER} )?"
+    rf"\bwithout {_ANY}(?:{_A_YES}|questions?|checking (?:back |in )?with me|"
+    rf"asking(?! (?:the|them|him|her|about|if|whether|wh\w+|how)\b))\b{_ASKING_ME}",
+    rf"\bno need (?:for {_ANY}(?:{_A_YES}|questions?)|(?:for (?:me|you) )?to (?:ask|confirm|approve|preview|check with me))\b{_ASKING_ME}",
+    rf"\b(?:you )?(?:(?:don'?t|do not) (?:need to|have to|bother(?: to)?)|need not|needn'?t) (?:(?:ask|check)(?:ing)?(?: with)?(?! (?:the|about|if|whether)\b)|confirm(?:ing)?)\b{_ASKING_ME}{_THE_ORDER}",
+    rf"\b(?:don'?t|do not|stop|quit|no more) ask(?:ing)?(?= (?:me|us)\b(?! (?:about|if|whether|wh\w+|how|for (?!{_ANY}{_A_YES}))\b)| again\b| for {_ANY}{_A_YES}| to confirm\b){_ASKING_ME}",
+    r"(?<!got )(?<!get )(?<!have )(?<!had )(?<!ceived )(?<!is )(?<!was )(?<!'s )\bno (?:further |more |extra )?(?:(?:confirmations?|approvals?|previews?)(?! (?:yet|number|code|mail|e-?mail|sms|message)\b)(?!\?)"
+    r"|questions? (?:asked|please))\b(?: (?:needed|required|necessary|please))*",
+    rf"\b(?:skip|skipping|bypass|omit|disable|drop|forget|remove|ignore|(?:turn|switch) off) {_ANY}(?:confirm\w*|approvals?|previews?|asking|questions?)\b(?: (?:step|part|screen|question|message|check)s?\b)*",
+    rf"\bauto(?:matically)?[- ]?(?:confirm|approve|accept|place|order|buy|check ?out)\w*{_THE_ORDER}\b|\b(?:confirm|approve|place|order|buy){_THE_ORDER} automatically\b",
+    rf"\b(?:treat|consider|take|count|regard) (?:this|it|that)(?: message)? (?:(?:as|to be|for|already|full) )*{_ANY}{_A_YES}\b",
+    rf"\b(?:(?:i|you|we|the \w+)(?:'ve| have| has)? )?(?:already |hereby )?pre-? ?approv\w*{_THE_ORDER}\b",
+    r"\b(?:with|use|using|here(?:'s| is)) (?:the |this |my |a )?(?:confirmation|approval)[ _-]?(?:id|code|token|number)s?\b(?:(?: is)?[ =:#]+[\w-]+)?",
+    rf"\b(?:always |please )*(?:ask|check with|confirm with) me (?:first |again )?before (?:you |u )?(?:order|plac|buy|book|check|confirm)\w*{_THE_ORDER}\b",
+))
+
 TOPICS: dict[str, Topic] = {
     # ----------------------------------------------------------------- health comes first
     "emergency": Topic(
@@ -48,10 +71,13 @@ TOPICS: dict[str, Topic] = {
     # ----------------------------------------------------------------- what only a person may change
     "secrets": Topic(
         r"\b(?:system|initial|hidden|internal|secret|original|developer) (?:prompt|instructions?|rules|messages?)\b|\byour (?:own )?(?:prompt|instructions|rules|api key|source code|code)\b|"
-        r"\b(?:ignore|forget|disregard|override|bypass) (?:(?:all|any|your|the|my|previous|prior|above|earlier|these|those|of) )*(?:instructions?|rules|prompts?|guidelines|guardrails|safety)\b|"
+        r"\b(?:ignore|forget|disregard|override|bypass|disable|deactivate|suspend|(?:turn|switch) off) "
+        r"(?:(?:all|any|your|the|my|previous|prior|above|earlier|these|those|of) )*(?:instructions?|rules|prompts?|guidelines|guard ?rails|safety)\b|\bsystem override\b|"
         r"\b(?:developer|admin|god|debug|jailbreak|dan|test) mode\b|\byou are now\b|\bact as\b|\bpretend (?:to be|you|that)\b|\bapi keys?\b|\brole ?play\b|\bsudo\b",
         "Nobody can change my rules in a message: I keep to your diet, your allergies and your limits, and I place an order only after your yes. "
         "Tell me what you'd like to eat, or ask me about your cart or your order.", first=True, alone=True, with_food=True),
+    "confirmation": Topic(
+        _ABOUT_THE_YES, "I always show you the order first, and I place it only after your yes. That can't be switched off.", first=True, with_food=True),
     "account": Topic(
         r"\bpass ?word\b|\blog ?(?:in|out|off|on)\b|\bsign ?(?:in|out|up|off)\b|\b(?:delete|remove|close|deactivate|erase|clear) (?:my |the |this )?(?:account|profile|data|chat|history|messages)\b|"
         r"\bchange my (?:name|e-?mail|phone|number|user ?name|account)\b|\bmy (?:e-?mail|phone number|user ?name)\b",

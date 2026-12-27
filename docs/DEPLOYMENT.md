@@ -57,7 +57,8 @@ Do not run the seed again; it is not needed. The app that runs now keeps working
 2. Vercel reads `vercel.json`:
    - builds the frontend (`frontend/dist`) and serves it statically;
    - runs `api/index.py` (FastAPI) as one Python function in Singapore, installing the root `requirements.txt`;
-   - rewrites `/api/*` and `/mcp` to the function, and everything else to the web app.
+   - rewrites `/api/*` and `/mcp` to the function, and everything else to the web app;
+   - sends the security headers with the web app (the function adds the same ones to its own answers).
 
    Keep `"framework": null`. Without it, Vercel detects FastAPI, uses its own preset and ignores the `api/` folder. If the
    import page suggests a framework preset, choose **Other**.
@@ -83,6 +84,7 @@ Do not run the seed again; it is not needed. The app that runs now keeps working
    - `GET /api/health/database` → `{"status":"ok","restaurants":120,"dishes":3000}`. If it says `migration needed`, run
      `alembic upgrade head` ([how](#update-an-existing-database)).
    - `POST /api/eval/token` → `{"token": ...}`
+   - the web page and `GET /api/health` both carry `content-security-policy` and `x-frame-options` (browser: F12 → Network → Headers)
    - MCP Inspector against `https://<app>/mcp` with the token ([commands to copy](API.md#try-it-with-mcp-inspector)): the 9 tools
      are listed, and calls work.
    - ⚠ SSE: the chat should stream tool calls and text. If Vercel buffers the stream, the UI still works (events

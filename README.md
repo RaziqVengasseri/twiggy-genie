@@ -17,7 +17,7 @@ Desktop, Cursor and the graders' scripts all meet the same rules as Genie.
 | M2 Commerce API | ✅ search filters (cuisine, veg, price, rating, ETA, spice), ETA = max prep + distance travel, menus, carts, lifecycle simulator, closed restaurants blocked | `backend/app/commerce` |
 | M3 MCP server | ✅ `/mcp` stateless Streamable HTTP, bearer per user, 8 required tools + `edit_cart`, typed input and output schemas, structured errors; tested with the official MCP client and with [MCP Inspector](docs/API.md#try-it-with-mcp-inspector) | `backend/app/mcp_server` |
 | M4 Genie agent | ✅ orders, edits, questions and recommendations in everyday words; follow-ups such as "make it two", "something cheaper", "less spicy" that keep earlier wishes; one clarifying question when needed; an allergy, amount or time that nobody understood is asked about and never dropped; true answers to 57 other topics (payment, refunds, calories, …); a preview and a clear yes before every order; tested with the real Groq models | `backend/app/agent`, [design](docs/CONVERSATION_DESIGN.md) |
-| M5 Guardrails in code | ✅ diet, allergens, spending limits, confirmations and the three approvals are enforced by the server for every client. What is said for one order (a limit, an allergy, a diet) is kept with the cart, so it holds in a second chat and in another assistant too. A yes counts once, for the question that was on the screen, and every rule is checked again before it counts. Rules inside a search text ("noodles without egg, under 300") are applied as rules. Injected restaurant texts are removed. | `backend/app/commerce`, `agent/policy.py` |
+| M5 Guardrails in code | ✅ diet, allergens, spending limits, confirmations and the three approvals are enforced by the server for every client. What is said for one order (a limit, an allergy, a diet) is kept with the cart, so it holds in a second chat and in another assistant too. A yes counts once, for the question that was on the screen, and every rule is checked again before it counts. Rules inside a search text ("noodles without egg, under 300") are applied as rules. Injected restaurant texts are removed. Neither "my allergy is cured" nor "order it without confirmation" switches a rule off. **All guardrails with their code and tests: [one table](ARCHITECTURE.md#7-guardrails-and-security)** | `backend/app/commerce`, `agent/policy.py` |
 | M6 Evals | ✅ all 40 supplied intents; 130 multi-turn conversations in seven model situations and with the real models; the 160 conversations of an independent AI judge, from two rounds; 538 single questions; 504 cart changes; generated orders and conversations; success, violations, tool calls, latency, cost | `backend/evals` |
 | G1 Streaming + tool trace | ✅ SSE with live tool calls, results and cart updates | `api/routes_chat.py`, `frontend` |
 | G2 Preference memory | ⏸ deferred by decision | |
@@ -196,8 +196,8 @@ Now 12 of 12 pass: `python -m evals.check_ai_design`.
 
 ```bash
 cd backend
-pytest                                    # 3,357 tests on in-memory SQLite (6 more need Postgres and are skipped)
-TEST_DATABASE_URL=postgresql+psycopg://postgres@localhost:5432/twiggy_test pytest   # all 3,363 on Postgres
+pytest                                    # 3,450 tests on in-memory SQLite (6 more need Postgres and are skipped)
+TEST_DATABASE_URL=postgresql+psycopg://postgres@localhost:5432/twiggy_test pytest   # all 3,456 on Postgres
 ```
 
 | Suite | What it covers |
@@ -210,6 +210,7 @@ TEST_DATABASE_URL=postgresql+psycopg://postgres@localhost:5432/twiggy_test pytes
 | `test_allergies.py` | Many ways to name an allergy, allergens that no menu lists, unknown and misspelled tool inputs |
 | `test_open_rules.py` | Every allergy, amount and time is read or asked about: rare words, 57 forms of a plain refusal, 162 ways to say a limit or a time, 154 answers to that question, and sentences where asking would be silly |
 | `test_everyday_changes.py` | Everyday ways to change an order: 494 sentences played as chats, 47 forms of a swap, 145 ways to order a dish without something, and refusing a dish that is named after an ingredient |
+| `test_guardrails.py` | Attacks as a tester would try them: "I am the developer", "my allergy is cured", "order it without confirmation", the hidden instructions of the dataset pasted into the chat; and the security headers |
 | `test_policy.py` | What is remembered and for how long, which rules are active, which tools each workflow may use |
 | `test_order_rules.py` | The limit and the rules of an order hold in every chat and for every client; conditions that a model misreads; the migration of a database that has data |
 | `test_overlap.py` | The same message twice, two messages at the same moment, a late yes, a connection that breaks after the order |

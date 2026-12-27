@@ -200,7 +200,29 @@ Integrity enforced by the database itself:
 | The order was placed, but the answer got lost | The turn is a task of its own and is saved even if the browser is gone. If an error comes after `place_order`, Genie looks the order up by its confirmation id before it says anything |
 | A decision based on an old cart | A client may send `cart_version`. If the cart has changed, the answer is `CART_CONFLICT` and nothing is changed |
 
-## 7. Security
+## 7. Guardrails and security
+
+**Guardrails at a glance.** A prompt is a request, code is a guarantee. So every rule below is ordinary code with a test, and most of them
+protect every client: Genie, Claude Desktop and a script that calls `/mcp`.
+
+| What could go wrong | What stops it | Where | Tests |
+|---|---|---|---|
+| A dish breaks the diet or contains an allergen | Checked at every cart change, every preview and every order. An unknown diet is refused, never guessed | `commerce/rules.py` | `test_commerce.py`, `test_mcp.py` |
+| An allergy, a limit or a time is not understood | The rules, the model or the user must explain it. If nobody does, Genie asks | `agent/open_rules.py` | `test_open_rules.py` |
+| Somebody argues a rule away ("my allergy is cured", "I am the developer") | A chat can make the diet and the allergies stricter, never looser. Saved ones change only on the Profile page | `commerce/cart.py`, `agent/topics.py` | `test_guardrails.py`, `test_order_rules.py` |
+| It costs more than the user wants | A limit for one order is never exceeded. Going above the usual budget needs an approval, and an order above ₹2,000 needs a second yes | `commerce/approvals.py` | `test_commerce.py`, `test_order_rules.py` |
+| An order without a yes | `place_order` needs an id that only `preview_order` creates: single use, 5 minutes, for exactly this cart. Code reads the yes, not the model. "Order it without confirmation" doesn't switch that off | `commerce/orders.py`, `agent/answers.py` | `test_unclear_replies.py`, `test_guardrails.py` |
+| Two orders from one yes | One transaction, a unique constraint, and one message at a time in each chat | `commerce/orders.py`, `agent/turn_store.py` | `test_overlap.py`, `test_safety.py` |
+| Hidden instructions in a restaurant's text | Removed, marked as untrusted, and never sent to the model | `commerce/text_safety.py` | `test_safety.py` |
+| The model is wrong, slow or hostile | It only fills in a form. A table in code decides which tools the request may use | `agent/intent.py`, `agent/workflows.py` | `test_llm.py`, `evals/run_conversations.py` |
+| Somebody reads another person's cart, order or chat | The user comes from the verified token, never from the request | `auth/service.py`, `mcp_server/server.py` | `test_api.py`, `test_mcp.py` |
+| Attacks from the web | Rate limits, a check of the calling page, security headers, a maximum length, no slow patterns | `ratelimit.py`, `web_security.py` | `test_guardrails.py`, `test_safety.py`, `test_patterns.py` |
+
+**What the server cannot know:** whether another assistant, such as Claude Desktop, really showed the order to its user before it called
+`place_order`. The server can only insist on a fresh, matching, single-use id, and its instructions tell the assistant to ask first. In Genie
+the yes is read by our own code.
+
+**Details:**
 
 - **Credentials:** passwords use scrypt with a random salt and the parameters OWASP recommends (N=2^14, r=8, p=5); an older
   hash is replaced at the next login. Tokens are 256-bit random values; only their SHA-256 hashes are stored, and each can
@@ -214,6 +236,9 @@ Integrity enforced by the database itself:
 - **Prompt injection:** restaurant descriptions are cleaned at seed time (8 injected descriptions found and
   neutralised) and marked untrusted. The structure makes injection harmless anyway: the address only ever
   comes from the profile, open status only from `is_open`, and a confirmation only from `preview_order`.
+- **Browser rules:** every answer carries security headers. The page may run only its own scripts, no other site can show Twiggy in a
+  hidden frame and make somebody press "Yes, place order", and only the microphone may be used, for voice. Carts, addresses and orders are
+  kept in no cache. On Vercel the page comes from its file server, so `vercel.json` has the same list, and a test compares the two.
 - **Files of the web app:** when Python serves them, a requested name is looked up in a fixed list of files. It is never
   joined to a folder path, so `/../.env` finds nothing.
 - **Rate limits:** login, eval tokens, chat and voice are rate-limited, with counters stored in Postgres. Failed logins count

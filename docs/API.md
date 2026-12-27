@@ -172,4 +172,4 @@ One message at a time per conversation: a second one waits up to 8 seconds for t
 first one still does cannot overwrite it. In the stream, `done` or `error` is always the last event. If it is missing, the connection was
 cut: send the message again with the same `client_message_id`.
 
-Interactive OpenAPI docs: `/docs`.
+Interactive OpenAPI docs: `/docs`, when Python runs on its own (http://localhost:8000/docs). On Vercel only `/api/*` and `/mcp` go to Python.
