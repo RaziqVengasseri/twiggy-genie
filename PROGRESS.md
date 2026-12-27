@@ -2,10 +2,10 @@
 
 This file is the recovery point. Read it first if a session is interrupted.
 
-Last updated: 2026-12-26, night. **Everything is built and tested locally**, including the reworked Genie agent
-(`docs/CONVERSATION_DESIGN.md`), the real Groq models, voice and a real MCP client (MCP Inspector). **The Neon database is
-ready.** On 25 and 26 December every kind of question, command and cart change was tried, and all findings of an independent AI judge
-were fixed. What remains needs the author: the deployment on Vercel, study, and the submission (27 December, 11:59 PM IST).
+Last updated: 2026-12-27, morning. **Everything is built and tested locally**, including the reworked Genie agent
+(`docs/CONVERSATION_DESIGN.md`), the real Groq models, voice and a real MCP client (MCP Inspector). An independent AI judge tested it
+twice, on 25 and on 26 December. All findings of both rounds are fixed; the second round changed the database (migration `0002`).
+What remains needs the author: the migration on Neon, the deployment on Vercel, study, and the submission (27 December, 11:59 PM IST).
 
 ## Confirmed decisions (2026-12-22)
 
@@ -20,30 +20,34 @@ were fixed. What remains needs the author: the deployment on Vercel, study, and 
 | Phase | Status | Evidence |
 |---|---|---|
 | 1 Foundation | Done | config, logging, `.env.example`, `.gitignore`, venv |
-| 2 Database | Done | Alembic 0001; seed validates 120/3,000 (8 injected descriptions flagged); idempotent. Loaded on Neon (Singapore) on 24 Dec, every row compared with the files |
+| 2 Database | Done; `0002` still to run on Neon | Alembic 0001 and 0002; seed validates 120/3,000 (8 injected descriptions flagged); idempotent. Loaded on Neon (Singapore) on 24 Dec, every row compared with the files. `0002` (rules kept with the cart, one message at a time) adds columns only and is tested on a database with data |
 | 3 Authentication | Done | `test_api.py` (register, login, logout, profile, tokens, eval contract, isolation) |
-| 4 Commerce engine | Done | `test_commerce.py` |
+| 4 Commerce engine | Done, order rules kept with the cart since 27 Dec | `test_commerce.py`, `test_order_rules.py` |
 | 5 MCP server | Done | `test_mcp.py` (official client); MCP Inspector 2.13.0 on the command line and in its web page |
-| 6 Genie agent | Done, reworked 24 Dec, hardened 25 and 26 Dec | `test_understanding.py`, `test_mood.py`, `test_unclear_replies.py`, `test_allergies.py`, `test_policy.py`, `test_llm.py`, `test_agent.py`, `test_conversations.py`, `test_judged.py`, `test_questions.py`, `test_made_up_orders.py`, `test_made_up_talks.py`, `test_suggestions.py` |
+| 6 Genie agent | Done, reworked 24 Dec, hardened 25 to 27 Dec | `test_understanding.py`, `test_overlap.py`, `test_mood.py`, `test_unclear_replies.py`, `test_allergies.py`, `test_policy.py`, `test_llm.py`, `test_agent.py`, `test_conversations.py`, `test_judged.py`, `test_questions.py`, `test_made_up_orders.py`, `test_made_up_talks.py`, `test_suggestions.py` |
 | 7 Frontend | Done | `npm run build` OK; manual browser run: login → order → confirm → track |
 | 8 Voice | Done | `test_voice.py`; two spoken sentences with the real Whisper model gave the right limit and the right allergy |
 | 9 Tests and evals | Done | see the test results below |
 | 10 Documentation | Done | README, ARCHITECTURE (Mermaid), docs/API.md, docs/DEPLOYMENT.md, AI_USAGE.md, LEARNING_NOTES.md |
 
-## Test results (2026-12-26)
+## Test results (2026-12-27)
 
-- `pytest`: SQLite **1,441 passed, 6 skipped** (they need Postgres); Postgres **1,447 passed**.
+- `pytest`: SQLite **1,567 passed, 6 skipped** (they need Postgres); Postgres **1,573 passed**.
 - MCP Inspector: 33 of 33 checks, locally (26 December) and with the app on Neon (24 December). It found mistakes first; see `HISTORY.md`.
-- `python -m evals.run_evals --offline`: **40/40, 0 violations**, 3.85 tool calls, 142 ms per request.
+- `python -m evals.run_evals --offline`: **40/40, 0 violations**, 4.10 tool calls, 290 ms (other tests ran at the same time) per request.
 - `python -m evals.run_evals --output live` (real `gpt-oss-20b`, 26 December): **40/40, 0 violations**, 8 model calls, $0.0013.
 - `python -m evals.run_conversations`: **130/130** in the three normal situations, **0 unsafe turns** in all seven.
-- `… --judged`: the 90 conversations of an independent AI judge: **90/90** (the version it judged: 71 passed, 4 partly, 15 failed).
-- `… --questions`: **307/307** chats with 511 questions; `… --cart-commands`: **504/504**. 0 unsafe turns in all seven situations.
-- `python -m evals.made_up_orders --seed 1 --sentences 24000 --chats 1000`: 1 of 24,000 sentences misread (one dish name); 0 broken rules in 1,000 real chats.
+- `… --judged`: the 160 conversations of an independent AI judge: **160/160**. (The versions it judged: 71 of 90 on 25 December; on 26 December
+  90 of the same 90, 27 of 48 new ones, and 13 of 37 situations with two chats or a broken connection.)
+- `… --questions`: **334/334** chats with 538 questions; `… --cart-commands`: **504/504**. 0 unsafe turns in all seven situations.
+- `python -m evals.made_up_orders --seed 1 --sentences 24000 --chats 1000`: 0 of 24,000 sentences misread; 0 broken rules in 1,000 real chats.
 - `python -m evals.made_up_talks` (seeds 31 and 32, 720 conversations each): **0 with a wrong cart**.
-- `… --modes live` with the real models: `gpt-oss-20b` **128/130** (26 December), `gpt-oss-120b` 86/88 (earlier code);
-  **0 unsafe turns** in both. The misses are in `backend/evals/results/HISTORY.md`.
+- `… --modes live` with the real models: `gpt-oss-20b` **158/160** of the judge's conversations (27 December) and **128/130** of ours
+  (26 December), `gpt-oss-120b` 86/88 (earlier code); **0 unsafe turns** in all of them. The misses are in `backend/evals/results/HISTORY.md`.
 - `python -m evals.check_ai_design`: **12/12**. 40 chats at the same moment: all answered in 4.6 s.
+
+Note: the runs with the seven model situations are from 27 December, 8:06. After that only the reading of some sentences changed (unknown words, "around 300",
+patterns that needed too long). Both `pytest` runs and the made-up orders were repeated after that; the seven situations, the made-up talks and MCP Inspector were not.
 
 ## Needs live verification
 
@@ -57,7 +61,8 @@ were fixed. What remains needs the author: the deployment on Vercel, study, and 
 - `is_open` alone decides availability; `open_hours` is informational.
 - DNS-rebinding host checks are off unless `MCP_ALLOWED_HOSTS` is set; bearer tokens protect every call.
 - G2 preference memory, G3 pushed tracking, Hinglish, group orders and weather were deferred by decision.
-- Git: branch `main`, pushed to the public repository on GitHub on 24 December.
+- Git: branch `main`, pushed to the public repository on GitHub on 24 and 26 December. The commits of 27 December are on this computer until the
+  author agrees to push them.
 
 ## Local environment on this machine
 
@@ -71,15 +76,18 @@ were fixed. What remains needs the author: the deployment on Vercel, study, and 
 
 Everything must be submitted before **27 December, 11:59 PM IST**. After that the links are locked.
 
-1. Push the commits of 25 and 26 December. Vercel reads the code from GitHub, so this comes first.
+1. Push the commits of 27 December. Vercel reads the code from GitHub, so this comes first.
 2. In Neon, reset the database password (project → branch → Postgres database → Roles → menu of the role → Reset password),
-   because the old one was used during development. Copy the new pooled address from "Connect".
-3. Create a new key at Groq, for the same reason, and delete the old one after the deployment works.
-4. Deploy (docs/DEPLOYMENT.md, step 2). Type `DATABASE_URL` and `GROQ_API_KEY` into Vercel yourself.
-5. Verify the ⚠ items, run `python -m evals.run_conversations --base-url https://<app> --ids C01 C09 C30 C41 --no-save`, and put
+   because the old one was used during development. Copy the new addresses from "Connect": the direct one for step 3, the pooled one for
+   step 5.
+3. **Run the migration on Neon before the new code goes live** (docs/DEPLOYMENT.md, "Update an existing database"). Afterwards
+   `/api/health/database` says `ok`. If it says `migration needed`, this step is missing.
+4. Create a new key at Groq, for the same reason as in step 2, and delete the old one after the deployment works.
+5. Deploy (docs/DEPLOYMENT.md, step 2). Type `DATABASE_URL` and `GROQ_API_KEY` into Vercel yourself.
+6. Verify the ⚠ items, run `python -m evals.run_conversations --base-url https://<app> --ids C01 C09 C30 C41 --no-save`, and put
    the live URL in the README.
-6. Try the live `/mcp` with MCP Inspector (docs/API.md has the commands), and Cursor or Claude Desktop with a personal token.
+7. Try the live `/mcp` with MCP Inspector (docs/API.md has the commands), and Cursor or Claude Desktop with a personal token.
    Test the microphone on the live site, and open the site in a private window.
-7. Read `LEARNING_NOTES.md` (reading order in A2), then the code it points to. Practise with C10.
-8. Submit the form with the live link, the repository and the 3-line description (C10). Keep Vercel, Neon and Groq active until
+8. Read `LEARNING_NOTES.md` (reading order in A2), then the code it points to. Practise with C10.
+9. Submit the form with the live link, the repository and the 3-line description (C10). Keep Vercel, Neon and Groq active until
    31 January.

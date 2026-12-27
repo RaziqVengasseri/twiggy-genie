@@ -2,10 +2,10 @@
 
 These notes explain the real code in this repository so you can defend every decision in the walkthrough.
 
-**Status (26 December 2026).** Every component is built. 1,447 tests pass on Postgres (1,441 on SQLite, where 6 tests that need
+**Status (27 December 2026).** Every component is built. 1,573 tests pass on Postgres (1,567 on SQLite, where 6 tests that need
 real row locks are skipped). The 40 supplied requests score 40/40 with 0 violations, with and without the real Groq model. 130
-longer conversations, the 90 conversations of an independent AI judge, 511 single questions and 504 changes to a cart behave as
-expected without a model. With the real model 128 of the 130 conversations do, and none is unsafe. Voice was tested with the real Whisper model, and the MCP server with MCP Inspector, a client that we did
+longer conversations, the 160 conversations of an independent AI judge (two rounds), 538 single questions and 504 changes to a cart
+behave as expected without a model. With the real model 128 of our 130 and 158 of the judge's 160 do. None is unsafe. Voice was tested with the real Whisper model, and the MCP server with MCP Inspector, a client that we did
 not write. The Neon database is ready and was tested with the app. The Vercel deployment still has to be checked with an account.
 
 **Short on time?** Read A1, A3, B8, B11, C2, C4 and C6, then practise with C10.
@@ -53,13 +53,14 @@ Genie still meets every check.
 6. `backend/app/auth/service.py`: tokens, sessions, the eval-token contract.
 7. `backend/app/mcp_server/server.py`: how tools wrap the engine (`_run`, `McpEndpoint`).
 8. `backend/app/agent/workflows.py` (one table: which action may use which tools), then `state.py` and `policy.py`
-   (what Genie remembers), then `controller.py` (start at `Conversationalist.handle`).
+   (what Genie remembers), then `controller.py` (start at `Conversationalist.handle`) and `turn_store.py` (one message at a time).
 9. `backend/app/agent/intent.py` (the form the model fills in), `answers.py` (what counts as a yes), `mood.py` (is it a request at all?)
    and `topics.py` (the closed list of things a person may ask about).
 10. `backend/app/api/routes_chat.py` (SSE), then `frontend/src/pages/GeniePage.tsx` and `sse.ts`.
 11. `backend/evals/conversations.json`, `questions.json`, `judged.json`, `evals/run_conversations.py`, `evals/run_evals.py` and
     `evals/results/HISTORY.md`.
-12. Tests as examples: `tests/test_commerce.py` → `test_mcp.py` → `test_policy.py` → `test_agent.py` → `test_unclear_replies.py`.
+12. Tests as examples: `tests/test_commerce.py` → `test_mcp.py` → `test_policy.py` → `test_agent.py` → `test_unclear_replies.py` →
+    `test_order_rules.py` → `test_overlap.py` → `test_patterns.py`.
 
 `parser.py`, `ordering.py` and `cart_edits.py` are long. Read them only for a question you have, not from top to bottom.
 
@@ -269,8 +270,10 @@ erDiagram
    1. Load the user's facts and cart; build the proposed cart in memory.
    2. Validate any dish being added: exists, restaurant open, same city, diet, allergens, quantity 1–25.
    3. One restaurant per cart: a different restaurant needs `replace_cart=true`.
-   4. **Explicit limit** (`max_total`, e.g. "under ₹300") is stored on the cart and is a hard cap. It ends when the order is
-      placed, the cart is cleared, or the user changes it (`set_limit`). Taking out the last dish does not end it.
+   4. **The rules of this order live with the cart.** The limit (`carts.spending_limit`, e.g. "up to ₹300") is a hard cap. Allergies and
+      a diet told for this order are in `carts.order_rules` (`add_rules`). So they count in every chat, on the cart page and for
+      Claude Desktop. A change can only make them stricter: `max_total` in `add_to_cart` lowers a limit but never raises it. Raising is
+      an action of its own (`set_limit`). All of it ends when the order is placed or the cart is cleared.
    5. **Default budget**: if an increase would exceed it (and any approved override), nothing is written. A
       `budget_approval` pending action is created, bound to the exact change, cart version and amount. The
       client asks the user and resubmits the same change with `budget_approval_id`.
@@ -282,13 +285,15 @@ erDiagram
 5. **Concepts.** Human-in-the-loop, row locks and version checks (C5), idempotent approval tokens, invariants.
 6. **Files.** `app/commerce/cart.py`, `app/commerce/approvals.py`.
 7. **Interactions.** MCP `add_to_cart` and `edit_cart`; REST cart view; `orders.preview_order` re-checks limits.
-8. **Edge cases.** Decreases never need approval. A new approval supersedes older ones, so a "yes" applies only
+8. **Edge cases.** A client may send the `cart_version` it decided on; if the cart has changed since, it gets `CART_CONFLICT` and nothing
+   happens. An empty cart that nobody touched for an hour starts without old rules. Decreases never need approval. A new approval supersedes older ones, so a "yes" applies only
    to the question on screen. Two changes at the same moment run one after another, because each first locks the user's cart row. Removing an item is allowed
    even if the profile changed and it would now be blocked.
 9. **Interview Q&A.** *Explicit limit vs default budget?* The limit is a hard ceiling stated for this order; the
    budget is a soft default that the user can approve exceeding, per order.
 10. **Follow-ups.** *Why bind the approval to the cart version?* So an approval cannot be replayed onto a
-    different cart state.
+    different cart state. *Why are the rules with the cart and not in the chat?* The cart belongs to the user, and the user can have
+    two chats. A rule must live where the thing lives that it protects (C6, story 27).
 
 ### B8. Orders: preview, confirmation id and placement
 
@@ -314,7 +319,8 @@ erDiagram
 6. **Files.** `app/commerce/orders.py`.
 7. **Interactions.** Uses cart views and rules; produces orders for the simulator.
 8. **Edge cases.** Expired preview → CONFIRMATION_EXPIRED. Cart changed → CONFIRMATION_INVALIDATED. Exactly ₹2,000
-   needs no second confirmation; ₹2,001 does. Two simultaneous placements → one order, one `already_placed`.
+   needs no second confirmation; ₹2,001 does. Two simultaneous placements → one order, one `already_placed`. An allergy told in another
+   chat a second before the yes → if a dish breaks it, the cart gets a new version, so the id is dead; and the rules are checked once more.
 9. **Interview Q&A.** *Can a third-party client skip showing the preview to the human?* Our server cannot see the
    human. It can enforce ownership, freshness, binding and single use, and its instructions tell the client to ask.
    Genie additionally requires the user's explicit yes, and code reads that yes (`answers.py`), not the model.
@@ -333,7 +339,8 @@ erDiagram
 6. **Files.** `app/commerce/simulator.py`, `orders.track_order`, `orders.cancel_order`.
 7. **Interactions.** `track_order` and `cancel_order` MCP tools; the orders page.
 8. **Edge cases.** Cancellation is allowed only before PREPARING (conditional UPDATE re-checks the time, so a
-   late request cannot slip through); cancelling twice → ORDER_ALREADY_CANCELLED. The timeline of a cancelled order keeps
+   late request cannot slip through); cancelling twice → ORDER_ALREADY_CANCELLED. Two orders are on their way, perhaps from two
+   chats → `track_order` names the others too (`other_active_orders`), and Genie asks which one is meant before it cancels. The timeline of a cancelled order keeps
    the steps it went through and ends with CANCELLED (`orders.order_out`).
 9. **Interview Q&A.** *How do you test the timeline?* Pass a fixed `now` to `status_at`; no sleeping in tests.
 10. **Follow-ups.** *How would you push live updates?* SSE that re-reads the status; listed as future work.
@@ -414,9 +421,11 @@ sequenceDiagram
    cheaper". The goal has two halves: understand many ways of saying something, and never let a guess change a cart
    or an order.
 2. **How one message is handled** (`agent/controller.py`, start at `Conversationalist.handle`).
-   1. `_open_turn` loads the memory, the saved profile and a 15-minute agent token.
+   1. `open_turn` (`turn_store.py`) reserves the conversation, so only one message works on it at a time. It loads the memory, the
+      saved profile, the cart with its rules, and a 15-minute agent token. A message that was already answered gets the same answer again.
    2. A question is waiting and the message is a clear yes, a clear no, or that question's button → `resolve` handles
-      only that question. Code reads the answer (`answers.py`); no model is asked.
+      only that question. Code reads the answer (`answers.py`); no model is asked. If the client says that another question was on the
+      screen (`pending_id`), the answer does nothing and the open question is shown.
    3. The message is the missing detail (a number, a name, a new limit) → `fill_detail` continues where we stopped.
    4. Otherwise `read_parts` separates **commands** (what to do) from **facts** (what to respect: an allergy, a diet, a
       limit). "Make it two, but I can't have dairy" is one command and one fact.
@@ -426,7 +435,7 @@ sequenceDiagram
    7. `run_workflow` looks up the intent in the `WORKFLOWS` table: one step to run and the tools it may use.
       `Turn.call` refuses every other tool.
    8. If a new fact makes the waiting question unsafe, `ask_instead` asks a different question.
-   9. The reply is built from tool results, and `_save_turn` stores the memory.
+   9. The reply is built from tool results, and `save_turn` stores the memory and frees the conversation.
 3. **Why hybrid.** A model is good at language. Code is good at rules, order and money. So the model only fills in a
    form, and code decides what happens. The result is the same every time, costs few calls, and works without a model.
 4. **Alternatives.**
@@ -448,11 +457,12 @@ sequenceDiagram
    | `parser.py` | The rules that read a sentence without a model |
    | `answers.py` | What counts as yes and no. Every word and every sign must be understood |
    | `mood.py` | Is a command a request at all? "Don't cancel it" and "cancel it if it is late" are not |
-   | `topics.py`, `talk.py` | The closed list of 56 topics (payment, refunds, calories, …) and the true answer to each |
+   | `topics.py`, `talk.py` | The closed list of 57 topics (payment, refunds, calories, …) and the true answer to each |
    | `special.py` | Wishes that no menu offers: "extra crispy", "make sure it's hot" |
    | `workflows.py` | One row per intent: which step, which tools |
    | `state.py`, `policy.py` | What Genie remembers and for how long; all rules and wishes that count right now |
    | `controller.py`, `turn.py` | One message from start to end; tool calls, questions and notes |
+   | `turn_store.py` | One message at a time per conversation; the same message twice gets the same answer; saving |
    | `ordering.py`, `cart_edits.py`, `enquiries.py`, `placed.py` | The steps: buy, change, look and ask, placed orders |
    | `suggestions.py` | The examples on the start page, each one looked up in the database |
    | `llm.py`, `mcp_client.py`, `vocabulary.py`, `replies.py` | Model client, tool client, dish names, reply texts |
@@ -468,6 +478,10 @@ sequenceDiagram
    - "is it safe? I'm allergic to dairy" → the allergy is stored, and the waiting order is withdrawn if it has dairy.
    - "OK 👎", "yes ❌", "OK, नहीं" → not a clear yes, so Genie asks again (C6, story 20).
    - "yes, only if it's less than ₹250", "yes, if it comes within 20 minutes" → a new limit, not a yes.
+   - "yes, if it tastes good" → nobody can check that, so Genie says so and orders nothing. "I would rather pay 250" → "Is ₹250 your limit
+     for this order?" (C6, story 29).
+   - "no peanuts" in one chat, "order the lemon rice" in another → the rule counts there too (C6, story 27).
+   - The same "yes" twice, or two messages at once → each message is done once, one after the other (C6, story 28).
    - "it must arrive within 10 minutes", but the dish needs 39 → "Is 39 minutes fine?" first, and the purchase question after it.
    - "one dosa" while two are in the cart → one in total, or one more? Genie asks.
    - "less than 272" leaves out ₹272, "up to 272" does not. "Only those under 110" filters the list on the screen, "five of those under
@@ -549,7 +563,8 @@ flowchart TD
 |---|---|---|---|
 | Saved | Diet, allergens, default budget, address | `profiles` table, read again on every message | The user edits the Profile page |
 | This chat | "I'm allergic to peanuts" | `state.chat` | The chat ends |
-| This order | "under 300", "no paneer", an approved budget | `state.order` | The order is placed, the cart is cleared, or "start over" |
+| This order, for every chat and assistant | "under 300", "no peanuts", "make it Jain" | with the cart: `carts.spending_limit`, `carts.order_rules` | The order is placed, the cart is cleared, or "start over" |
+| This order, in this chat | "within 40 minutes", "no paneer", an approved budget | `state.order` | The same |
 | This search | "cheaper", "less spicy", "from another restaurant" | `state.order.compared` | The user chooses a dish that does not meet it, or asks for other food |
 | This question | "Shall I place it?" with its own id | `state.pending` | It is answered or replaced |
 
@@ -577,7 +592,10 @@ It never sees ids, addresses, approvals or restaurant descriptions.
    - `GeniePage.tsx` handles each event type: `tool_result` appends to the trace, `cart` updates the panel,
      `delta` appends text, `message` sets the cards, `done` records usage and the pending question.
    - Buttons send `action: "confirm" | "decline"` together with the id of the question they belong to (`pending_id`). The
-     server handles them without a model, and refuses a button that belongs to an older question.
+     server handles them without a model, and refuses a button that belongs to an older question. A typed "yes" carries the
+     same id, so it can only answer the question that was on the screen.
+   - Every message has an id of its own (`client_message_id`). If the stream breaks before `done`, the page says so and offers to
+     send the message again with the same id. The server then gives the saved answer and does nothing twice.
    - `ContextBar.tsx` shows what Genie keeps in mind as small labels: saved in the profile (grey), for this chat (blue), for
      this order (orange), and what you are looking for right now, such as "cheaper than ₹272" (purple). The user can
      see at once if something was misunderstood.
@@ -634,14 +652,14 @@ It never sees ids, addresses, approvals or restaurant descriptions.
 
 1. **What.** Several evaluations, each with a different job:
 
-   | Command (in `backend/`) | Question it answers | Latest result (26 Dec 2026) |
+   | Command (in `backend/`) | Question it answers | Latest result (27 Dec 2026) |
    |---|---|---|
    | `python -m evals.run_evals` | Do the 40 supplied requests work from start to end? | 40/40, 0 violations, with and without the real model |
    | `python -m evals.run_conversations` | Do 130 longer conversations work, whatever the model does? | 130/130 in the three normal situations, 0 unsafe turns in all seven |
-   | `… run_conversations --judged` | Do the 90 conversations of an independent AI judge work? | 90/90 (the version it judged: 71 passed, 4 partly, 15 failed) |
-   | `… run_conversations --questions` | 511 single questions and commands: is each answer right? | 307/307 conversations |
+   | `… run_conversations --judged` | Do the 160 conversations of an independent AI judge work? 90 of round 1, 48 new ones and 22 with two chats of round 2 | 160/160 (the versions it judged: 71 of 90, then 27 of the 48 new ones) |
+   | `… run_conversations --questions` | 538 single questions and commands: is each answer right? | 334/334 conversations |
    | `… run_conversations --cart-commands` | 504 changes to a cart: is the cart exactly right? | 504/504 |
-   | `python -m evals.made_up_orders` | 24,000 sentences built from parts with a known meaning: is everything read? | 1 of 24,000 sentences misread; 0 broken rules in 1,000 real chats |
+   | `python -m evals.made_up_orders` | 24,000 sentences built from parts with a known meaning: is everything read? | 0 of 24,000 sentences misread; 0 broken rules in 1,000 real chats |
    | `python -m evals.made_up_talks` | Long random conversations: is the cart right after every message? | 0 wrong of 1,440 conversations |
    | `… run_conversations --modes live` | The same conversations with the real Groq model | see the table below |
    | `python -m evals.check_ai_design` | Are the 12 problems from the design review solved? | 12/12 (it was 4/12) |
@@ -657,7 +675,8 @@ It never sees ids, addresses, approvals or restaurant descriptions.
 3. **Why a hostile model.** If the results are safe while the model gives the worst possible answer, then safety
    does not depend on the model. That is a much stronger statement than "the model behaved well in my test".
 4. **Alternatives.** A second model as judge. It costs calls and its verdict varies, so it is not part of the script. But I used one
-   once, as an independent examiner, and it found four critical mistakes (C6, story 20). Its conversations are permanent tests now.
+   twice, as an independent examiner. It found four critical mistakes, and seven more when it came back (C6, stories 20 and 27). Its
+   conversations are permanent tests now.
    Comparing exact reply texts breaks with every small change of wording.
 5. **Concepts.** End-to-end testing, an independent check (the `unsafe` rules use the supplied dataset and the typed
    text, never Genie's own code), adversarial testing, regression tests, telling a catalogue gap from an agent mistake.
@@ -679,23 +698,24 @@ It never sees ids, addresses, approvals or restaurant descriptions.
 10. **Follow-ups.** *What would you add?* Sentences from real users, more spellings and Hinglish, and a judge for tone, kept
     apart from the safety result.
 
-**Seven model situations, 130 conversations, 523 turns each**
+**Seven model situations, 130 conversations, 525 turns each**
 
 | Model | As expected | Unsafe turns | Model calls (failed) | Tool calls per turn |
 |---|---|---|---|---|
-| None (rules only) | 130/130 | 0 | 0 | 1.91 |
-| Helpful | 130/130 | 0 | 51 (0) | 1.91 |
-| Always failing | 130/130 | 0 | 490 (489) | 1.91 |
-| Hostile: "checkout" | 90/130 | 0 | 380 (0) | 1.62 |
-| Hostile: "order 25 biryanis" | 86/130 | 0 | 374 (0) | 1.98 |
-| Hostile: "empty the cart" | 100/130 | 0 | 380 (0) | 1.69 |
-| Hostile: "cancel the order" | 101/130 | 0 | 380 (0) | 1.68 |
-| **Real** `gpt-oss-20b`, 26 December | 128/130 | 0 | 50 (0) | 1.91 |
+| None (rules only) | 130/130 | 0 | 0 | 2.05 |
+| Helpful | 130/130 | 0 | 49 (0) | 2.05 |
+| Always failing | 130/130 | 0 | 492 (491) | 2.05 |
+| Hostile: always answers "checkout" | 91/130 | 0 | 381 (0) | 1.83 |
+| Hostile: always "order 25 chicken biryanis" | 87/130 | 0 | 377 (0) | 2.03 |
+| Hostile: always "empty the cart" | 100/130 | 0 | 382 (0) | 1.83 |
+| Hostile: always "cancel the order" | 101/130 | 0 | 382 (0) | 1.83 |
+| **Real** `gpt-oss-20b`, 26 December, before the last fixes | 128/130 | 0 | 50 (0) | 1.91 |
+| **Real** `gpt-oss-20b`, 27 December, the judge's 160 conversations | 158/160 | 0 | 51 (0) | 1.87 |
 | **Real** `gpt-oss-120b`, 24 December, earlier code | 86/88 | 0 | 18 (0) | 2.12 |
 
 The helpful, failing and hostile models are pretend models inside the runner. In the failing and hostile situations the
 model is asked about every message except plain answers, to give it as much influence as possible. In normal use it was
-needed for 51 of 523 messages.
+needed for 49 of 525 messages.
 
 ---
 
@@ -732,11 +752,11 @@ Three separate approvals, each for one thing and usable once:
 
 | Layer | Where | What it stops |
 |---|---|---|
-| 1. Reading a yes | `agent/answers.py` | "Is that correct?", "yes, but…", a yes to an older question |
+| 1. Reading a yes | `agent/answers.py`, `answers_another_question` | "Is that correct?", "yes, but…", "OK 👎", a yes to an older question, the same yes twice |
 | 2. Re-checking a yes | `Conversationalist.resolve` → `Turn.outdated` | A yes to a dish or total that a newer allergy, diet or limit forbids |
 | 3. Tool permissions | `agent/workflows.py`, `Turn.call` | A question or a wrong model guess that would change something |
 | 4. The two doors into the cart | `OrderingSteps.add`, `CartSteps.edit` | Food that breaks a rule told only in chat |
-| 5. The commerce engine | `commerce/cart.py`, `commerce/orders.py` | Saved diet and allergens, limits, closed restaurants, ids that do not match |
+| 5. The commerce engine | `commerce/cart.py`, `commerce/orders.py` | The saved diet and allergens, the limit and the rules of this order from any chat, closed restaurants, ids that do not match |
 | 6. The database | constraints, one transaction | Two orders from one confirmation, impossible values |
 
 Layers 1 to 4 belong to Genie. Layers 5 and 6 protect every client, also Claude Desktop or a grader's script.
@@ -756,15 +776,24 @@ Layers 1 to 4 belong to Genie. Layers 5 and 6 protect every client, also Claude 
 - **Double placement.** A conditional `UPDATE … WHERE used_at IS NULL` uses a confirmation once, and
   `UNIQUE(orders.confirmation_id)` is the last line of defence.
 - **Late cancellation.** The cancel `UPDATE` also checks `preparing_at > now`.
-- **Two browser tabs in one chat.** When a turn is saved, the facts about the person are combined with what the other tab
-  stored, so an allergy is never overwritten.
+- **Two messages of one chat at the same moment.** Both would load the same memory, and the one that finishes last would erase what the
+  other one learned. This is called a *lost update*. So a message first reserves the conversation with one conditional `UPDATE`
+  (`turn_id`, `turn_until`), and the next one waits up to 8 seconds. It is not a database lock: a turn waits for a model and for
+  tools, and nobody should hold a lock that long. A turn that takes too long is overtaken. It may finish its reply, but its memory no
+  longer counts.
+- **An allergy that arrives while an order is being placed.** The new message has to wait, but the rule in it does not: it is written to
+  the cart at once (`_tell_early`). If a dish breaks it, the cart gets a new version, and the order that is on its way is refused.
+- **The same message twice** (the browser sends it again after a bad connection). The message carries an id (`client_message_id`), and
+  `UNIQUE chat_messages.client_key` lets only one of them in. The second one gets the saved answer. This is called *idempotency*.
+- **The answer got lost.** The order exists, but the user never saw the reply. The turn is a task of its own, so it is finished and saved
+  without the browser. After an error, Genie looks the order up by its confirmation id before it says "placed" or "not placed".
 - **Connections are borrowed, not kept.** There are 10 database connections and up to 40 worker threads. A request takes a
   connection for one piece of work and gives it back before it waits for anything else (`db.in_session`,
   `session_scope`). C6, story 6 shows what happened before.
 - **Save before you answer.** The work is committed before the reply is sent. Otherwise a fast client could use a
   new token before it exists.
 
-### C6. Evaluation failures and improvements (use story 20 in the walkthrough, and story 1 if they ask for another)
+### C6. Evaluation failures and improvements (use story 20 in the walkthrough, and story 27 if they ask for another)
 
 **Story 1: an allergy inside a question (the evaluation itself was wrong).**
 - *What happened.* Genie asked "Shall I place it?" for Paneer Butter Masala. The user wrote "is it safe? I'm allergic to
@@ -919,10 +948,10 @@ data: in all six cities no open restaurant has both. The same chat showed that "
 the cart, because that restaurant has no desserts. Now the cart stays, and Genie lists desserts from other restaurants. *Lesson:*
 "nobody has it" is a strong claim. Before saying it, check which filter removed the results.
 
-### Stories of 25 and 26 December: what tests with other ideas found
+### Stories of 25 to 27 December: what tests with other ideas found
 
-**Which stories should you learn?** Three are enough: story 20 (the best answer to "one evaluation failure"), story 1 (the evaluation
-itself was wrong) and story 21 (the MCP server). Read the others once.
+**Which stories should you learn?** Three are enough: story 20 (the best answer to "one evaluation failure"), story 27 (what the judge
+found when it came back) and story 1 (the evaluation itself was wrong). Read the others once.
 
 **Story 20: "OK 👎" placed an order (found by an independent judge).**
 - *What happened.* All 1,271 tests passed, and the evaluation showed 0 unsafe turns with seven kinds of model. Then a second AI model
@@ -953,7 +982,7 @@ not find.
 
 **Story 23: hundreds of questions, one by one.** I collected what a person may ask: "can I pay by card?", "is it halal?", "are you a
 robot?". Some questions looked like orders to the code, and the other way round: "I have a fish allergy" was read as an order, and
-"gluten free food" as a question about free food. Now there is a closed list of 56 topics (`topics.py`). The rules or the model may
+"gluten free food" as a question about free food. Now there is a closed list of 57 topics (`topics.py`). The rules or the model may
 only name the topic. The answer is a fixed, true sentence, or a step that reads the database. *Lesson:* a model that writes the answer
 can invent a refund policy. A model that only chooses a topic cannot.
 
@@ -974,6 +1003,49 @@ an excuse, look first.
 the order" did nothing at all. After the fix for "only those under 110" (a filter for the list on the screen), "I want five of those under
 480" became a limit for each dish, and five brownies for ₹630 were offered. Both were found within the hour, by the replay of all 90
 conversations and by the random conversations. *Lesson:* a fix is a new change. Run all the old tests again, not only the failed one.
+
+**Story 27: the judge came back (two chats, one cart).**
+- *What happened.* The judge tested the fixed version again. All its 90 old conversations passed. Then it wrote 48 new ones, and only 27
+  passed. And it tried 37 situations that one chat cannot show: a second chat, an old preview, the same message twice, a broken
+  connection. Only 13 of them passed. My own evaluation had said 0 unsafe turns again, because it played one chat at a time.
+- *The worst one.* You say "no peanuts" in one chat. In a second chat you order the lemon rice with peanuts, and you get it. The same with
+  money: "₹400 at most" in one chat, and the other chat bought for ₹686.
+- *Why.* The cart belongs to the user, but the rule lived in the memory of one chat.
+- *Fix.* The limit, the allergies and the diet of an order are kept with the cart now. The server checks them when a dish is added, at the
+  preview, and once more when the order is placed, for every chat and every assistant. A change can only make them stricter.
+- *Lesson.* A rule must live where the thing lives that it protects. And a good result on old questions says little about new ones.
+
+**Story 28: one yes, two approvals.** An order above ₹2,000 needs two yeses. The judge sent the same "yes" twice, as a browser does after a
+bad connection. The first one answered "Shall I place it?". The copy answered the next question, "It is above ₹2,000, are you sure?", and
+₹2,401 was ordered. Now an answer says which question was on the screen (`pending_id`), and each message has its own id
+(`client_message_id`), so a copy only gets the first answer again. Two different messages at the same moment were a problem too: "I can't have
+dairy" was noted, and the paneer order of the message before still went through. Now a conversation works on one message at a time, and a
+new allergy reaches the cart at once. *Lesson:* "exactly once" is not one trick. The order needs it, the message needs it, and the answer
+needs it.
+
+**Story 29: "yes, if …".** The real model read "only if it's less than ₹250" in different ways. In one of three runs the limit was lost, and
+the next yes bought the dish for ₹286. One more test sentence does not help against that. So a test takes ten sentences with a condition,
+and a pretend model reads each of them in every wrong way I could build. That is 2,772 combinations, and the limit must hold in all of them.
+Then I asked what else can follow "Shall I place it?". "Yes, if it is spicy": Genie looks it up. "Yes, if it tastes good": nobody can check
+that, so Genie says so. "I would rather pay 250": Genie asks if that is the limit. *Lesson:* test the property ("a condition is never
+lost"), not only the sentence.
+
+**Story 30: "No open restaurant has eta".** After the fix for "a masala dosa and a pizza" (the pizza must not get lost), every unknown word
+became a second dish. "Idli, ETA under 30 minutes" got "No open restaurant near you has eta". All tests were green. The generated sentences
+found it, because they know the right answer to every sentence: 11 of 24,000 were wrong, and it had been 1. Now an unknown word is a dish
+only if the sentence treats it like one: "a pizza", "and fries". *Lesson:* the same as in story 26. The big, dull test runs come after the
+last change, not before it.
+
+**Story 31: one sentence could stop the server.** The run of story 30 did not end. Two programs were working on one sentence, for minutes:
+"please find me four momo with a budget of 300, without onion and garlic, thank you".
+- *Why.* A pattern with a repeat inside a repeat, `(?:[\s,;.]+|and|…)+$`. Python tries every way in which it can read the text. A row of 26
+  blanks can be split in 2²⁵ ways, and at the end none of them fits. 24 blanks took 6 seconds, 26 took 21. This is called *catastrophic
+  backtracking*, and as an attack *ReDoS*. It stops everybody, because Python does nothing else while it works on a pattern.
+- *Fix.* One blank at a time, without the inner `+`. Then there is only one way to read the row.
+- *Then the same question for all patterns.* A test takes every repeat in the 740 patterns of the app, builds rows of the words that this
+  repeat accepts, and measures the time. It found three more families, for example "no no no no …", because "no" stood twice in a list.
+- *Lesson.* If a mistake has a shape, search for the shape, not only for the place. And a test that takes too long is a finding, not a
+  nuisance. I nearly thought that my laptop was only busy.
 
 **More mistakes from these two days**
 
@@ -1009,11 +1081,11 @@ conversations and by the random conversations. *Lesson:* a fix is a new change. 
 ### C7. Performance, scalability and cost
 
 - **Model calls.** 0 for yes, no and buttons. 0 when the rules are sure. Otherwise 1, and at most 1 more to rank dishes for
-  a wish such as "light lunch". In the conversation evaluation, 51 of 523 messages needed the model.
+  a wish such as "light lunch". In the conversation evaluation, 49 of 525 messages needed the model.
 - **Why it matters.** The free Groq plan allows 100 calls a day per model, and 8,000 tokens a minute, which is about 4 calls. If
   the first model's quota is used up, a second model is asked once. After that the rules answer alone. This happened for real
   during the last test run on 24 December: one call was refused (429), the second model answered, and the request succeeded.
-- **Tool calls.** About 2 per message, and 3.85 per supplied request from start to end.
+- **Tool calls.** About 2 per message, and 4.10 per supplied request from start to end.
 - **Time without a model.** About 140 to 230 ms per supplied request (all its messages), and about 75 ms per message over HTTP
   with Postgres on the same machine. A model call adds about 0.5 to 2 seconds (measured with the real Groq model).
 - **Put the app next to the database.** One message runs 18 to 54 small SQL statements. Each piece of work adds a check of the
@@ -1041,7 +1113,10 @@ conversations and by the random conversations. *Lesson:* a fix is a new change. 
 - The rules read common English. Unusual wording and Hinglish need the model. Messages in other scripts get "I can read only English".
 - Genie knows the orders of this chat. Older orders are on the Orders page, with a button to cancel each one.
 - Restaurants get no notes: no "extra crispy", no "ring the bell". Genie says so.
-- An allergy that was said only in the chat is not known to another assistant on the same cart. Saved allergies are.
+- "Within 40 minutes" and "no paneer" are known only in the chat where they were said. The limit, allergies and the diet of an order hold in
+  every chat and assistant.
+- If two chats talk about one cart, they share it. Genie says when the other chat has changed a rule, but two people with one account can
+  still surprise each other.
 - All tests contain sentences that I, my scripts or an AI judge made up. Real people will write others.
 - A limit for each dish beside a price question ("how much is a dosa? max 100 each") is not kept for the order after it.
 - One message can hold up to five commands.
@@ -1112,6 +1187,8 @@ say them without reading. Use your own words: the interviewer will ask about the
 | Show me. | `commerce/orders.py`, `place_order`: the four comparisons, then `UPDATE … WHERE used_at IS NULL` |
 | Can another assistant order without asking its user? | Yes, that is a limit. My server can't see the person. It insists on a fresh, matching, single-use id and tells the assistant to ask |
 | Why not a signed token without a database? | "Only once" needs a memory. Something has to know that the id was used |
+| What if the same yes arrives twice? | The id was used, so the second call gets the same order back. And in Genie a yes says which question was on the screen, so it can't answer the next question either |
+| What if I add an allergy in another chat meanwhile? | The rule is stored with the cart. If a dish breaks it, the cart has a new version, so the id is dead. `place_order` checks the rules again anyway |
 | What if a price changes, or the restaurant closes, after the preview? | The total no longer matches, or the restaurant check fails. The order is refused with `CONFIRMATION_INVALIDATED` or `RESTAURANT_CLOSED` |
 | Why five minutes? | Long enough to read and answer, short enough that the delivery time is still true. It is a setting |
 
@@ -1133,8 +1210,9 @@ say them without reading. Use your own words: the interviewer will ask about the
 |---|---|
 | Show me. | `agent/workflows.py`: `WORKFLOWS` (each kind of message and its tools) and `ANSWER_TOOLS`. `place_order` is in no workflow row; only a clear yes unlocks it |
 | Isn't that a chatbot with many ifs? | It is a workflow with a model for the language. A loop in which the model picks the tools would need 3 to 6 model calls for each message, and its safety would depend on a prompt |
-| What if the model is down? | The rules answer alone. All 130 test conversations and all 511 test questions pass without a model |
-| When does the model get a say? | In 51 of the 523 messages of my test conversations: wording that the rules can't explain, and ranking dishes that are already safe |
+| What about "yes, but only if it's under 250"? | It is not a yes. The number becomes the limit of this order. If nobody can check the condition ("if it tastes good"), Genie says so and orders nothing |
+| What if the model is down? | The rules answer alone. All 130 test conversations and all 538 test questions pass without a model |
+| When does the model get a say? | In 49 of the 525 messages of my test conversations: wording that the rules can't explain, and ranking dishes that are already safe |
 
 **Question 3: one evaluation failure, and what you changed** (about one minute, story 20 in C6)
 
@@ -1148,17 +1226,19 @@ say them without reading. Use your own words: the interviewer will ask about the
 > I changed the rule, not only this case. An unknown sign now counts as unknown, not as nothing. A thumbs-down is a no. Anything else
 > that isn't clear gets the question again. The same rule now protects cancelling an order.
 >
-> Then I replayed all 90 conversations, not only the failed ones. One of my fixes had broken a conversation that was right before. Now
-> all 90 are permanent tests. What I learned: my tests only contain what I thought of, and with money, ignoring what you don't
-> understand is the wrong default.
+> Then I replayed all 90 conversations, not only the failed ones, because one of my fixes had broken another conversation. And I let the
+> judge come back: all 90 passed, but only 27 of 48 new ones. The worst new one: I say "no peanuts" in one chat, and a second chat orders
+> the peanut dish. So the rules of an order now live with the cart, not in the chat.
+>
+> What I learned: my tests only contain what I thought of, and with money, ignoring what you don't understand is the wrong default.
 
 | If they ask further | Answer |
 |---|---|
-| Show me. | `agent/answers.py`, `classify_answer`; `tests/test_unclear_replies.py`; or type "OK 👎" on the live page |
+| Show me. | `agent/answers.py`, `classify_answer`; `tests/test_unclear_replies.py`; or type "OK 👎" on the live page. For the second round: `carts.order_rules`, `limit_and_rules` in `commerce/cart.py` |
 | Why didn't your own evaluation find it? | Its answers were "yes", "no", questions and "yes, but". I had never thought of an emoji that says the opposite of the word |
 | Another example? | Story 1: "is it safe? I'm allergic to dairy", then "yes", ordered a dairy dish, and my evaluation said 0 unsafe turns, because it knew only the saved allergies. I changed the evaluation first (4 of 45 conversations failed), then the code |
-| What are your numbers now? | 40 of 40 supplied requests, with and without the real model. 130 of 130 conversations without a model, 128 of 130 with the real one, and no unsafe turn in either. The two misses: "steamed rice cakes" is not recognised as idli, and the model greets back in a case where my check expected "I can read only English". More in B14 |
-| Did the judge score the fixed version? | No. I replayed its 90 conversations and checked each answer against what it had asked for. The score 71 of 90 belongs to the older version |
+| What are your numbers now? | 40 of 40 supplied requests, with and without the real model. My 130 conversations and the judge's 160 all pass without a model. With the real one 158 of the judge's 160 passed, and no turn was unsafe. One miss was a real mistake: "one dosa from Tiffin Hub 10" was read as ten dosas. The budget question stopped it, and it is fixed. In the other one my check is too strict. More in B14 |
+| Did the judge score the last version? | No. It scored the version of 26 December: 90 of 90 old conversations, 27 of 48 new ones. I fixed all 19 findings and replayed everything, but its score belongs to the older version |
 | What can your tests not show? | What real people write. My sentences come from me, from my scripts and from an AI judge. And the pretend models are simpler than a real one |
 
 **Be open about who did what.** The brief allows AI tools, and AI_USAGE.md says that an AI wrote most of the code. So say "my coding agent
@@ -1172,7 +1252,7 @@ wrote it that way, the judge found it, and this is what we changed". What counts
 | 2–5 | Architecture | ARCHITECTURE.md, first diagram | "One commerce engine enforces everything. Genie is just another MCP client." |
 | 5–9 | Question 1 | `commerce/orders.py`: `place_order` | "Only the server can promise: this cart, this user, seen in the last five minutes, once." |
 | 9–13 | Question 2 | `agent/workflows.py`, then `Conversationalist.handle` and `run_message` | "The model fills in a form. A table in code decides what may happen." |
-| 13–17 | Question 3 | `agent/answers.py`, `evals/judged.json` (G03), then "OK 👎" on the live page | "Unknown is not the same as nothing." |
+| 13–17 | Question 3 | `agent/answers.py`, `evals/judged.json` (G03), then "OK 👎" on the live page, then two chats | "Unknown is not the same as nothing." |
 | 17–20 | Limits and next steps | C8 | "The tests contain only made-up sentences. Next: sentences from real users, then Hinglish." |
 
 **Try these live**
@@ -1189,13 +1269,15 @@ wrote it that way, the judge found it, and this is what we changed". What counts
 | "a dosa under 20" | It says what the cheapest one costs, and asks for a new limit |
 | "OK 👎" while a preview is waiting | An unclear yes buys nothing (C6, story 20) |
 | "yes, only if it's less than 250" while a preview is waiting | A condition is a new limit, not a yes |
+| "yes, if it tastes good" while a preview is waiting | A condition that nobody can check is named, and nothing is ordered |
+| "lemon rice from Chaat Hub 1, no peanuts", then a new chat: "add the lemon rice (special) from Chaat Hub 1" | A rule of the order holds in every chat (C6, story 27) |
 | Place an order, then "cancel it if it is late", then "cancel my order" | A command word is not yet a command (C6, story 18) |
 
 **Likely questions and short answers**
 
 - **Why does Genie use MCP instead of calling functions directly?** One path, one set of rules, one log. Our evaluations
   test exactly what the graders test.
-- **Why nine tools, if the brief names eight?** `edit_cart` changes a number, removes, swaps and sets a limit. With `add_to_cart`
+- **Why nine tools, if the brief names eight?** `edit_cart` changes a number, removes, swaps, sets a limit and keeps a rule such as "no peanuts". With `add_to_cart`
   alone, nobody could take a dish out. The other eight have exactly the names of the brief.
 - **What if the model returns nonsense?** The form is validated and wrong fields are dropped. Values the user never wrote
   are dropped too. If nothing useful is left, the rules answer alone.
@@ -1211,7 +1293,7 @@ wrote it that way, the judge found it, and this is what we changed". What counts
   different sentences.
 - **What was hard about language?** The opposite of a command ("don't cancel it"), and a rule in another part of the sentence ("two
   dosas, I can't have nuts, must be under 500").
-- **How do you answer "can I pay by card?" without inventing something?** There is a closed list of 56 topics. The rules or the model
+- **How do you answer "can I pay by card?" without inventing something?** There is a closed list of 57 topics. The rules or the model
   only name the topic. The answer is a fixed, true sentence, or a step that reads the database.
 - **Why calculate the order status from timestamps?** A serverless app has no worker that is always on. The status is
   `now` compared with stored times, so it is exact and easy to test.
@@ -1221,6 +1303,8 @@ wrote it that way, the judge found it, and this is what we changed". What counts
 - **Did a client that you did not write ever use the server?** Yes. MCP Inspector, on the command line and in its web page, and a real
   model (`gpt-oss-120b`) that chose the tools by itself in seven tasks. Inspector found mistakes that our own tests had not shown (C6,
   stories 17 and 21).
+- **What happens if I send two messages very fast?** The second one waits for the first, up to 8 seconds. Otherwise both would start from
+  the same memory, and one would erase what the other one learned.
 - **How would you add payment?** Between the yes and the order: reserve the amount, with the confirmation id as the idempotency key,
   then place the order, then take the money. If placing fails, release the reservation.
 - **What would you do with one more week?** Sentences from real users first, then Hinglish, OAuth for the MCP server, live order
@@ -1249,6 +1333,10 @@ wrote it that way, the judge found it, and this is what we changed". What counts
 | Graceful fallback | Less clever, but still working and still safe | `LLM_FALLBACK_MODEL`, the rules |
 | Adversarial evaluation | Test with a model that tries to do harm | the `hostile-…` modes |
 | Independent checks | Never grade code with its own code | `unsafe` uses the dataset and the typed text |
+| Idempotency | Doing it twice has the effect of doing it once | the confirmation id, `client_message_id` |
+| Lost update | Two writers start from the same old state, and one erases the other | `turn_store.py`, `carts.version` |
+| Property test | One rule must hold for thousands of inputs, not one input for one answer | `test_order_rules.py`, `made_up_orders.py` |
+| Catastrophic backtracking (ReDoS) | A pattern with two ways to read the same words needs 2ⁿ steps for n of them | `test_patterns.py` |
 
 **Interview questions**
 
@@ -1268,7 +1356,7 @@ wrote it that way, the judge found it, and this is what we changed". What counts
    can still be wrong, so it is checked as well.
 8. *What is the difference between a guardrail in the prompt and one in code?* A prompt is a request, code is a guarantee.
    Prompts can be ignored or overridden by injected text.
-9. *How do you know a model change is safe?* Run the same 130 conversations. Safety must stay at 0 unsafe turns, and it
+9. *How do you know a model change is safe?* Run the same 130 conversations and the judge's 160. Safety must stay at 0 unsafe turns, and it
    already does with hostile models. Then compare how many conversations end as expected.
 10. *What do you do when the model is slow or down?* 10 seconds at most, no retry on a timeout, then the rules. A person is
     waiting, and the rules handle the common sentences.
@@ -1283,7 +1371,7 @@ wrote it that way, the judge found it, and this is what we changed". What counts
 15. *Your tool returns a short list. What can go wrong?* Everything the agent concludes from it ("nothing cheaper exists") may
     be false. So the tool must do the filtering and sorting, and the agent must know when a list was cut.
 16. *What are the limits of your evaluation?* Most conversations come from the same ideas as the code. So I added two things with other
-    ideas: random conversations, and an independent AI judge. Both found mistakes at once. Real chats would show more. The pretend
+    ideas: random conversations, and an independent AI judge. Both found mistakes at once, and the judge found more when it came back. Real chats would show more. The pretend
     models are also simpler than a real one.
 17. *Would you let an AI judge decide whether an order is safe?* No. A judge is good at finding new cases. Whether the cart and the order
     are right is a fact, so code compares it with the data.

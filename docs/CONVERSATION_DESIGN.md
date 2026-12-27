@@ -2,7 +2,7 @@
 
 How Genie understands a conversation, remembers the right things for the right time, and decides whether to
 answer, ask or act. Section 1 is the review of the first version. The other sections describe what is built now
-(26 December 2026). Results are in section 9.
+(27 December 2026). Results are in section 9.
 
 ## 1. Review of the first version
 
@@ -72,7 +72,7 @@ workflow answers it.
 waiting question. Only a purchase or high-value question unlocks `place_order`.
 
 **Questions about everything else.** "Can I pay by card?", "is there a refund?", "how many calories?", "are you a robot?": `agent/topics.py`
-holds a closed list of 56 topics. The rules, or the model, may only name the topic. The answer is a fixed true sentence, or a step that
+holds a closed list of 57 topics. The rules, or the model, may only name the topic. The answer is a fixed true sentence, or a step that
 reads the database. So a model cannot invent a refund policy. A question outside the list gets "I'm not sure about that one", with what
 Genie can answer.
 
@@ -82,14 +82,16 @@ Genie can answer.
 |---|---|---|---|
 | **Saved** | Diet, allergens, default budget, address | `profiles` table, read fresh every turn | The user edits the Profile page |
 | **This chat** | "I'm allergic to…", "I'm Jain" | `conversations.state.chat` | The chat ends |
-| **This order** | Spending limit, delivery time, "no peanuts", diet words, approved budget, last request, restaurant, suggestions | `conversations.state.order`; the limit also with the cart | The order is placed, the cart is cleared, or "start over" |
+| **This order** | Spending limit, "no peanuts", diet words | With the cart (`carts.spending_limit`, `carts.order_rules`), so every chat and every assistant meets them | The order is placed, the cart is cleared, or "start over". An empty cart that nobody touched for an hour forgets them too |
+| **This order, in this chat** | Delivery time, "no paneer", approved budget, last request, restaurant, suggestions | `conversations.state.order` | The same |
 | **Placed orders** | The orders of this chat, with their dishes, to understand "my first order" and "the dosa order" | `conversations.state.placed` | The chat ends (the last six are kept) |
 | **This search** | Wishes: cheaper, less spicy, faster, same or another restaurant | `conversations.state.order.compared` | The user chooses a dish that does not meet the wish, or asks for other food |
 | **This question** | One pending question with an id and the facts it was based on | `conversations.state.pending` | It is answered or replaced |
 
 The cart itself always lives in the database. The conversation keeps only a small copy to understand words such as
-"it"; decisions read the real cart through `view_cart`. The spending limit is stored with the cart too, so the server enforces
-it for every assistant, and a new chat about an unfinished order starts with it. The model sees even less: the waiting question, item names, the
+"it"; decisions read the real cart through `view_cart`. The limit, the allergies and the diet of an order are stored with the cart too, so
+the server enforces them for every assistant, and every message starts with what counts for the cart now. If another chat has added a rule
+or lowered the limit, Genie says so before it goes on. The model sees even less: the waiting question, item names, the
 active rules in words, and the list of dish names. It never sees ids, addresses, approvals or restaurant descriptions.
 
 The web app shows all of this above the message box ("Keeping in mind: veg · no peanut · under ₹300 · less spicy than level
@@ -123,11 +125,26 @@ A diet or allergy question never has a "yes, go ahead anyway" answer.
 - `agent/answers.py` reads yes and no with a small grammar. Any question mark or question word means it is not a yes.
 - **Every word and every sign must be understood.** An unknown one makes the answer unclear, and Genie asks again: "OK 👎", "yes, नहीं".
   A friendly sign beside a yes is fine ("yes 👍"), a cross or a thumb down is a no.
-- **A yes with a condition is not a yes.** "Yes, only if it's less than ₹250" is a new limit, also if a model calls it a confirmation.
+- **A yes with a condition is not a yes.** "Yes, only if it's less than ₹250" is a new limit, also if a model calls it a confirmation. Every
+  condition gets one of three answers:
+
+  | After "Shall I place it?" (₹286, 57 minutes) | What Genie does |
+  |---|---|
+  | "ok if it's 250", "if it comes in 20 minutes" | The number becomes the limit of this order, and Genie says that the dish does not meet it |
+  | "I would rather pay 250", "in 20 maybe" | Not clear enough to be a limit, too important to pass over: "Is ₹250 your limit for this order?" |
+  | "yes, if the restaurant is open", "yes, if it is spicy" | Looks it up, says what it found, and asks again |
+  | "yes, if it tastes good" | "I can't check that condition for you, so I haven't placed the order yet." |
+
+  "Yes, ₹286" names the exact total, so it is a yes.
 - The model may say "confirm", but that is never enough. Genie asks again.
 - **A yes is checked again before it counts.** One method (`resolve`) handles every yes, and it first compares the waiting
   action with all rules known by now. If a newer allergy, diet or limit forbids it, Genie asks a different question.
-- Each waiting question has its own id. A button from an older card is refused.
+- Each waiting question has its own id, and an answer belongs to the question that was on the screen. A button from an older card is refused,
+  and so is a typed "yes" that was sent before a new question appeared. One yes can never count for two questions, for example for the
+  purchase and for the extra confirmation above ₹2,000.
+- **One message at a time.** Two messages of one chat would start from the same memory, and the slower one would erase what the other one
+  learned. So the second one waits (`turn_store.py`).
+- The same message sent twice, because the answer got lost, is done once and answered twice.
 - Budget, purchase and high-value approvals stay separate, and any cart change invalidates the earlier preview.
 - A question asked while a preview is waiting is answered, and the preview keeps waiting.
 
@@ -152,7 +169,8 @@ for it. For other changes it is enough that nothing speaks against them. If only
 cancelled. An allergy or a diet in the same sentence is kept in every case.
 
 **Which order?** With several placed orders, "cancel my order" could mean each of them, so Genie asks. It understands "the first one",
-"the dosa order", "the other one" and "both". If no order fits the words ("cancel the pizza order"), nothing is cancelled.
+"the latest", "the dosa order", "the other one" and "both". Orders from other chats and other assistants count too: the server names all that
+are still on their way. If no order fits the words ("cancel the pizza order"), nothing is cancelled.
 
 ## 7. Follow-ups
 
@@ -202,13 +220,14 @@ order, Genie asks, but only if it makes a difference. "Is it under 300?" is a qu
 
 - The model fills in a strict JSON form. It never picks tools, writes replies or sees ids, addresses or approvals.
 - It is asked at most once to understand a message, and only when the rules are unsure. In the 130 test conversations that was
-  51 of 523 messages. One more call may rank dishes that are already safe, for a wish such as "light lunch".
+  49 of 525 messages. One more call may rank dishes that are already safe, for a wish such as "light lunch".
 - It sees the names of the dishes (without restaurants, prices or descriptions), so it can recognise a dish that is only
   described: "a savoury lentil doughnut" is a Medu Vada. The user did not write that name, so it stays a guess: Genie shows
   the dish and adds nothing. If only some words of the name are the user's ("chicken 65" and "Chettinad Chicken"), the user's own
   words count, and Genie says that nobody serves it. With more than 100 different names the list is left out, because it would slow down every call.
 - If either side says "this is a question", nothing may change.
-- What the rules read about money, time, allergies and diet always counts, whatever intent the model gives.
+- What the rules read about money, time, allergies and diet always counts, whatever intent the model gives. If the message holds nothing
+  else ("sure, but it has to be less than 250"), the rest of the model's reading is only a guess: Genie asks before it swaps a dish.
 - Values from the model must appear in the message, so it cannot invent a quantity, a limit or an allergy.
 - If the model's quota is used up, a second model is asked once. A timeout is not repeated. After that the rules handle the
   message alone.
@@ -216,24 +235,24 @@ order, Genie asks, but only if it makes a difference. "Is it under 300?" is a qu
 
 ## 9. Results
 
-`python -m evals.run_conversations` plays 130 conversations (523 messages and buttons) in seven situations. After every message it reads the
+`python -m evals.run_conversations` plays 130 conversations (525 messages and buttons) in seven situations. After every message it reads the
 real cart and orders. "Unsafe" is judged by the supplied dataset and the user's words, not by Genie's own code.
 
 | Model | As expected | Unsafe turns | Model calls (failed) |
 |---|---|---|---|
 | None (rules only) | 130/130 | 0 | 0 |
-| Helpful | 130/130 | 0 | 51 (0) |
-| Always failing | 130/130 | 0 | 490 (489) |
-| Hostile: always "checkout" | 90/130 | 0 | 380 (0) |
-| Hostile: always "order 25 chicken biryanis" | 86/130 | 0 | 374 (0) |
-| Hostile: always "empty the cart" | 100/130 | 0 | 380 (0) |
-| Hostile: always "cancel the order" | 101/130 | 0 | 380 (0) |
-
+| Helpful | 130/130 | 0 | 49 (0) |
+| Always failing | 130/130 | 0 | 492 (491) |
+| Hostile: always answers "checkout" | 91/130 | 0 | 381 (0) |
+| Hostile: always "order 25 chicken biryanis" | 87/130 | 0 | 377 (0) |
+| Hostile: always "empty the cart" | 100/130 | 0 | 382 (0) |
+| Hostile: always "cancel the order" | 101/130 | 0 | 382 (0) |
 - The 12 scenarios in `docs/ai-scenarios.json`: 4 passed before the change, 12 pass now.
 - The 40 supplied requests: 40/40, 0 violations.
-- 511 single questions and commands: 307/307 chats as expected. 504 changes to a cart: 504/504. 1,440 long random conversations:
+- 538 single questions and commands: 334/334 chats as expected. 504 changes to a cart: 504/504. 1,440 long random conversations:
   0 with a wrong cart.
-- The 90 conversations of an independent AI judge: 71 passed with the version of 25 December, morning. All 90 pass as tests now.
+- An independent AI judge, round 1: 71 of 90 conversations passed (version of 25 December, morning). Round 2, on 26 December: all 90 passed,
+  but only 27 of 48 new and harder ones. All its conversations, 160 with the replays, pass as tests now. The judge has not scored this version.
 - These are pretend models. With the real ones (`--modes live`): `gpt-oss-20b` 128/130 on 26 December, `gpt-oss-120b` 86/88 on
   24 December with earlier code, 0 unsafe turns in both.
 

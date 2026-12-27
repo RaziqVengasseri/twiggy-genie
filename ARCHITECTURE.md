@@ -50,7 +50,7 @@ flowchart TB
 | Genie agent | `backend/app/agent/` | Hybrid controller: the model fills in a form, Python decides and calls MCP. Remembers rules and wishes for as long as they apply |
 | REST API | `backend/app/api/` | Browser endpoints, the eval-token contract, chat (JSON and SSE), voice |
 | Frontend | `frontend/src/` | React 19 + Vite + Tailwind 4 |
-| Evals | `backend/evals/` | The 40 supplied intents end to end; 130 multi-turn conversations, 511 single questions and 504 cart changes with seven kinds of model; 90 conversations of an independent AI judge; generated orders and conversations; 12 design checks. All graded with rules |
+| Evals | `backend/evals/` | The 40 supplied intents end to end; 130 multi-turn conversations, 538 single questions and 504 cart changes with seven kinds of model; 160 conversations of an independent AI judge; generated orders and conversations; 12 design checks. All graded with rules |
 
 ## 3. Ordering flow and the three approvals
 
@@ -89,9 +89,13 @@ sequenceDiagram
 | Purchase | `preview_order` | user, cart version, contents hash, total, address hash; 5-minute expiry; single use | `place_order` |
 | High value | first `place_order` when total > ₹2,000 | the preview id and the amount | second `place_order` |
 
-Genie adds two more checks in code. It calls `place_order` only when the user's latest message is a clear yes, or the button
-of the preview on screen. And before any yes counts, the waiting action is compared with every rule known by now, also
-rules told only in this chat. The model is not involved in either.
+**What is told for one order belongs to the cart, not to a chat.** A spending limit, an allergy or a diet for this order is stored in
+the cart row (`carts.spending_limit`, `carts.order_rules`). So it holds in a second chat, on the cart page and for Claude Desktop, and
+`preview_order` and `place_order` check it again. A change can only tighten these rules. Raising a limit is a separate action.
+
+Genie adds two more checks in code. It calls `place_order` only when the user's latest message is a clear yes to the question that
+was on the screen. And before any yes counts, the waiting action is compared with every rule known by now, also softer wishes that only
+Genie knows ("no paneer", "within 40 minutes"). The model is not involved in either.
 
 ## 4. Genie: the hybrid workflow controller
 
@@ -125,10 +129,12 @@ flowchart TD
   (`agent/mood.py`). What cannot be undone needs the user's own clear words; a cancellation that only the model reads is ignored.
 - **Unknown is not the same as nothing:** a yes counts only if every word and every sign of it is understood. "OK 👎" and "yes, नहीं"
   get the question again (`agent/answers.py`).
-- **Questions about everything else** (payment, refunds, calories, opening hours, …) belong to a closed list of 56 topics
+- **A condition is not an answer:** "yes, if it is under 250" sets a limit first. A condition that no menu or clock can answer ("yes, if
+  it tastes good") is named, and nothing is ordered.
+- **Questions about everything else** (payment, refunds, calories, opening hours, …) belong to a closed list of 57 topics
   (`agent/topics.py`). The rules or the model only name the topic. The answer is a fixed true sentence or a step that reads the
   database, so nothing can be invented.
-- **Memory with an end date:** saved profile, this chat, this order, this question. Follow-ups such as "cheaper" and then
+- **Memory with an end date:** saved profile, this chat, this order (kept with the cart), this question. Follow-ups such as "cheaper" and then
   "less spicy" are stored as values, so earlier wishes still count (`agent/state.py`, `agent/policy.py`).
 - **Exact answers:** the search returns only a few dishes per restaurant, so filtering and sorting ("the cheapest dosa")
   happen inside the search tool, which sees every dish. Equal prices or ratings are all named.
@@ -179,7 +185,11 @@ Integrity enforced by the database itself:
 | Holding locks across the network | The agent never keeps a DB transaction open while calling a tool |
 | Many users at once | A request borrows a database connection for one piece of work and gives it back before it waits for anything. 40 chats at the same moment all succeed; before this change, 12 were enough to freeze the server |
 | An answer that is faster than the database | Work is committed before the reply is sent, so a new token works immediately |
-| Two browser tabs in one chat | Facts about the person (an allergy) are combined when saving, never overwritten |
+| Two messages of one chat at the same time (two tabs, or a fast second message) | A turn reserves its conversation with one conditional `UPDATE` (`agent/turn_store.py`). The next message waits up to 8 seconds, then overtakes. An overtaken turn can still finish its reply, but its memory and its question no longer count |
+| An order that is already on its way to `place_order` when the user adds an allergy | The rule is written to the cart. If a dish breaks it, the version of the cart changes, so the old confirmation is dead. `place_order` checks the rules once more under the lock of the cart |
+| The same yes sent twice, or a late yes | The answer names the question that was on the screen (`pending_id`), so one yes can never answer two questions. A message sent again with the same `client_message_id` is done once and answered twice (`UNIQUE chat_messages.client_key`) |
+| The order was placed, but the answer got lost | The turn is a task of its own and is saved even if the browser is gone. If an error comes after `place_order`, Genie looks the order up by its confirmation id before it says anything |
+| A decision based on an old cart | A client may send `cart_version`. If the cart has changed, the answer is `CART_CONFLICT` and nothing is changed |
 
 ## 7. Security
 
@@ -199,6 +209,9 @@ Integrity enforced by the database itself:
   joined to a folder path, so `/../.env` finds nothing.
 - **Rate limits:** login, eval tokens, chat and voice are rate-limited, with counters stored in Postgres. Failed logins count
   too: the count is saved before the password is checked.
+- **Regular expressions:** the rules read messages with several hundred patterns, and a badly written one can need minutes for one sentence
+  and stop everybody (ReDoS). A test attacks every pattern of the app with long rows of the words it knows (`tests/test_patterns.py`).
+  A message may have at most 2,000 signs.
 
 ## 8. Decisions and trade-offs
 
@@ -207,7 +220,8 @@ Integrity enforced by the database itself:
 | Shape | Modular monolith (FastAPI) | Microservices | One deploy and one place for invariants vs independent scaling |
 | Agent | Hybrid controller | Autonomous tool-calling loop | Predictable, 0–1 model calls per turn vs flexibility for novel plans |
 | Memory | Named fields with an end date | The whole chat in every prompt; a vector store | Exact limits and allergies, few tokens; only what we defined is remembered |
-| Spending limit | Stored with the cart; ends with the order, a cleared cart or the user's word | Only in the chat's memory | Every assistant and every new chat meets the same limit; an old one can surprise, so Genie always shows it |
+| Limit and rules of one order | Stored with the cart; end with the order or a cleared cart; an empty cart forgets them after an hour | Only in the chat's memory | Every assistant and every new chat meets the same rules; an old one can surprise, so Genie and the cart page always show them |
+| Two messages at once | One at a time for each conversation, without a database lock | Let both run and merge | The second one may wait a few seconds; no answer is based on a memory that is out of date |
 | Restrictions told in chat | They only add up | Let the newest sentence win | A misunderstanding can hide a dish, never serve a forbidden one; undoing a mistake needs "start over" |
 | LLM | Groq gpt-oss-20b via OpenAI-compatible HTTP | Vendor SDK | Provider swap by configuration; we parse and validate JSON ourselves |
 | Rules | Python functions on every write | Prompt instructions | Deterministic and testable; cannot be talked out of |
@@ -218,7 +232,7 @@ Integrity enforced by the database itself:
 | Search | SQL filters + word matching | Vector search | Exact constraints on a small structured catalogue; no embeddings cost |
 | Auth tokens | Opaque, hashed, one table | JWT | Instant revocation; one lookup path |
 | Voice | Push-to-talk → Whisper → editable text | Streaming speech-to-speech | Same safe text workflow; user corrects before anything happens |
-| Evals | Rules over API state and traces, also with hostile models | LLM judge in every run | Reproducible and free; cannot judge tone. An AI judge was used once, to find new cases: its 90 conversations are now part of the rule-based run |
+| Evals | Rules over API state and traces, also with hostile models | LLM judge in every run | Reproducible and free; cannot judge tone. An AI judge was used twice, to find new cases: its 160 conversations are now part of the rule-based run |
 | Other questions | A closed list of topics with fixed answers | Let the model write the answer | Never an invented refund policy; a question outside the list gets "I'm not sure about that one" |
 
 ## 9. Deployment

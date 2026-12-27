@@ -44,11 +44,11 @@ The user's location is the city centre (the mean position of that city's restaur
 | `search_restaurants` | `query?`, `cuisine?`, `veg_only?`, `jain_only?`, `nonveg_only?`, `max_price?`, `min_rating?`, `max_eta_minutes?`, `min_spice?`, `max_spice?`, `exclude_allergens?`, `include_closed?`, `limit?` (1–20, default 8), `match_all_words?`, `sort_by?` (`best` / `price` / `priciest` / `eta` / `mildest` / `spiciest`) | `note`, `total_matching_dishes`, `constraints`, `excluded` (how many dishes each rule removed, and `allergen_names`), `results[]` (restaurant + up to 5 matching dishes with `eta_minutes`) |
 | `get_menu` | `restaurant_id` | `restaurant`, `orderable`, `not_orderable_reason`, `dishes[]` with `allowed_for_user` and `blocked_reasons` |
 | `add_to_cart` | `dish_id`, `quantity=1`, `max_total?`, `replace_cart=false`, `budget_approval_id?` | `status` (`applied` / `pending_approval`), `message`, `cart`, `approval?` |
-| `edit_cart` | `action` (`set_quantity` / `remove` / `clear` / `replace` / `set_limit`), `dish_id?`, `quantity?`, `new_dish_id?`, `replace_cart?`, `max_total?`, `remove_limit=false`, `budget_approval_id?` | same as `add_to_cart` |
-| `view_cart` | none | `items[]` (with `jain_friendly`, allergens and spice level), `total`, `eta_minutes`, `budget`, `pending_approval?` |
+| `edit_cart` | `action` (`set_quantity` / `remove` / `clear` / `replace` / `set_limit` / `add_rules`), `dish_id?`, `quantity?`, `new_dish_id?`, `replace_cart?`, `max_total?`, `remove_limit=false`, `exclude_allergens?`, `diet?`, `cart_version?`, `budget_approval_id?` | same as `add_to_cart` |
+| `view_cart` | none | `items[]` (with `jain_friendly`, allergens and spice level), `total`, `eta_minutes`, `version`, `budget` (with `spending_limit`), `order_rules`, `pending_approval?` |
 | `preview_order` | none | `confirmation_id`, `expires_at`, `items`, `total`, `eta_minutes`, `delivery_address`, `high_value`, `requires_second_confirmation`, `instructions` |
 | `place_order` | `confirmation_id`, `high_value_approval_id?` | `status` (`placed` / `already_placed` / `needs_high_value_confirmation`), `order?`, `approval?` |
-| `track_order` | `order_id?` (latest if omitted) | `status`, `timeline[]` (a cancelled order: the steps it went through, then `CANCELLED`), `minutes_remaining`, `cancellable`, items, total |
+| `track_order` | `order_id?` (latest if omitted) | `status`, `timeline[]` (a cancelled order: the steps it went through, then `CANCELLED`), `minutes_remaining`, `cancellable`, items, total, `other_active_orders[]` |
 | `cancel_order` | `order_id` | the cancelled order |
 
 Only a few dishes per restaurant are returned, so use `sort_by` for questions such as "the cheapest dosa" or "the fastest
@@ -62,11 +62,23 @@ returned. If none has, similar ones are shown, and `note` says so with the reaso
 
 Times are Indian time with the offset, for example `2026-12-25T19:30:00+05:30`.
 
-Several tool calls at the same moment are safe: changes to one cart run one after another.
+Several tool calls at the same moment are safe: changes to one cart run one after another. A client that decided something from an
+earlier `view_cart` may send that `version` as `cart_version`. If the cart has changed since, nothing is changed and the error is
+`CART_CONFLICT`.
 
-`max_total` is the limit that the user stated for this order. The server keeps it with the cart and refuses everything above it.
-It ends when the order is placed, when the cart is cleared, or when the user changes it: `edit_cart` with `set_limit` and a new
-`max_total`, or with `remove_limit=true`. Taking out the last dish does not end it.
+**What the user says for this order is kept with the cart,** not in one chat. So it holds for every tool, every app and the cart page:
+
+- `max_total` is the spending limit. The server refuses everything above it. In `add_to_cart` and in a change it can only lower the
+  limit that is already kept. Raising or removing it is an action of its own: `edit_cart` with `set_limit` and a new `max_total`,
+  or with `remove_limit=true`.
+- `edit_cart` with `add_rules` keeps `exclude_allergens` and a stricter `diet`. They count on top of the saved profile and only add up.
+  `preview_order` and `place_order` check them again. A dish in the cart that breaks a new rule is named, and it must go before the order
+  can be placed.
+- All of this ends when the order is placed or the cart is cleared. Taking out the last dish does not end it, but an empty cart that
+  nobody touched for an hour starts fresh.
+
+`track_order` without `order_id` shows the latest order. `other_active_orders` names the others that are still on their way, with their
+dishes, so an assistant can ask which one "my order" means.
 
 Error codes (in `content[0].text` as JSON, with `isError: true`):
 
@@ -114,7 +126,7 @@ eval token).
 | `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me` | Session management |
 | `PUT /api/profile` | Update city, address, diet, allergens and budget (invalidates open previews) |
 | `GET/POST /api/tokens`, `DELETE /api/tokens/{id}` | Personal MCP tokens (plain text is shown once, at creation) |
-| `GET /api/cart`, `POST /api/cart/items`, `POST /api/cart/edit` | Cart panel (the same engine and rules as MCP) |
+| `GET /api/cart`, `POST /api/cart/items`, `POST /api/cart/edit` | Cart panel (the same engine and rules as MCP). `cart_version` in an edit works as above |
 | `POST /api/approvals/{id}/decline` | Decline a pending budget approval |
 | `GET /api/orders`, `GET /api/orders/{id}`, `POST /api/orders/{id}/cancel` | Orders page |
 | `GET /api/restaurants/search`, `GET /api/restaurants/{id}/menu` | Browsing |
@@ -124,7 +136,7 @@ eval token).
 | `GET /api/suggestions` | Up to 5 sentences for the start page. Each one was checked first: it has an answer in this person's city, with their diet and allergies |
 | `POST /api/voice/transcribe` | Multipart audio → `{text}` (Groq Whisper; 503 without a key) |
 | `GET /api/health` | Is the app running, and is a model configured? Does not use the database, so it is right for a monitor |
-| `GET /api/health/database` | Is the catalogue loaded? `{"status":"ok","restaurants":120,"dishes":3000}`. For a check after deploying |
+| `GET /api/health/database` | Do the tables fit this version, and is the catalogue loaded? `{"status":"ok","restaurants":120,"dishes":3000}`, or `migration needed`. For a check after deploying |
 | `GET /api/meta` | Cities, diets, allergens and the MCP address |
 
 Limits per minute and client: login and sign-up 20, evaluator tokens 300, chat 120, voice 10. Above that the answer is **429**
@@ -133,15 +145,16 @@ Limits per minute and client: login and sign-up 20, evaluator tokens 300, chat 1
 ### Chat
 
 ```json
-{"message": "make it two", "conversation_id": "…", "action": null, "pending_id": null}
+{"message": "make it two", "conversation_id": "…", "action": null, "pending_id": "…", "client_message_id": "…"}
 ```
 
 | Input | Meaning |
 |---|---|
 | `message` | What the user typed (up to 2,000 characters) |
 | `conversation_id` | From the first answer. Leave it out to start a new chat |
-| `action` | `"confirm"` or `"decline"` when a button was pressed. Handled in code, without a model |
-| `pending_id` | The question that button belongs to. A button from an older question is refused |
+| `action` | `"confirm"` or `"decline"` when a button was pressed. Handled in code, without a model. It needs `pending_id` |
+| `pending_id` | The question that was on the screen when the user answered, `""` for none. An answer to an older question, pressed or typed, does nothing: Genie shows the question that is open now. A typed message may leave it out |
+| `client_message_id` | Any unique text of 8 to 64 characters for each message. If the answer got lost, send the same message with the same id: it is done once and answered again |
 
 | Output | Meaning |
 |---|---|
@@ -154,5 +167,9 @@ Limits per minute and client: login and sign-up 20, evaluator tokens 300, chat 1
 | `trace`, `usage` | Tool calls of this turn; model calls, tokens and cost |
 
 Confirmation and approval ids are never in the answer. They stay on the server.
+
+One message at a time per conversation: a second one waits up to 8 seconds for the first. After that it goes on by itself, and what the
+first one still does cannot overwrite it. In the stream, `done` or `error` is always the last event. If it is missing, the connection was
+cut: send the message again with the same `client_message_id`.
 
 Interactive OpenAPI docs: `/docs`.

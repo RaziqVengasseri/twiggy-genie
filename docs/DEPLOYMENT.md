@@ -1,10 +1,12 @@
 # Deployment (Vercel + Neon, ₹0)
 
-Status (24 December 2026):
+Status (27 December 2026):
 
-- **Database: ready.** Tables, 120 restaurants, 3,000 dishes and the demo logins are on Neon in Singapore. Every row was
-  compared with the supplied files. The app on a laptop worked with it through the pooled address: the demo logins, the order
-  test with MCP Inspector (33 checks) and four evaluation conversations.
+- **Database: loaded on 24 December, needs one update.** Tables, 120 restaurants, 3,000 dishes and the demo logins are on Neon in
+  Singapore. Every row was compared with the supplied files. The app on a laptop worked with it through the pooled address: the demo
+  logins, the order test with MCP Inspector (33 checks) and four evaluation conversations.
+- **⚠ Before the code of 27 December goes live, run the migration `0002` on Neon** ([how](#update-an-existing-database)). Without it every
+  request about a cart or a chat fails. It only adds four empty columns, so no data changes.
 - **App: not deployed yet.** The configuration is written, and the Vercel entry point imports correctly locally. Part 2 still needs
   a live run. Items marked ⚠ must be verified on the real deployment.
 
@@ -32,6 +34,20 @@ Status (24 December 2026):
    On macOS or Linux, use `.venv/bin/` and `export DATABASE_URL="…"`. The variable set here wins over `backend/.env`.
    Close the window afterwards, so that later commands do not touch the production database by accident.
 
+### Update an existing database
+
+When new code brings a new file in `backend/alembic/versions/`, run it on the database **before** the new code goes live. In
+`backend/`, with the **direct** address:
+
+```powershell
+$env:DATABASE_URL = "postgresql://USER:PASSWORD@DIRECT_HOST/neondb?sslmode=require&channel_binding=require"
+.venv\Scripts\python -m alembic current        # shows 0001 before the update
+.venv\Scripts\python -m alembic upgrade head   # adds the new columns
+.venv\Scripts\python -m alembic current        # must show 0002 (head)
+```
+
+Do not run the seed again; it is not needed. The app that runs now keeps working after the update, because the new columns may be empty.
+
 ## 2. App: Vercel
 
 1. Push the repository to GitHub (public, as the brief requires) and import it into Vercel.
@@ -57,7 +73,8 @@ Status (24 December 2026):
 
 4. Deploy, then check:
    - `GET /api/health` → `{"status":"ok","llm_configured":true,...}` (does not use the database)
-   - `GET /api/health/database` → `{"status":"ok","restaurants":120,"dishes":3000}`
+   - `GET /api/health/database` → `{"status":"ok","restaurants":120,"dishes":3000}`. If it says `migration needed`, run
+     `alembic upgrade head` ([how](#update-an-existing-database)).
    - `POST /api/eval/token` → `{"token": ...}`
    - MCP Inspector against `https://<app>/mcp` with the token ([commands to copy](API.md#try-it-with-mcp-inspector)): the 9 tools
      are listed, and calls work.
