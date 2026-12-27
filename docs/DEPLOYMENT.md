@@ -74,6 +74,9 @@ Do not run the seed again; it is not needed. The app that runs now keeps working
 | `MCP_ALLOWED_ORIGINS` | empty, unless another web page should call `/mcp` from a browser |
 | `SIM_TIME_SCALE` | `1.0` (or `0.2` to make demos faster) |
 
+   The final address is known only after the first deployment. If it is not the one you typed, correct `PUBLIC_BASE_URL` and
+   `CORS_ORIGINS`. Then deploy again: a deployment [keeps the values](https://vercel.com/docs/environment-variables) it was built with.
+
 4. Deploy, then check:
    - `GET /api/health` → `{"status":"ok","llm_configured":true,...}` (does not use the database)
    - `GET /api/health/database` → `{"status":"ok","restaurants":120,"dishes":3000}`. If it says `migration needed`, run
