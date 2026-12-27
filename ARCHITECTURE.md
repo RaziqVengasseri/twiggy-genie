@@ -110,7 +110,9 @@ flowchart TD
     E --> F[Store the facts first: allergy, diet, limit]
     F --> G["Rules read each command. Only if they are unsure: one model call"]
     G --> H[Merge and check: rules only get stricter]
-    H --> I{Workflow table: one step, only the tools it needs}
+    H --> U{"An allergy word, an amount or a time that nobody could explain?"}
+    U -- yes --> V["Ask: Should I leave out everything with peanuts?"]
+    U -- no --> I{Workflow table: one step, only the tools it needs}
     I -- "question or browsing" --> J[Read-only tools. The waiting question stays]
     I -- "cart change" --> K[Cart tools]
     I -- "track or cancel" --> L[Order tools]
@@ -129,6 +131,13 @@ flowchart TD
   (`agent/mood.py`). What cannot be undone needs the user's own clear words; a cancellation that only the model reads is ignored.
 - **Unknown is not the same as nothing:** a yes counts only if every word and every sign of it is understood. "OK 👎" and "yes, नहीं"
   get the question again (`agent/answers.py`).
+- **A rule never gets lost: rules, then model, then user.** No list of words holds all of English. "Proceed, so long as it contains nary a nut"
+  was once passed over, and the next yes ordered peanuts. So every food from the allergy list, every amount and every number of minutes must
+  be explained: by the rules, by the model, or by the user, who is asked "Should I leave out everything with peanuts?". Only a clear no
+  takes it away (`agent/open_rules.py`).
+- **Many ways to say one thing:** "knock one off", "lose one of them" and "that's one too many" all mean "remove one". The parser brings
+  everyday sentences to a few forms before it reads them ("X without Y", "swap X for Y", "make it N", "remove X"), so a new way to say
+  something is one line in a table. A number that nobody understood is asked about: "Do you want 2 × Masala Dosa (Combo)?".
 - **A condition is not an answer:** "yes, if it is under 250" sets a limit first. A condition that no menu or clock can answer ("yes, if
   it tastes good") is named, and nothing is ordered.
 - **Questions about everything else** (payment, refunds, calories, opening hours, …) belong to a closed list of 57 topics
@@ -222,6 +231,7 @@ Integrity enforced by the database itself:
 | Memory | Named fields with an end date | The whole chat in every prompt; a vector store | Exact limits and allergies, few tokens; only what we defined is remembered |
 | Limit and rules of one order | Stored with the cart; end with the order or a cleared cart; an empty cart forgets them after an hour | Only in the chat's memory | Every assistant and every new chat meets the same rules; an old one can surprise, so Genie and the cart page always show them |
 | Two messages at once | One at a time for each conversation, without a database lock | Let both run and merge | The second one may wait a few seconds; no answer is based on a memory that is out of date |
+| Words that nobody understood | Ask, if they are about an allergy, money or time | Ignore them; trust the model alone | A needless question now and then, but no lost allergy |
 | Restrictions told in chat | They only add up | Let the newest sentence win | A misunderstanding can hide a dish, never serve a forbidden one; undoing a mistake needs "start over" |
 | LLM | Groq gpt-oss-20b via OpenAI-compatible HTTP | Vendor SDK | Provider swap by configuration; we parse and validate JSON ourselves |
 | Rules | Python functions on every write | Prompt instructions | Deterministic and testable; cannot be talked out of |

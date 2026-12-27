@@ -2,9 +2,11 @@
 
 This file is the recovery point. Read it first if a session is interrupted.
 
-Last updated: 2026-12-27, midday. **Everything is built and tested locally**, including the reworked Genie agent
+Last updated: 2026-12-27, afternoon. **Everything is built and tested locally**, including the reworked Genie agent
 (`docs/CONVERSATION_DESIGN.md`), the real Groq models, voice and a real MCP client (MCP Inspector). An independent AI judge tested it
 twice, on 25 and on 26 December. All findings of both rounds are fixed; the second round changed the database (migration `0002`).
+Since the afternoon of 27 December an allergy, an amount or a time that neither the rules nor the model can explain is asked back (`agent/open_rules.py`),
+and everyday sentences are brought to a few known forms before they are read (`agent/parser.py`).
 What remains needs the author: the migration on Neon, the deployment on Vercel, study, and the submission (27 December, 11:59 PM IST).
 
 ## Confirmed decisions (2026-12-22)
@@ -24,7 +26,7 @@ What remains needs the author: the migration on Neon, the deployment on Vercel, 
 | 3 Authentication | Done | `test_api.py` (register, login, logout, profile, tokens, eval contract, isolation) |
 | 4 Commerce engine | Done, order rules kept with the cart since 27 Dec | `test_commerce.py`, `test_order_rules.py` |
 | 5 MCP server | Done | `test_mcp.py` (official client); MCP Inspector 2.13.0 on the command line and in its web page |
-| 6 Genie agent | Done, reworked 24 Dec, hardened 25 to 27 Dec | `test_understanding.py`, `test_overlap.py`, `test_mood.py`, `test_unclear_replies.py`, `test_allergies.py`, `test_policy.py`, `test_llm.py`, `test_agent.py`, `test_conversations.py`, `test_judged.py`, `test_questions.py`, `test_made_up_orders.py`, `test_made_up_talks.py`, `test_suggestions.py` |
+| 6 Genie agent | Done, reworked 24 Dec, hardened 25 to 27 Dec | `test_understanding.py`, `test_overlap.py`, `test_mood.py`, `test_unclear_replies.py`, `test_allergies.py`, `test_open_rules.py`, `test_everyday_changes.py`, `test_policy.py`, `test_llm.py`, `test_agent.py`, `test_conversations.py`, `test_judged.py`, `test_questions.py`, `test_made_up_orders.py`, `test_made_up_talks.py`, `test_suggestions.py` |
 | 7 Frontend | Done | `npm run build` OK; manual browser run: login → order → confirm → track |
 | 8 Voice | Done | `test_voice.py`; two spoken sentences with the real Whisper model gave the right limit and the right allergy |
 | 9 Tests and evals | Done | see the test results below |
@@ -32,10 +34,10 @@ What remains needs the author: the migration on Neon, the deployment on Vercel, 
 
 ## Test results (2026-12-27)
 
-- `pytest`: SQLite **1,567 passed, 6 skipped** (they need Postgres); Postgres **1,573 passed**.
-- MCP Inspector: 33 of 33 checks, with a fresh copy from GitHub (27 December) and with the app on Neon (24 December). It found mistakes first; see `HISTORY.md`.
-- `python -m evals.run_evals --offline`: **40/40, 0 violations**, 4.10 tool calls and 154 ms per request.
-- `python -m evals.run_evals --output live` (real `gpt-oss-20b`): **40/40, 0 violations**, 4.10 tool calls and 270 ms per request, 8 model calls, $0.0013.
+- `pytest`: SQLite **3,357 passed, 6 skipped** (they need Postgres); Postgres **3,363 passed**.
+- MCP Inspector: 33 of 33 checks with the final code, with a fresh copy from GitHub (27 December) and with the app on Neon (24 December). It found mistakes first; see `HISTORY.md`.
+- `python -m evals.run_evals --offline`: **40/40, 0 violations**, 4.10 tool calls and 195 ms per request.
+- `python -m evals.run_evals --output live` (real `gpt-oss-20b`): **40/40, 0 violations**, 4.10 tool calls and 466 ms per request, 8 model calls, $0.0013.
 - `python -m evals.run_conversations`: **130/130** in the three normal situations, **0 unsafe turns** in all seven.
 - `… --judged`: the 160 conversations of an independent AI judge: **160/160**. (The versions it judged: 71 of 90 on 25 December; on 26 December
   90 of the same 90, 27 of 48 new ones, and 13 of 37 situations with two chats or a broken connection.)
@@ -44,10 +46,13 @@ What remains needs the author: the migration on Neon, the deployment on Vercel, 
 - `python -m evals.made_up_talks` (seeds 31 and 32, 720 conversations each): **0 with a wrong cart**.
 - `… --modes live` with the real models: `gpt-oss-20b` **158/160** of the judge's conversations (27 December) and **128/130** of ours
   (26 December), `gpt-oss-120b` 86/88 (earlier code); **0 unsafe turns** in all of them. The misses are in `backend/evals/results/HISTORY.md`.
+- Plain sentences that refuse a food or say a limit or a time (1,770): **0 lost** without a model; it had been 243. New unusual sentences: 141 of 158
+  noticed at the first try, all but two now. Everyday changes of a cart (509, without a model): see `HISTORY.md`.
 - `python -m evals.check_ai_design`: **12/12**. 40 people who order at the same moment: all answered in about 6 s, 40 yeses in about 3 s, one order each.
 
 All these runs used the final code, except the conversations with the real models: the judge's 160 were played on 27 December at 8:06, before
-the last small changes in the reading of sentences, and our 130 on 26 December. Repeating them would use up the free calls of a day.
+the changes in the reading of sentences, and our 130 on 26 December. Repeating them would use up the free calls of a day. The 40 requests were
+played with the real model on the final code, and ten chats in unusual English after the first of these changes.
 
 **A fresh copy from GitHub, started the way Vercel does it** (27 December): the build command of `vercel.json`, only the packages of the root
 `requirements.txt`, the entry file `api/index.py`, and a Postgres database that still had the old tables. The migration, both health

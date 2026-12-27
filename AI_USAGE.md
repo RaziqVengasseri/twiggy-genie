@@ -23,7 +23,7 @@ used, so the walkthrough can address it directly.
 2. **AI implementation:** Claude Code implemented those decisions phase by phase, ran the tests after each phase
    and fixed failures. Progress was tracked in `PROGRESS.md` and explanations in `LEARNING_NOTES.md`.
 3. **Verification:** behaviour was verified by running code, not by trusting generated code:
-   - 1,573 pytest tests on real Postgres 18 (1,567 of them also on SQLite);
+   - 3,363 pytest tests on real Postgres 18 (3,357 of them also on SQLite);
    - a live uvicorn server called with the official MCP client over real HTTP, and with MCP Inspector (command line and web page);
    - the app connected to the real Neon database, with every restaurant and dish compared with the supplied files;
    - a browser run (login → order → confirm → track);

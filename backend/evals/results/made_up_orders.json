@@ -1,19 +1,20 @@
 {
  "parts": {
-  "allergy": 7203,
-  "diet": 7194,
-  "quantity": 14841,
+  "allergy": 7167,
+  "diet": 7217,
+  "quantity": 14781,
   "dish": 20362,
   "request": 24000,
-  "minutes": 7190,
-  "spice": 7141,
-  "limit": 7208
+  "minutes": 7291,
+  "spice": 7102,
+  "limit": 7198
  },
  "misread": {},
  "outcomes": {
-  "a dish in the cart": 226,
-  "a list to choose from": 645,
-  "a question": 129
+  "a list to choose from": 640,
+  "a dish in the cart": 223,
+  "a question": 135,
+  "only an answer": 2
  },
  "broken": [],
  "poor": [],

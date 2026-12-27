@@ -68,6 +68,7 @@ Do not run the seed again; it is not needed. The app that runs now keeps working
 | `DATABASE_URL` | the **pooled** connection string, exactly as Neon shows it (`postgresql://…-pooler…/neondb?…`) |
 | `DB_POOL` | `queue` (keeps a few connections open and reuses them) |
 | `GROQ_API_KEY` | your Groq key (free tier). Without it, Genie uses the rule parser and voice is disabled |
+| `LLM_READS_ALL` | leave it out (`false`) with Groq's free plan. `true` lets the model read every message, which needs a plan with more calls |
 | `PUBLIC_BASE_URL` | `https://<your-app>.vercel.app` |
 | `COOKIE_SECURE` | `true` |
 | `CORS_ORIGINS` | `https://<your-app>.vercel.app` |

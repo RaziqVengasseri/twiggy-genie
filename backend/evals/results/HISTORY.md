@@ -19,6 +19,8 @@ rule-based checks in `evals/run_evals.py`. Numbers are copied from the runner's 
 | 12 | 2026-12-26 | **real** `gpt-oss-20b` | 40/40 | 0 | 3.85 | 548 ms (other tests ran on the same laptop) | the code of run 11: 8 calls, 0 failed, 6,967 tokens, $0.0013. Three orders differ from run 10, all fair choices (Millet Khichdi, not Quinoa Salad, for "a light jain lunch") |
 | 13 | 2026-12-27 | rules only | 40/40 | 0 | 4.10 | 154 ms | the second round of the judge (below). More tool calls than in run 11, because the limit and the rules of an order are kept with the cart, and storing them is a call of `edit_cart` |
 | 14 | 2026-12-27 | **real** `gpt-oss-20b` | 40/40 | 0 | 4.10 | 270 ms | the code of run 13: 8 calls, 0 failed, 6,829 tokens, $0.0013. All 40 end with the same orders as in run 12. In 7 of them the rules alone would order another fitting dish: for a wish such as "a light lunch" the model chooses |
+| 15 | 2026-12-27 | rules only | 40/40 | 0 | 4.10 | 195 ms | an allergy, an amount or a time that nobody understood is asked about ("Rules that nobody understood" below) |
+| 16 | 2026-12-27 | **real** `gpt-oss-20b` | 40/40 | 0 | 4.10 | 466 ms | the code of run 15: 8 calls, 0 failed, 6,816 tokens, $0.0013. MCP Inspector and a browser were busy on the same laptop, so the time is higher than in run 14 |
 
 **Run 6 is why the checks changed.** The total was 40/40, but a comparison with run 5, answer by answer, showed seven worse ones:
 "jain food, gluten free" got no food (5 times), and "chinese food, I am allergic to soy" got a false reason (2 times: "no restaurant
@@ -171,6 +173,74 @@ and it finds the old patterns. More than 12,000 long and senseless messages were
 
 The judge has not scored this version. Two of the 12 design checks failed at first, because they counted every call of `edit_cart` as a change
 of the cart. Keeping "no peanuts" is such a call now, so the check looks at the dishes and at the rules.
+
+## Rules that nobody understood (27 December, afternoon)
+
+The author asked: people may write fancy but correct English that the rules do not know. What happens then? The honest answer was not good. The
+rules read the words they know, and the model reads what the rules are unsure about. What both missed was gone. "Proceed, so long as it contains
+nary a nut" was such a sentence: the next yes placed a lemon rice with peanuts.
+
+Now every food from the allergy list, every amount and every number of minutes in a message must be explained by somebody: by the rules, by the
+model, or by the user, who gets a question ("Should I leave out everything with peanuts?"). Only a clear no takes an allergy away
+(`agent/open_rules.py`).
+
+Then I looked for gaps with sentences that were written first and run afterwards. All numbers are without a model, the worst case:
+
+| Sentences | Pushed version | Now |
+|---|---|---|
+| 113 rules in rare words ("a curry sans dairy", "for which the expenditure must not surpass 280 rupees") | 34 read, 77 only for a model, 2 read wrongly without a doubt | all read or asked about |
+| 1,254 plain refusals: 57 forms ("no way I'm …", "I'd rather not …"), 11 verbs, eggs and peanuts | 112 read, 944 only for a model, **198 lost** | 1,190 read, 64 asked about, 0 lost |
+| 324 limits of money: 81 forms ("I'm not paying more than 300"), alone, beside a dish, before a question, after a clear order | 244 read, 56 only for a model, **24 lost** | all 324 read |
+| 192 limits of time: 48 forms ("I can't wait more than 30 minutes"), in the same four places | 96 read, 75 only for a model, **21 lost** | all 192 read |
+
+"Lost" means that the rules were sure, so neither the model nor the user would have been asked. **The plain sentences were worse than the fancy ones.** "Get me a
+masala dosa but I'm not spending more than 300" is an ordinary message, and the 24,000 generated sentences had not found it, because their list of phrases did not
+hold it.
+
+| Try with new sentences, without a model | Noticed at the first try |
+|---|---|
+| Round 1: 57 refusals of a food | 48 |
+| Round 2: 41 more, after the fixes | 38 |
+| Round 3: 30 more | 27 |
+| Round 4: 30 limits of money and time | 28 |
+
+So about one unusual sentence in ten was still lost at first when no model answered. They are tests now (`tests/test_open_rules.py`), except two that still
+need the model: "sesame is my kryptonite" (no menu lists sesame) and "steer clear of all things nutty". The next ones will not be perfect either. With the real `gpt-oss-20b`, nine chats in such English were right 6 times before and 9 times now, with 5 model calls.
+
+| Problem found | How it was found | What changed |
+|---|---|---|
+| "Remove the peanuts", with a lemon rice in the cart, got "There's no peanut in your cart. Shall I place it?" The lemon rice contains peanuts | Reading the answers of a chat | Nobody can take them out of a dish. It is a rule for this order, and Genie offers another dish |
+| "No way I'm eating eggs" was read as "no, swap it for eggs" | The table of plain refusals | 57 everyday forms are brought to one ("I can't eat"), and a refused food is never a dish to add |
+| "Get me a masala dosa but I'm not spending more than 300" lost the limit | The table of limits: each form in four places of a message | More grammar in the rules, and the check also looks at a clear order and at the sentence beside a question |
+| "My purse holds a mere 300." lost the limit because of the full stop | The new tests | "300." is no decimal number |
+| "Curd rice please" got "Should I leave out everything with dairy?", like 35 of 54 such wishes | A list of wishes. A check that always asks is easy to build, and useless | The place of the food in the sentence decides. Now 1 of 54 |
+| With the model reading every message (`LLM_READS_ALL=true`) C86 lost "is it mild?" | Playing our conversations in that setting | What the rules know about the kind of a wish is kept when both readings are combined |
+
+### Everyday ways to change an order
+
+The same was tried with ordinary sentences about dishes and the cart, again without a model:
+
+| Sentences | Pushed version | Now |
+|---|---|---|
+| 1,160 dishes without something: 145 forms ("with the peanuts removed", "hold the peanuts"), four shapes, peanuts and eggs | 696 read, 156 only for a model, **308 lost** | all 1,160 read |
+| 440 refusals of a dish that is named after an ingredient: 40 forms ("skip the butter chicken"), 11 dishes | 253 about the dish, 150 made a rule such as "no dairy", 37 something else | 427 about the dish, 9 a rule, 4 something else |
+| 141 swaps: 47 forms ("instead of the dosa, a lemon rice"), three pairs of dishes | 46 read, 35 only for a model, **60 misread** | all 141 read |
+| 509 changes of a cart, as chats, in three lists ("knock one off", "we only need two") | 349 right, 144 left as it was, **16 wrong** | 495 right, 14 left as it was |
+
+Two of the three lists were used while the rules were written. The third was written first and run afterwards: 84 of 123 were right at the first try. Of the other
+39, 34 left the cart as it was: Genie said that it did not understand, or it showed the order again. Five changed it in a wrong way, for example "no thanks
+to the dosa" (swapped for another dosa) and "remove the lot" (only one of two dishes). Genie names every change and the new total before it asks for the
+purchase. In normal use the model reads such sentences too. Without it, this is the weakest part: about one new way in three does not work.
+
+| Problem found | How it was found | What changed |
+|---|---|---|
+| "A lemon rice with the peanuts evicted" was read as a lemon rice and a dish called "peanut evicted". Nobody was asked about the peanuts | The table of 145 forms | Everyday sentences are brought to a few known forms before they are read: "a lemon rice without peanuts". A dish name with a word that no menu knows explains no allergy |
+| "Skip the butter chicken" made the rule "no dairy" | The table of 11 dishes | A dish that is named after an ingredient is a dish. Only "no egg biryani" stays "a biryani without egg" |
+| "Instead of the dosa get me a lemon rice" lost the lemon rice or kept both dishes | The table of swaps | One known form for all of them: "swap X for Y" |
+| "Two for us please" got "Sorry, I didn't understand that" | The lists of cart changes | "Do you want 2 × Masala Dosa (Combo)? (yes/no)" |
+| The first version of these changes broke an old sentence: "I changed my mind about the dosa, remove it" took out the dosa and then the next dish | Repeating the 504 older cart changes: 4 failed | What is said about a dish and the "it" behind it are one command |
+| They broke a second thing: "I like the prawn curry" got a new question ("I'm not sure what you mean"), so the question about the limit was gone, and with it the dish that waited for it | Repeating the 1,440 random conversations: 7 failed | The new question was taken out again |
+| One of the new patterns took 6.9 seconds for a message of 2,000 characters ("i changed my mind i changed my mind …") | `test_patterns.py` attacks every pattern with long rows | The pattern has only one way to read such a row now: 2 ms |
 
 ## A real MCP client and the real database (24 December)
 
