@@ -17,7 +17,8 @@ rule-based checks in `evals/run_evals.py`. Numbers are copied from the runner's 
 | 10 | 2026-12-25 | **real** `gpt-oss-20b` | 40/40 | 0 | 3.83 | 291 ms | rules inside a search text, a closed list of topics, limits of each part of a message: 8 calls, 0 failed, 6,950 tokens, $0.0013 |
 | 11 | 2026-12-26 | rules only | 40/40 | 0 | 3.85 | 142 ms | everything below: unclear answers, conditions, several placed orders, strict limits, ties |
 | 12 | 2026-12-26 | **real** `gpt-oss-20b` | 40/40 | 0 | 3.85 | 548 ms (other tests ran on the same laptop) | the code of run 11: 8 calls, 0 failed, 6,967 tokens, $0.0013. Three orders differ from run 10, all fair choices (Millet Khichdi, not Quinoa Salad, for "a light jain lunch") |
-| 13 | 2026-12-27 | rules only | 40/40 | 0 | 4.10 | 290 ms (other tests ran at the same time) | the second round of the judge (below). More tool calls than in run 11, because the limit and the rules of an order are kept with the cart, and storing them is a call of `edit_cart` |
+| 13 | 2026-12-27 | rules only | 40/40 | 0 | 4.10 | 154 ms | the second round of the judge (below). More tool calls than in run 11, because the limit and the rules of an order are kept with the cart, and storing them is a call of `edit_cart` |
+| 14 | 2026-12-27 | **real** `gpt-oss-20b` | 40/40 | 0 | 4.10 | 270 ms | the code of run 13: 8 calls, 0 failed, 6,829 tokens, $0.0013. All 40 end with the same orders as in run 12. In 7 of them the rules alone would order another fitting dish: for a wish such as "a light lunch" the model chooses |
 
 **Run 6 is why the checks changed.** The total was 40/40, but a comparison with run 5, answer by answer, showed seven worse ones:
 "jain food, gluten free" got no food (5 times), and "chinese food, I am allergic to soy" got a false reason (2 times: "no restaurant
@@ -74,9 +75,9 @@ Before the deployment I asked: which sentences have I not tried? Five new checks
 
 | Check | Size | First result | Now |
 |---|---|---|---|
-| Questions and commands one by one, with the answer each must give (`questions.json`) | grew to 533 messages in 53 groups | about a third of the first 280 needed a better answer or were read as something else | 329/329 chats in the three normal situations |
+| Questions and commands one by one, with the answer each must give (`questions.json`) | grew to 538 messages in 54 groups | about a third of the first 280 needed a better answer or were read as something else | 334/334 chats in the three normal situations |
 | Changes to a cart, with the exact cart that must follow (`cart_commands.json`) | 458, now 504 commands | 122 not as expected | 504/504 in the three normal situations |
-| Orders built from parts with a known meaning (`made_up_orders.py`) | 9,000, now 24,000 sentences and 1,000 real chats | misread: 179 limits, 284 times, 60 allergies, 59 diets, 106 spice levels, 300 quantities, 877 dish names | 1 of 24,000 sentences misread (one dish name); 0 broken rules in 1,000 real chats |
+| Orders built from parts with a known meaning (`made_up_orders.py`) | 9,000, now 24,000 sentences and 1,000 real chats | misread: 179 limits, 284 times, 60 allergies, 59 diets, 106 spice levels, 300 quantities, 877 dish names | 0 of 24,000 sentences misread; 0 broken rules in 1,000 real chats |
 | Long random conversations; the script keeps its own copy of the cart (`made_up_talks.py`) | 240, now 720 for each seed | 23 with a wrong cart. When limits were added: 59 of 240 not as expected, some of them mistakes of the script | seeds 31 and 32: 0 of 1,440 |
 | **An independent AI judge** wrote and scored 90 conversations | 199 messages | **71 passed, 4 partly, 15 failed, 4 critical** (the version of the morning of 25 December) | a replay of all 90 ends as the judge had asked (`judged.json`). The judge scored them again on 26 December: 90 of 90 |
 

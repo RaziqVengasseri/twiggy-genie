@@ -83,16 +83,16 @@ ready-made config for:
 cooperative user (yes to previews and approvals, option 1 for choices) for up to 6 turns, and grades the API state
 with rules. Catalogue gaps (a dish or cuisine the city does not have) are classified separately from agent failures.
 
-Latest runs, on one laptop:
+Latest runs (27 December 2026, on one laptop):
 
-| Metric | With the real model (Groq `gpt-oss-20b`), 26 December | Without a model, 27 December |
+| Metric | With the real model (Groq `gpt-oss-20b`) | Without a model |
 |---|---|---|
 | Intents run | 40 | 40 |
 | Task success | 40/40 (100%) | 40/40 (100%) |
 | Constraint violations | 0 | 0 |
-| Average tool calls per intent | 3.85 | 4.10 (the rules of an order are stored with the cart now) |
+| Average tool calls per intent | 4.10 | 4.10 |
 | Average model calls per intent | 0.20 | 0 |
-| Average end-to-end latency per intent | 548 ms (other tests ran at the same time; 291 ms the day before) | 290 ms (other tests ran at the same time; 142 ms the day before) |
+| Average end-to-end latency per intent | 270 ms | 154 ms |
 | Cost of all 40 | $0.0013 at list price (₹0 on the free plan) | $0 |
 | Intents involving a catalogue gap | 8 | 8 (handled with explanations and alternatives) |
 
@@ -164,7 +164,7 @@ Result: 160/160 without a model, with a helpful one and with a failing one, and 
 |---|---|---|
 | `python -m evals.run_conversations --questions` | 538 single questions and commands, each with the answer it must give | 334/334 chats, 0 unsafe turns with any model |
 | `python -m evals.run_conversations --cart-commands` | 504 ways to change a cart, each with the exact cart that must follow | 504/504, 0 unsafe turns with any model |
-| `python -m evals.made_up_orders --seed 1 --sentences 24000 --chats 1000` | Sentences built from parts with a known meaning (96 ways to say a limit, 94 ways to name an allergy, …) | 0 of 24,000 sentences misread; 0 broken rules in 1,000 real chats |
+| `python -m evals.made_up_orders --seed 1 --sentences 24000 --chats 1000` | Sentences built from parts with a known meaning (105 ways to say a limit, 94 ways to name an allergy, …) | 0 of 24,000 sentences misread; 0 broken rules in 1,000 real chats |
 | `python -m evals.made_up_talks --seed 31 --talks 720` | Long random conversations. The script keeps its own copy of the cart and compares it after every message | 0 of 720 with a wrong cart; the same with seed 32 |
 
 ### Design checks

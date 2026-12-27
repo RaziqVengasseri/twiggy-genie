@@ -213,7 +213,8 @@ under 300"). It limits only one dish if the user says so ("under 150 each"), or 
 under 150"). "No limit" takes it off, and Genie continues with what the limit had stopped.
 Taking it off needs clear words: "no, keep the limit" keeps it, and after "raise the limit" Genie asks for the new amount.
 A limit counts for changes too: "make it two under 500" changes nothing if two cost more. "Under", "below" and "less than" leave the number
-itself out, "up to", "at most" and "a budget of" include it. If food is in the cart and "add a vada under 500" could mean the dish or the
+itself out, "up to", "at most" and "a budget of" include it. An amount that is only approximate ("around 300") is a limit too, and Genie
+names it: "Noted for this order: total up to ₹300". If food is in the cart and "add a vada under 500" could mean the dish or the
 order, Genie asks, but only if it makes a difference. "Is it under 300?" is a question and sets no limit.
 
 ## 8. Model and fallback

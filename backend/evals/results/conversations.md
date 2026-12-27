@@ -1,6 +1,6 @@
 # Multi-turn conversations
 
-Generated 2026-12-27 08:09:45 by `python -m evals.run_conversations`. The models here are pretend models, except in the deployment mode.
+Generated 2026-12-27 12:24:40 by `python -m evals.run_conversations`. The models here are pretend models, except in the deployment mode.
 
 | Mode | Conversations as expected | Unsafe turns | Turns | Model calls (failed) | Tool calls per turn |
 |---|---|---|---|---|---|

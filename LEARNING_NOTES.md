@@ -594,8 +594,9 @@ It never sees ids, addresses, approvals or restaurant descriptions.
    - Buttons send `action: "confirm" | "decline"` together with the id of the question they belong to (`pending_id`). The
      server handles them without a model, and refuses a button that belongs to an older question. A typed "yes" carries the
      same id, so it can only answer the question that was on the screen.
-   - Every message has an id of its own (`client_message_id`). If the stream breaks before `done`, the page says so and offers to
-     send the message again with the same id. The server then gives the saved answer and does nothing twice.
+   - Every message has an id of its own (`client_message_id`). If the stream breaks before `done`, the page sends
+     the message again by itself with the same id, after 1 and after 4 seconds. The server then gives the saved answer and does
+     nothing twice. If that fails too, the page says that it can't reach the server and shows a "Try again" button.
    - `ContextBar.tsx` shows what Genie keeps in mind as small labels: saved in the profile (grey), for this chat (blue), for
      this order (orange), and what you are looking for right now, such as "cheaper than ₹272" (purple). The user can
      see at once if something was misunderstood.
@@ -987,7 +988,7 @@ only name the topic. The answer is a fixed, true sentence, or a step that reads 
 can invent a refund policy. A model that only chooses a topic cannot.
 
 **Story 24: sentences that nobody wrote.** Single examples only show what I think of. So a script builds orders from parts with a known
-meaning, for example 96 ways to say a limit and 94 ways to name an allergy. In its first 9,000 sentences 179 limits and 60 allergies were
+meaning, for example 105 ways to say a limit and 94 ways to name an allergy. In its first 9,000 sentences 179 limits and 60 allergies were
 misread ("that doesn't contain peanuts" was lost). A second script holds long random conversations and keeps its own copy of the cart.
 After 23 of its first 240 conversations the cart was wrong: "I like the rasmalai" added one, and "wait a second" chose option 2 of a list.
 Now the cart is right in all 1,440 conversations of the last run. *Lesson:* if you know the meaning before you build the sentence, you can

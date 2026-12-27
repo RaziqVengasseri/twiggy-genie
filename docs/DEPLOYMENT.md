@@ -7,13 +7,15 @@ Status (27 December 2026):
   logins, the order test with MCP Inspector (33 checks) and four evaluation conversations.
 - **⚠ Before the code of 27 December goes live, run the migration `0002` on Neon** ([how](#update-an-existing-database)). Without it every
   request about a cart or a chat fails. It only adds four empty columns, so no data changes.
-- **App: not deployed yet.** The configuration is written, and the Vercel entry point imports correctly locally. Part 2 still needs
-  a live run. Items marked ⚠ must be verified on the real deployment.
+- **App: not deployed yet.** On 27 December a fresh copy from GitHub was started on a laptop the way Vercel does it: the build command of
+  `vercel.json`, only the packages of the root `requirements.txt`, and the entry file `api/index.py`. The migration, both health
+  addresses, MCP Inspector (33 checks), four evaluation conversations and an order in the web page worked. Items marked ⚠ must still be
+  verified on the real deployment.
 
 ## 1. Database: Neon
 
 1. Create a Neon project (free plan) in the region **AWS Asia Pacific (Singapore)**. The app runs in Singapore too
-   (`"regions": ["sin1"]` in `vercel.json`). One chat message talks to the database 45 to 105 times (18 to 54 small
+   (`"regions": ["sin1"]` in `vercel.json`). One chat message talks to the database 35 to 130 times (17 to 65 small
    statements, each piece of work with its own begin and end), so app and database must be close to each other. From a laptop in
    India, 70 ms away, one message took 4 to 5 seconds. The region of a Neon project cannot be changed later.
 2. Copy two connection strings. The app accepts them exactly as Neon shows them:
@@ -40,10 +42,11 @@ When new code brings a new file in `backend/alembic/versions/`, run it on the da
 `backend/`, with the **direct** address:
 
 ```powershell
-$env:DATABASE_URL = "postgresql://USER:PASSWORD@DIRECT_HOST/neondb?sslmode=require&channel_binding=require"
+$env:DATABASE_URL = Read-Host "Direct address"  # paste it here, so that it does not stay in the history of the shell
 .venv\Scripts\python -m alembic current        # shows 0001 before the update
 .venv\Scripts\python -m alembic upgrade head   # adds the new columns
 .venv\Scripts\python -m alembic current        # must show 0002 (head)
+Remove-Item Env:DATABASE_URL
 ```
 
 Do not run the seed again; it is not needed. The app that runs now keeps working after the update, because the new columns may be empty.

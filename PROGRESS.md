@@ -2,7 +2,7 @@
 
 This file is the recovery point. Read it first if a session is interrupted.
 
-Last updated: 2026-12-27, morning. **Everything is built and tested locally**, including the reworked Genie agent
+Last updated: 2026-12-27, midday. **Everything is built and tested locally**, including the reworked Genie agent
 (`docs/CONVERSATION_DESIGN.md`), the real Groq models, voice and a real MCP client (MCP Inspector). An independent AI judge tested it
 twice, on 25 and on 26 December. All findings of both rounds are fixed; the second round changed the database (migration `0002`).
 What remains needs the author: the migration on Neon, the deployment on Vercel, study, and the submission (27 December, 11:59 PM IST).
@@ -33,9 +33,9 @@ What remains needs the author: the migration on Neon, the deployment on Vercel, 
 ## Test results (2026-12-27)
 
 - `pytest`: SQLite **1,567 passed, 6 skipped** (they need Postgres); Postgres **1,573 passed**.
-- MCP Inspector: 33 of 33 checks, locally (26 December) and with the app on Neon (24 December). It found mistakes first; see `HISTORY.md`.
-- `python -m evals.run_evals --offline`: **40/40, 0 violations**, 4.10 tool calls, 290 ms (other tests ran at the same time) per request.
-- `python -m evals.run_evals --output live` (real `gpt-oss-20b`, 26 December): **40/40, 0 violations**, 8 model calls, $0.0013.
+- MCP Inspector: 33 of 33 checks, with a fresh copy from GitHub (27 December) and with the app on Neon (24 December). It found mistakes first; see `HISTORY.md`.
+- `python -m evals.run_evals --offline`: **40/40, 0 violations**, 4.10 tool calls and 154 ms per request.
+- `python -m evals.run_evals --output live` (real `gpt-oss-20b`): **40/40, 0 violations**, 4.10 tool calls and 270 ms per request, 8 model calls, $0.0013.
 - `python -m evals.run_conversations`: **130/130** in the three normal situations, **0 unsafe turns** in all seven.
 - `… --judged`: the 160 conversations of an independent AI judge: **160/160**. (The versions it judged: 71 of 90 on 25 December; on 26 December
   90 of the same 90, 27 of 48 new ones, and 13 of 37 situations with two chats or a broken connection.)
@@ -44,10 +44,14 @@ What remains needs the author: the migration on Neon, the deployment on Vercel, 
 - `python -m evals.made_up_talks` (seeds 31 and 32, 720 conversations each): **0 with a wrong cart**.
 - `… --modes live` with the real models: `gpt-oss-20b` **158/160** of the judge's conversations (27 December) and **128/130** of ours
   (26 December), `gpt-oss-120b` 86/88 (earlier code); **0 unsafe turns** in all of them. The misses are in `backend/evals/results/HISTORY.md`.
-- `python -m evals.check_ai_design`: **12/12**. 40 chats at the same moment: all answered in 4.6 s.
+- `python -m evals.check_ai_design`: **12/12**. 40 people who order at the same moment: all answered in about 6 s, 40 yeses in about 3 s, one order each.
 
-Note: the runs with the seven model situations are from 27 December, 8:06. After that only the reading of some sentences changed (unknown words, "around 300",
-patterns that needed too long). Both `pytest` runs and the made-up orders were repeated after that; the seven situations, the made-up talks and MCP Inspector were not.
+All these runs used the final code, except the conversations with the real models: the judge's 160 were played on 27 December at 8:06, before
+the last small changes in the reading of sentences, and our 130 on 26 December. Repeating them would use up the free calls of a day.
+
+**A fresh copy from GitHub, started the way Vercel does it** (27 December): the build command of `vercel.json`, only the packages of the root
+`requirements.txt`, the entry file `api/index.py`, and a Postgres database that still had the old tables. The migration, both health
+addresses, 33 checks with MCP Inspector, four evaluation conversations and an order in the web page work.
 
 ## Needs live verification
 
@@ -61,8 +65,7 @@ patterns that needed too long). Both `pytest` runs and the made-up orders were r
 - `is_open` alone decides availability; `open_hours` is informational.
 - DNS-rebinding host checks are off unless `MCP_ALLOWED_HOSTS` is set; bearer tokens protect every call.
 - G2 preference memory, G3 pushed tracking, Hinglish, group orders and weather were deferred by decision.
-- Git: branch `main`, pushed to the public repository on GitHub on 24 and 26 December. The commits of 27 December are on this computer until the
-  author agrees to push them.
+- Git: branch `main`, pushed to the public repository on GitHub on 24, 26 and 27 December.
 
 ## Local environment on this machine
 
@@ -76,7 +79,7 @@ patterns that needed too long). Both `pytest` runs and the made-up orders were r
 
 Everything must be submitted before **27 December, 11:59 PM IST**. After that the links are locked.
 
-1. Push the commits of 27 December. Vercel reads the code from GitHub, so this comes first.
+1. Done on 27 December: the code is on GitHub, where Vercel reads it.
 2. In Neon, reset the database password (project → branch → Postgres database → Roles → menu of the role → Reset password),
    because the old one was used during development. Copy the new addresses from "Connect": the direct one for step 3, the pooled one for
    step 5.

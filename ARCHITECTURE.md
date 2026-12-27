@@ -240,7 +240,7 @@ Integrity enforced by the database itself:
 Vercel serves the built React app as static files and runs `api/index.py` (the FastAPI app) as one Python
 function; Neon provides Postgres. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
-- **Same region.** One chat message talks to the database 45 to 105 times. `vercel.json` pins the app to Singapore (`sin1`), and
+- **Same region.** One chat message talks to the database 35 to 130 times. `vercel.json` pins the app to Singapore (`sin1`), and
   the Neon database is there too. With the default (Washington), every statement would cross half the world.
 - **Connections.** `DB_POOL=queue` reuses connections. Neon's pooled address may move statements between server
   connections, so prepared statements are switched off.
